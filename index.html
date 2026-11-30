@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- dfb-build: v2026-11-25-contrato-no-registo Contrato gerado fica no registo -->
+<!-- dfb-build: v2026-11-30-vendas-carga-completa Carga de vendas lê a folha inteira e não recua a data -->
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
@@ -3263,7 +3263,7 @@ var _unused_placeholder = 1;
           • A carga normal lê esses dois meses. Um mês antigo que esteja mesmo em falta pode ser carregado. Um mês antigo que já tem valores não é apagado nem fica em falta<br>
           • Só os <strong>dias presentes no ficheiro</strong> são fundidos (dia repetido actualiza; os outros dias do mês ficam). Devoluções entram com sinal negativo<br>
           • Várias linhas do mesmo cliente, dia e tipo somam o Fatur. Não se deita nenhuma fora<br>
-          • «Atualizado até» acompanha o último dia que o ficheiro trouxe nesses dois meses<br>
+          • «Atualizado até» é o último dia já gravado. Uma carga nova não faz essa data recuar<br>
           • A coluna de valor é Fatur. (Valor Boni e Valor Doação não entram). O vendedor vem de Representante de vendas<br>
           • O código do cliente pode ser numérico ou alfanumérico (ex. BR00002). «Total» não entra<br>
           • GRÃO → Peso líq. em Kg · CÁPSULAS → Peso ÷ 0,0055
@@ -26990,14 +26990,34 @@ function mergeCoberturaVendasMesesAbertos(anterior, agregadoLinhasNovas, hojeOpt
     out.set(ym, {
       linhas: +(base.linhas || 0) + +(info?.linhas || 0),
       clientes: Math.max(+(base.clientes || 0), +(info?.clientes || 0)),
-      ultima_data: ultFicheiro || base.ultima_data || null,
+      // O ficheiro desta carga pode acabar antes de um dia que já está gravado.
+      // A data mostrada fica no dia mais recente dos dois — não recua para 24/11.
+      ultima_data: (typeof maxDataVendaISO === 'function'
+        ? maxDataVendaISO(ultFicheiro, base.ultima_data)
+        : (ultFicheiro || base.ultima_data)) || null,
     });
   }
   return out;
 }
 
-/** «Atualizado até» dos meses escritos nesta carga. Não mexe nos outros meses. */
-function fixarUltimaDataCoberturaJanela(map, linhas, hojeOpt, mesesExtra) {
+/** Último dia já gravado no agregado desse mês (ultima_data ou os dias em porDia). */
+function ultimaDataGravadaNoMes(quadro, ym) {
+  const mes = quadro && quadro.meses && quadro.meses[ym];
+  if (!mes || !/^\d{4}-\d{2}$/.test(String(ym || ''))) return '';
+  let dia = typeof vendasISODateOnly === 'function' ? vendasISODateOnly(mes.ultima_data) : '';
+  if (dia && dia.slice(0, 7) !== ym) dia = '';
+  const porDia = mes.porDia || {};
+  const chaves = Object.keys(porDia);
+  for (let i = 0; i < chaves.length; i++) {
+    const d = typeof vendasISODateOnly === 'function' ? vendasISODateOnly(chaves[i]) : '';
+    if (d && d.slice(0, 7) === ym) dia = maxDataVendaISO(dia, d);
+  }
+  return dia || '';
+}
+
+/** «Atualizado até» dos meses escritos nesta carga. Não mexe nos outros meses.
+ *  Não recua: um ficheiro que só traz até dia 24 não apaga o dia 27 já gravado. */
+function fixarUltimaDataCoberturaJanela(map, linhas, hojeOpt, mesesExtra, quadro) {
   if (!(map instanceof Map)) return map;
   const janela = mesesJanelaCargaVendas(hojeOpt);
   const alvos = new Set(janela.set);
@@ -27007,13 +27027,19 @@ function fixarUltimaDataCoberturaJanela(map, linhas, hojeOpt, mesesExtra) {
   const agg = aggregateVendasPorMes(linhas);
   for (const ym of alvos) {
     const info = agg.get(ym);
-    if (!info || !info.ultima_data) continue;
     const prev = map.get(ym) || { linhas: 0, clientes: 0, ultima_data: null };
-    map.set(ym, {
+    const dia = maxDataVendaISO(
+      maxDataVendaISO(info && info.ultima_data, prev.ultima_data),
+      ultimaDataGravadaNoMes(quadro, ym)
+    );
+    if (!dia) continue;
+    const item = {
       linhas: +(prev.linhas || 0),
       clientes: +(prev.clientes || 0),
-      ultima_data: info.ultima_data,
-    });
+      ultima_data: dia,
+    };
+    if (prev.temFatur) item.temFatur = true;
+    map.set(ym, item);
   }
   return map;
 }
@@ -33976,6 +34002,126 @@ function pontuarCabecalhoVendasExcel(headers) {
   return s;
 }
 
+/**
+ * O SAP às vezes grava o intervalo da folha curto: as linhas existem nas células
+ * mas ficam fora de !ref e o leitor para a meio do mês. Alarga ao último endereço.
+ */
+function alargarIntervaloFolhaExcel(ws) {
+  const X = (typeof window !== 'undefined' && window.XLSX) ? window.XLSX : null;
+  if (!ws || !X || !X.utils || typeof X.utils.decode_cell !== 'function' || typeof X.utils.encode_range !== 'function') return ws;
+  const keys = Object.keys(ws);
+  let minR = Infinity, minC = Infinity, maxR = -1, maxC = -1;
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i];
+    if (!k || k.charAt(0) === '!') continue;
+    let addr = null;
+    try { addr = X.utils.decode_cell(k); } catch (_) { addr = null; }
+    if (!addr || addr.r < 0 || addr.c < 0) continue;
+    if (addr.r < minR) minR = addr.r;
+    if (addr.c < minC) minC = addr.c;
+    if (addr.r > maxR) maxR = addr.r;
+    if (addr.c > maxC) maxC = addr.c;
+  }
+  if (maxR < 0) return ws;
+  let sR = minR, sC = minC, eR = maxR, eC = maxC;
+  if (ws['!ref'] && typeof X.utils.decode_range === 'function') {
+    try {
+      const cur = X.utils.decode_range(ws['!ref']);
+      sR = Math.min(cur.s.r, minR);
+      sC = Math.min(cur.s.c, minC);
+      eR = Math.max(cur.e.r, maxR);
+      eC = Math.max(cur.e.c, maxC);
+    } catch (_) {}
+  }
+  ws['!ref'] = X.utils.encode_range({ s: { r: sR, c: sC }, e: { r: eR, c: eC } });
+  return ws;
+}
+
+/** «Data», «Data fatura», «Dt. documento». Ignora criação, alteração e hora. */
+function tipoCabecalhoDataVenda(raw) {
+  const h = String(raw || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!h) return '';
+  if (/cria|modif|alter|atualiz|extrac|sistema|hora|validade|venc/.test(h)) return '';
+  if (h === 'data') return 'exact';
+  if (/^data\b/.test(h)) return 'data';
+  if (h === 'dt' || /^dt\.?\b/.test(h)) return 'dt';
+  return '';
+}
+
+/**
+ * Coluna de data da linha. «Data» exacta ganha se estiver preenchida.
+ * Se estiver quase vazia e outra coluna de data tiver os dias, fica essa —
+ * senão o mês parecia acabar no último dia em que a primeira coluna vinha preenchida.
+ */
+function indiceColunaDataVenda(headers, dataRows) {
+  const list = Array.isArray(headers) ? headers : [];
+  const candidatos = [];
+  for (let i = 0; i < list.length; i++) {
+    const tipo = tipoCabecalhoDataVenda(list[i]);
+    if (tipo) candidatos.push({ i: i, tipo: tipo });
+  }
+  if (!candidatos.length) return -1;
+  const sample = Array.isArray(dataRows) ? dataRows : [];
+  const limite = Math.min(sample.length, 8000);
+  let best = candidatos[0].i;
+  let bestN = -1;
+  for (let c = 0; c < candidatos.length; c++) {
+    let n = candidatos[c].tipo === 'exact' ? 30 : 0;
+    for (let r = 0; r < limite; r++) {
+      const row = sample[r];
+      if (row && typeof parseDateSC === 'function' && parseDateSC(row[candidatos[c].i])) n++;
+    }
+    if (n > bestN) { bestN = n; best = candidatos[c].i; }
+  }
+  return best;
+}
+
+/**
+ * Data da linha. Célula vazia com o resto preenchido herda a data anterior:
+ * o export SAP omite a data repetida e, sem isto, só a primeira linha de cada dia entra.
+ * Linha em branco ou texto que não é data parte a herança.
+ */
+function dataVendaDaLinha(row, iData, estado) {
+  const st = estado || {};
+  const bruto = row ? row[iData] : '';
+  const dt = typeof parseDateSC === 'function' ? parseDateSC(bruto) : null;
+  if (dt) { st.ultima = dt; return { dt: dt, arrastou: false }; }
+  const texto = bruto == null ? '' : String(bruto).trim();
+  if (texto) { st.ultima = null; return { dt: null, arrastou: false }; }
+  const arr = Array.isArray(row) ? row : [];
+  let conteudo = false;
+  for (let i = 0; i < arr.length; i++) {
+    if (i === iData) continue;
+    if (arr[i] != null && String(arr[i]).trim() !== '') { conteudo = true; break; }
+  }
+  if (!conteudo || !st.ultima) {
+    if (!conteudo) st.ultima = null;
+    return { dt: null, arrastou: false };
+  }
+  return { dt: st.ultima, arrastou: true };
+}
+
+/** Folha com mais cara de vendas. A primeira aba do livro nem sempre é a grelha. */
+function lerMelhorFolhaVendas(wb) {
+  const names = (wb && wb.SheetNames) || [];
+  let best = null;
+  for (let i = 0; i < names.length; i++) {
+    const nome = names[i];
+    const ws = wb.Sheets && wb.Sheets[nome];
+    if (!ws || !window.XLSX || !window.XLSX.utils) continue;
+    alargarIntervaloFolhaExcel(ws);
+    const rows = window.XLSX.utils.sheet_to_json(ws, { header: 1, defval: '', raw: true });
+    if (!rows || !rows.length) continue;
+    const folha = localizarFolhaVendasExcel(rows);
+    const score = pontuarCabecalhoVendasExcel(folha.headers);
+    const n = (folha.dataRows || []).length;
+    if (!best || score > best.score || (score === best.score && n > best.n)) {
+      best = { nome: nome, folha: folha, score: score, n: n, folhas: names.length };
+    }
+  }
+  return best;
+}
+
 /** Junta a linha seguinte só quando ela completa o título («Vendas» + «líquidas»). */
 function fundirCabecalhoVendasExcel(rowA, rowB) {
   const a = Array.isArray(rowA) ? rowA : [];
@@ -34060,6 +34206,8 @@ async function processVendasFile(event) {
     const nomesFicheiros = [];
     let dataMin = null;
     let dataMax = null;
+    let datasArrastadas = 0;
+    const folhasLidas = [];
     const linhasJanela = []; // mês corrente + anterior, antes do dedup (o Fatur. soma todas)
     const mesesIgnoradosSet = new Set();
     const mesesAbertosSet = new Set();
@@ -34092,21 +34240,23 @@ async function processVendasFile(event) {
       setStatus(`<div style="color:var(--muted);font-size:12px">⏳ A ler ficheiro ${fIdx + 1}/${files.length}: <strong>${file.name}</strong> — ${janelaTxt}. Um mês antigo em falta também entra. Meses que já têm valores não são alterados.</div>`);
 
       const buf = await file.arrayBuffer();
-      const wb = window.XLSX.read(buf, { type: 'array' });
-      const ws = wb.Sheets[wb.SheetNames[0]];
-      const rows = window.XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' });
-
-      if (!rows.length) {
+      const wb = window.XLSX.read(buf, { type: 'array', cellDates: false });
+      const melhor = lerMelhorFolhaVendas(wb);
+      const folhaVazia = !melhor || !melhor.folha || (
+        !(melhor.folha.dataRows || []).length && !(melhor.folha.headers || []).some(Boolean)
+      );
+      if (folhaVazia) {
         toast(`Ficheiro vazio: ${file.name}`, 'error');
         continue;
       }
+      if (melhor.nome) folhasLidas.push(melhor.nome);
 
-      const folha = localizarFolhaVendasExcel(rows);
+      const folha = melhor.folha;
       const headers = folha.headers;
       const dataRows = folha.dataRows;
       const iHierarq = headers.findIndex(h => /hierarq/i.test(h) && /prod/i.test(h));
       const iEmissor = headers.findIndex(h => /emissor/i.test(h));
-      const iData = headers.findIndex(h => /^data$/i.test(h));
+      const iData = indiceColunaDataVenda(headers, dataRows);
       const iPeso = indiceColunaPesoLiqVenda(headers); // AA Peso líq.
       const iValor = indiceColunaValorVenda(headers); // só vendas líquidas (não peso, qtd, bruto, unitário, imposto)
       const iVolume = indiceColunaVolumeVenda(headers); // M QtFaturada; não é Fatur. nem peso
@@ -34151,11 +34301,14 @@ async function processVendasFile(event) {
       }
 
       ficheirosOk++;
+      const estadoData = {};
       for (let i = 0; i < dataRows.length; i++) {
         const row = dataRows[i];
         if (!row) continue;
-        const dt = parseDateSC(row[iData]);
+        const lidaData = dataVendaDaLinha(row, iData, estadoData);
+        const dt = lidaData && lidaData.dt;
         if (!dt) continue;
+        if (lidaData.arrastou) datasArrastadas++;
         const dataStr = formatDateISOLocal(dt);
         if (!dataStr) continue;
         // Fora da janela: só entra um mês antigo que esteja mesmo em falta.
@@ -34239,6 +34392,12 @@ async function processVendasFile(event) {
     const txtInternas = linhasIgnoradasInternas
       ? `<br>• <strong>${linhasIgnoradasInternas.toLocaleString('pt-BR')}</strong> linha(s) do cliente 441908 ignoradas (venda interna, DFB e Q Brasil)`
       : '';
+    const txtArrastadas = datasArrastadas
+      ? `<br>• <strong>${datasArrastadas.toLocaleString('pt-BR')}</strong> linha(s) sem data na célula ficaram com a data da linha anterior`
+      : '';
+    const txtFolha = folhasLidas.length
+      ? `<br>• Folha lida: <strong>${folhasLidas.map(s => String(s).replace(/[&<>]/g, c => (c === '&' ? '&amp;' : c === '<' ? '&lt;' : '&gt;'))).join(', ')}</strong>`
+      : '';
 
     if (!linhasJanela.length) {
       setStatus(
@@ -34249,6 +34408,8 @@ async function processVendasFile(event) {
           ${txtAntes2025}
           ${txtDevolucao}
           ${txtInternas}
+          ${txtArrastadas}
+          ${txtFolha}
         </div>`
       );
       localStorage.setItem('delta_vendas_ultima_carga', JSON.stringify({
@@ -34392,7 +34553,7 @@ async function processVendasFile(event) {
       const agregadoNovos = aggregateVendasPorMes(newVendas);
       const baseMap = (coberturaAntes && coberturaAntes.map) ? coberturaAntes.map : new Map();
       const coberturaMerged = mergeCoberturaVendasMesesAbertos(baseMap, agregadoNovos, hoje, cargaCtx);
-      fixarUltimaDataCoberturaJanela(coberturaMerged, linhasJanela, hoje, mesesAbertosSet);
+      fixarUltimaDataCoberturaJanela(coberturaMerged, linhasJanela, hoje, mesesAbertosSet, window._vendasQuadro);
       const coberturaMeta = await salvarVendasCoberturaPersistida(coberturaMerged);
       renderVendasCobertura(coberturaMerged, {
         fromCache: false,
@@ -34425,6 +34586,8 @@ async function processVendasFile(event) {
         ${txtAntes2025}
         ${txtDevolucao}
         ${txtInternas}
+        ${txtArrastadas}
+        ${txtFolha}
         ${histAtualizados ? `<br>• Histórico: ${histAtualizados} cliente(s) com última compra actualizada` : ''}
         ${quadroMsg}
       </div>`
@@ -48793,12 +48956,12 @@ window.addEventListener('DOMContentLoaded', async () => {
 });
 </script>
 <script>
-// v2026-11-25-contrato-no-registo: sem popup instalador. SW só após load + documento activo (evita InvalidStateError)
+// v2026-11-30-vendas-carga-completa: sem popup instalador. SW só após load + documento activo (evita InvalidStateError)
 (function registerSwSafe() {
   if (!('serviceWorker' in navigator)) return;
   var SW_URL = '/delta-foods-equipamentos-app/sw.js';
   var SW_SCOPE = '/delta-foods-equipamentos-app/';
-  var CACHE_KEEP = 'v2026-11-25-contrato-no-registo';
+  var CACHE_KEEP = 'v2026-11-30-vendas-carga-completa';
 
   function tryRegister() {
     try {

@@ -1,6 +1,6 @@
-// Service Worker v2026-11-25-contrato-no-registo — contrato gerado fica no registo
+// Service Worker v2026-11-30-vendas-carga-completa — carga de vendas lê a folha inteira e não recua a data
 // Mantém-se registado (obrigatório para «Instalar aplicação» / PWA standalone).
-const CACHE = 'v2026-11-25-contrato-no-registo';
+const CACHE = 'v2026-11-30-vendas-carga-completa';
 
 self.addEventListener('install', e => {
   self.skipWaiting();
