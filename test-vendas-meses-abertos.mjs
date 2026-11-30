@@ -102,6 +102,13 @@ const fns = [
   'filtrarLinhasVendasMesesAbertos',
   'vendasCoberturaObjToMap',
   'aggregateVendasPorMes',
+  'maxDataVendaISO',
+  'ultimaDataGravadaNoMes',
+  'fixarUltimaDataCoberturaJanela',
+  'tipoCabecalhoDataVenda',
+  'indiceColunaDataVenda',
+  'dataVendaDaLinha',
+  'alargarIntervaloFolhaExcel',
   'mergeCoberturaVendasMesesAbertos',
   'formatDateISOLocal',
   'parseDateSC',
@@ -517,6 +524,85 @@ check('Fatur. por cliente: dias 20–21 fundem sem apagar 1–19; dia repetido n
   assert.equal(tot2, 27500, 'dia 20 actualizado sem duplicar');
 });
 
+check('a data do mês não recua quando o ficheiro acaba antes do dia já gravado', () => {
+  const map = new Map([
+    ['2026-11', { linhas: 781, clientes: 92, ultima_data: '2026-11-24' }],
+    ['2026-10', { linhas: 603, clientes: 37, ultima_data: '2026-10-31' }],
+  ]);
+  const quadro = {
+    meses: {
+      '2026-11': {
+        ultima_data: '2026-11-27',
+        porDia: { '2026-11-24': {}, '2026-11-27': {} },
+        celulas: {},
+      },
+    },
+  };
+  const linhas = [
+    { cod: '1', data: '2026-11-23' },
+    { cod: '2', data: '2026-11-24' },
+  ];
+  ctx.fixarUltimaDataCoberturaJanela(map, linhas, '2026-11-30', new Set(['2026-11']), quadro);
+  assert.equal(map.get('2026-11').ultima_data, '2026-11-27');
+  assert.equal(map.get('2026-11').linhas, 781);
+  assert.equal(map.get('2026-10').ultima_data, '2026-10-31');
+  const soFicheiro = new Map([
+    ['2026-11', { linhas: 10, clientes: 4, ultima_data: '2026-11-20' }],
+  ]);
+  ctx.fixarUltimaDataCoberturaJanela(soFicheiro, [
+    { cod: '9', data: '2026-11-28' },
+  ], '2026-11-30', null, null);
+  assert.equal(soFicheiro.get('2026-11').ultima_data, '2026-11-28');
+});
+
+check('coluna Data vazia não esconde os dias que estão noutra coluna de data', () => {
+  const headers = ['Emissor da ordem', 'Data', 'Data fatura', 'Peso líq.'];
+  const rows = [];
+  for (let d = 1; d <= 40; d++) {
+    const dia = String((d % 28) + 1).padStart(2, '0') + '/11/2026';
+    rows.push(['100 CLIENTE', d === 1 ? '01/11/2026' : '', dia, 1]);
+  }
+  assert.equal(ctx.indiceColunaDataVenda(headers, rows), 2);
+  const cheia = rows.map(r => [r[0], r[2], r[2], r[3]]);
+  assert.equal(ctx.indiceColunaDataVenda(headers, cheia), 1);
+});
+
+check('linha SAP sem data herda o dia anterior e uma linha em branco parte a herança', () => {
+  const st = {};
+  const a = ctx.dataVendaDaLinha(['100 LOJA', '24/11/2026', 10], 1, st);
+  assert.equal(ctx.formatDateISOLocal(a.dt), '2026-11-24');
+  assert.equal(a.arrastou, false);
+  const b = ctx.dataVendaDaLinha(['101 LOJA', '', 12], 1, st);
+  assert.equal(ctx.formatDateISOLocal(b.dt), '2026-11-24');
+  assert.equal(b.arrastou, true);
+  const c = ctx.dataVendaDaLinha(['', '', ''], 1, st);
+  assert.equal(c.dt, null);
+  const d = ctx.dataVendaDaLinha(['102 LOJA', '', 8], 1, st);
+  assert.equal(d.dt, null);
+  const e = ctx.dataVendaDaLinha(['103 LOJA', '27/11/2026', 9], 1, st);
+  assert.equal(ctx.formatDateISOLocal(e.dt), '2026-11-27');
+});
+
+check('intervalo da folha alarga até à última célula, mesmo com !ref curto', () => {
+  function decodeCell(ref) {
+    const m = String(ref).match(/^([A-Z]+)(\d+)$/);
+    const col = m[1].charCodeAt(0) - 65;
+    return { c: col, r: parseInt(m[2], 10) - 1 };
+  }
+  function decodeRange(ref) {
+    const [a, b] = String(ref).split(':');
+    return { s: decodeCell(a), e: decodeCell(b || a) };
+  }
+  function encodeRange(r) {
+    const col = (n) => String.fromCharCode(65 + n);
+    return col(r.s.c) + (r.s.r + 1) + ':' + col(r.e.c) + (r.e.r + 1);
+  }
+  ctx.window.XLSX = { utils: { decode_cell: decodeCell, decode_range: decodeRange, encode_range: encodeRange } };
+  const ws = { '!ref': 'A1:B2', A1: { v: 'Data' }, B1: { v: 'Valor' }, A40: { v: '30/11/2026' }, C40: { v: 99 } };
+  ctx.alargarIntervaloFolhaExcel(ws);
+  assert.equal(ws['!ref'], 'A1:C40');
+});
+
 check('texto da cobertura diz que a carga só lê o mês corrente e o anterior', () => {
   assert.ok(
     html.includes('A carga só lê o mês corrente e o mês anterior')
@@ -527,7 +613,7 @@ check('texto da cobertura diz que a carga só lê o mês corrente e o anterior',
   assert.ok(!html.includes('só entram linhas do dia local de hoje'));
   assert.ok(!html.includes('desde ~2019'));
   assert.ok(!html.includes('desde 2019'));
-  assert.ok(html.includes('v2026-11-25-contrato-no-registo'));
+  assert.ok(html.includes('v2026-11-30-vendas-carga-completa'));
   assert.ok(html.includes('dias presentes no ficheiro') || html.includes('dias do ficheiro'));
   assert.ok(!html.includes('v2026-10-21-nfe-contratos-prod'));
   assert.ok(!html.includes('v2026-10-20-nfe-boletos-parcelas'));
@@ -538,7 +624,7 @@ check('texto da cobertura diz que a carga só lê o mês corrente e o anterior',
   assert.ok(!html.includes('são relidos nem ficam pendentes'));
   assert.ok(!html.includes('Até Jun/2026 = fechado. De Jul/2026 em diante'));
   const sw = fs.readFileSync(path.join(root, 'sw.js'), 'utf8');
-  assert.ok(sw.includes('v2026-11-25-contrato-no-registo'));
+  assert.ok(sw.includes('v2026-11-30-vendas-carga-completa'));
   assert.ok(!sw.includes('v2026-10-21-nfe-contratos-prod'));
   assert.ok(!sw.includes('v2026-10-20-nfe-boletos-parcelas'));
   assert.ok(!sw.includes('v2026-10-14-volume-formulas'));
