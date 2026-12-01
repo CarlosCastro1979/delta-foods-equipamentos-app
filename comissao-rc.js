@@ -35,7 +35,7 @@
     },
     {
       nome: 'RICARDO MIRANDA',
-      ym: '2025-12',
+      ym: '2026-12',
       valor: -8677.09,
       motivo: 'NF do Cencosud não entregues. Comissão paga em Dez/2025',
     },

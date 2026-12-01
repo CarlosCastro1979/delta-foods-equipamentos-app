@@ -328,9 +328,9 @@ check('switchSubTab redirecciona Novo/Por Registar no Varejo via canalRegistosTa
 });
 
 check('Cache SW / dfb-build alinhados (dist-sem-equip-auto)', () => {
-  assert.ok(html.includes('v2026-12-01-comissao-ricardo-cencosud'));
-  assert.ok(sw.includes('v2026-12-01-comissao-ricardo-cencosud'));
-  assert.ok(/<!--\s*dfb-build:[^>]*comissao-ricardo-cencosud[^>]*-->/.test(html.slice(0, 300)));
+  assert.ok(html.includes('v2026-12-01-comissao-ricardo-dez26'));
+  assert.ok(sw.includes('v2026-12-01-comissao-ricardo-dez26'));
+  assert.ok(/<!--\s*dfb-build:[^>]*comissao-ricardo-dez26[^>]*-->/.test(html.slice(0, 300)));
 });
 
 if (process.exitCode) process.exit(process.exitCode);
