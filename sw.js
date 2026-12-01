@@ -1,6 +1,6 @@
-// Service Worker v2026-12-01-comissao-jocinei-gbr — comissão de Jocinei desconta 2771,63 da GBR
+// Service Worker v2026-12-01-comissao-ricardo-cencosud — Ricardo Dez/2025 desconta 8677,09 da Cencosud
 // Mantém-se registado (obrigatório para «Instalar aplicação» / PWA standalone).
-const CACHE = 'v2026-12-01-comissao-jocinei-gbr';
+const CACHE = 'v2026-12-01-comissao-ricardo-cencosud';
 
 self.addEventListener('install', e => {
   self.skipWaiting();
