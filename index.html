@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- dfb-build: v2026-12-01-comissao-alvaro-opcao Álvaro Dez/2026 desconta 748,32 das máquinas bonificadas do Grupo Opção -->
+<!-- dfb-build: v2026-12-01-nfe-6-meses NF e PDF ficam 6 meses; o clique lê um bloco -->
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
@@ -2209,7 +2209,7 @@ var _unused_placeholder = 1;
 <script src="pdf-lib.min.js"></script>
 <script src="nfe-emitidas.js"></script>
 <script src="comissao-rc-mapa.js"></script>
-<script src="comissao-rc.js?v=2026-12-01-comissao-alvaro-opcao"></script>
+<script src="comissao-rc.js?v=2026-12-01-nfe-6-meses"></script>
 <script src="premios-equipa.js?v=2026-11-24-total-pagar"></script>
 <script src="vendas-volume-familias.js"></script>
 <script src="validades-stock.js"></script>
@@ -15549,6 +15549,8 @@ let _nfePdfChunks = 0;
 let _nfeChunksConhecidos = false;
 /** PDF que ainda estão dentro da célula das notas (arquivo pequeno). Saem para blocos na próxima gravação, uma vez. */
 let _nfePdfsInlinePendentes = {};
+/** Índice chave → bloco. Uma pesquisa em todos os blocos estoura o tempo do servidor (HTTP 500). */
+let _nfeIndicePdfMem = null;
 
 function nfeListaTemDocs(lista) {
   for (const c of lista || []) {
@@ -15705,8 +15707,15 @@ function nfeMapaPdfs(notas, prev) {
 }
 
 /** PDF no IndexedDB deste browser. Na nuvem, o binário só entra se o JSON da célula couber. */
+function nfeSoNaJanela(notas) {
+  const lista = Array.isArray(notas) ? notas : [];
+  const hoje = (typeof nfeMesCorrente === 'function') ? nfeMesCorrente() : '';
+  if (!hoje || typeof nfeDentroDaJanela !== 'function') return lista;
+  return lista.filter(n => !n || nfeDentroDaJanela(n.data, hoje));
+}
+
 async function nfePersistir(notas) {
-  const arr = Array.isArray(notas) ? notas : [];
+  const arr = nfeSoNaJanela(notas);
   const ts = new Date().toISOString();
   nfeGuardarAtualizadoEm(ts);
   let pdfsPrev = {};
@@ -15774,6 +15783,10 @@ async function nfePersistir(notas) {
     throw new Error('Supabase HTTP ' + res.status + (t ? ' ' + t.slice(0, 140) : ''));
   }
   try { await nfeLimparChunksPdf(chunks.length); } catch (e) { console.warn('nfe pdf chunks', e); }
+  try {
+    const okInd = await nfeGravarIndicePdf(nfeMapaIndiceDeChunks(chunks, 0), chunks.length ? chunks.length - 1 : -1);
+    if (!okInd) console.warn('nfe indice pdf');
+  } catch (e) { console.warn('nfe indice pdf', e); }
   _nfePdfsNuvem = nfeMapaPdfs(arr, {});
   return nuvem;
 }
@@ -15787,8 +15800,8 @@ async function nfePersistirAcrescimo(todas, comBinario) {
   if (!_nfeChunksConhecidos) {
     throw new Error('Não consegui ler as NF já gravadas. Actualiza a página e tenta outra vez.');
   }
-  const arr = Array.isArray(todas) ? todas : [];
-  const novas = (comBinario || []).filter(n => n && n.chave && typeof nfeTemAlgumBinario === 'function' && nfeTemAlgumBinario(n));
+  const arr = nfeSoNaJanela(todas);
+  const novas = nfeSoNaJanela(comBinario).filter(n => n && n.chave && typeof nfeTemAlgumBinario === 'function' && nfeTemAlgumBinario(n));
   const skip = new Set(novas.map(n => String(n.chave)));
   const inline = [];
   if (typeof nfeNotaDeHitPdf === 'function') {
@@ -15846,6 +15859,16 @@ async function nfePersistirAcrescimo(todas, comBinario) {
   }
   _nfePdfChunks = totalChunks;
   _nfePdfsInlinePendentes = {};
+  if (chunks.length) {
+    try {
+      const prev = await nfeLerIndicePdfNuvem();
+      const mapInd = Object.assign({}, (prev && prev.map) || {}, nfeMapaIndiceDeChunks(chunks, base));
+      const ate = (prev && Number.isFinite(prev.ate) && prev.ate >= 0) ? (totalChunks - 1) : -1;
+      const okInd = await nfeGravarIndicePdf(mapInd, ate);
+      if (!okInd) console.warn('nfe indice pdf');
+    } catch (e) { console.warn('nfe indice pdf', e); }
+  }
+  try { await nfeArquivarPdfsForaDaJanela(todas); } catch (e) { console.warn('nfe arquivo pdf', e); }
   if (typeof nfeMapaPdfs === 'function') _nfePdfsNuvem = nfeMapaPdfs(enviados, _nfePdfsNuvem || {});
   let pdfsPrev = {};
   try {
@@ -16045,15 +16068,19 @@ async function nfeHidrateMeta(opts) {
     const localSet = new Set(local.map(n => n && n.chave).filter(Boolean));
     faltaLocal = base.some(n => n && n.chave && !localSet.has(n.chave));
   }
-  const leves = base.map(n => (typeof nfeNotaSemPdfBinario === 'function' ? nfeNotaSemPdfBinario(n) : n));
-  /* Grava o arquivo completo — nunca só os meses quentes. */
-  if (faltaLocal || alteradas > 0) {
+  let leves = base.map(n => (typeof nfeNotaSemPdfBinario === 'function' ? nfeNotaSemPdfBinario(n) : n));
+  /* Seis meses nesta app. O resto arquiva-se; não fica só o mês corrente. */
+  const antesJanela = leves.length;
+  leves = nfeSoNaJanela(leves);
+  if (faltaLocal || alteradas > 0 || leves.length !== antesJanela) {
     try {
       await idbSet(NFE_IDB_KEY, { notas: leves, ts: new Date().toISOString() });
     } catch (_) {}
   }
   nfeAplicarHotPath(leves);
   if (remote != null || _nfeChunksConhecidos) _nfeMetaPronta = true;
+  try { await nfeLerIndicePdfNuvem(); } catch (_) {}
+  try { await nfeArquivarPdfsForaDaJanela(base); } catch (_) {}
 }
 
 async function nfeGarantirClientes() {
@@ -16167,8 +16194,9 @@ async function nfeOnFiles(ev) {
     }
     /* Junta ao arquivo completo — `_nfeNotas` pode ser só os meses quentes. */
     const primeiro = nfeMergeNotas(nfeArquivoNotas(), atrib);
+    const indicePdf = (typeof _nfeIndicePdfMem !== 'undefined' && _nfeIndicePdfMem && _nfeIndicePdfMem.map) ? _nfeIndicePdfMem.map : null;
     const filtro = typeof nfePdfsPorTratar === 'function'
-      ? nfePdfsPorTratar(primeiro.notas, pdfs)
+      ? nfePdfsPorTratar(primeiro.notas, pdfs, indicePdf ? { naNuvem: indicePdf } : undefined)
       : { pdfs: [], chaves: [], soltosPdf: 0, soltosBoleto: 0 };
     const chavesNovas = new Set(filtro.chaves || []);
     let associado = { notas: [], ligados: 0, soltos: 0 };
@@ -16649,6 +16677,12 @@ function nfeMesAnterior(ym) {
   return y + '-' + String(mo).padStart(2, '0');
 }
 
+/** A NF e o PDF ficam nesta app durante 6 meses. Sem data, fica. */
+function nfeYmNaJanela(ym) {
+  if (typeof nfeDentroDaJanela !== 'function') return true;
+  return nfeDentroDaJanela(ym, nfeMesCorrente());
+}
+
 /** Meses no caminho rápido: corrente + anterior (fuso America/Sao_Paulo). */
 function nfeMesesQuentes() {
   const cur = nfeMesCorrente();
@@ -16732,6 +16766,10 @@ function nfeMostrarACarregarMes(scope, ym) {
 /** Garante o mês no hot path e repinta. Meses antigos mostram «A carregar…» uma vez. */
 async function nfeAbrirMes(scope, ym) {
   const m = nfeYmDeIsoMes(ym) || nfeMesCorrente();
+  if (m && !nfeYmNaJanela(m)) {
+    nfeAgendarPaint(scope, 'mes');
+    return;
+  }
   if (!m || nfeMesJaCarregado(m)) {
     nfeAgendarPaint(scope, 'mes');
     return;
@@ -16821,6 +16859,7 @@ function nfeNotasDoMesDoCanal(canalId, f) {
 }
 
 function nfeEstadoMes(notasMes, mes) {
+  if (mes && !nfeYmNaJanela(mes)) return 'Notas com mais de 6 meses estão arquivadas. Procura noutro lado.';
   const rot = nfeRotuloMes(mes);
   const n = (notasMes || []).length;
   if (!n) return 'Nenhuma nota em ' + rot + '.';
@@ -17160,6 +17199,7 @@ function nfeHtml() {
     : 'Ainda sem data de actualização das NF.';
   return `<div style="font-size:13px;color:var(--muted);margin:0 0 12px;line-height:1.45;">
       <div>${atualizado}</div>
+      <div style="margin-top:4px;">PDFs ficam disponíveis durante 6 meses. Depois ficam arquivados.</div>
       <div style="margin-top:4px;">${estado}</div>
     </div>
     ${nfeFiltrosHtml('geral', doMes)}
@@ -17531,6 +17571,146 @@ async function nfeFetchJsonPdf(url) {
   return res.json();
 }
 
+const NFE_PDF_INDICE_ID = 'nfe_pdfs_indice';
+
+function nfeIdIndicePdf() {
+  return (typeof NFE_PDF_INDICE_ID === 'string' && NFE_PDF_INDICE_ID) ? NFE_PDF_INDICE_ID : 'nfe_pdfs_indice';
+}
+
+function nfeChunksAnunciadosPdf() {
+  const n = (typeof _nfePdfChunks === 'number') ? _nfePdfChunks : 0;
+  return n > 0 ? n : 0;
+}
+
+async function nfeLerIndicePdfNuvem() {
+  if (typeof _nfeIndicePdfMem !== 'undefined' && _nfeIndicePdfMem && _nfeIndicePdfMem.map) return _nfeIndicePdfMem;
+  const base = nfeListaUrlPdf();
+  if (!base) return null;
+  const rows = await nfeFetchJsonPdf(base + '?id=eq.' + encodeURIComponent(nfeIdIndicePdf()) + '&select=data');
+  const data = Array.isArray(rows) && rows[0] && rows[0].data;
+  if (!data || data.__format !== 'nfe_pdfs_indice' || !data.chunks || typeof data.chunks !== 'object') return null;
+  const ate = Number(data.ate);
+  const indice = { ate: Number.isFinite(ate) ? ate : -1, map: data.chunks };
+  if (typeof _nfeIndicePdfMem !== 'undefined') _nfeIndicePdfMem = indice;
+  return indice;
+}
+
+function nfeMapaIndiceDeChunks(chunks, baseIdx) {
+  const map = {};
+  const baseN = Number(baseIdx) || 0;
+  (chunks || []).forEach((lista, i) => {
+    (lista || []).forEach(p => {
+      if (p && p.chave) map[String(p.chave)] = baseN + i;
+    });
+  });
+  return map;
+}
+
+async function nfeGravarIndicePdf(map, ate) {
+  const base = nfeListaUrlPdf();
+  if (!base || typeof fetch !== 'function') return false;
+  const key = (typeof SUPA_KEY === 'string') ? SUPA_KEY : '';
+  const headers = {
+    apikey: key,
+    Authorization: 'Bearer ' + key,
+    Accept: 'application/json',
+    'Content-Type': 'application/json',
+    Prefer: 'resolution=merge-duplicates',
+  };
+  if (typeof HEADERS === 'object' && HEADERS) {
+    Object.assign(headers, HEADERS, { Prefer: 'resolution=merge-duplicates' });
+  }
+  const indice = { ate: Number.isFinite(Number(ate)) ? Number(ate) : -1, map: map || {} };
+  const res = await fetch(base, {
+    method: 'POST',
+    headers: headers,
+    body: JSON.stringify({
+      id: nfeIdIndicePdf(),
+      data: { __format: 'nfe_pdfs_indice', ate: indice.ate, chunks: indice.map },
+      atualizado_em: new Date().toISOString(),
+    }),
+  });
+  if (!res.ok) return false;
+  if (typeof _nfeIndicePdfMem !== 'undefined') _nfeIndicePdfMem = indice;
+  return true;
+}
+
+/** Tira da nuvem o PDF de notas com mais de 6 meses. Não mexe em chave sem data. */
+async function nfeArquivarPdfsForaDaJanela(notas) {
+  if (typeof nfePlanoArquivoPdf !== 'function' || typeof nfeDentroDaJanela !== 'function') return;
+  const indice = await nfeLerIndicePdfNuvem();
+  if (!indice || !indice.map) return;
+  const plano = nfePlanoArquivoPdf(indice.map, notas, nfeMesCorrente());
+  if (!plano || !plano.tirar || !plano.tirar.length) return;
+  const base = nfeListaUrlPdf();
+  const prefix = nfePrefixPdfNuvem();
+  const key = (typeof SUPA_KEY === 'string') ? SUPA_KEY : '';
+  const headers = { apikey: key, Authorization: 'Bearer ' + key, Accept: 'application/json', 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates' };
+  const tirar = new Set(plano.tirar.map(String));
+  for (let i = 0; i < (plano.mistos || []).length; i++) {
+    const id = prefix + plano.mistos[i];
+    const rows = await nfeFetchJsonPdf(base + '?id=eq.' + encodeURIComponent(id) + '&select=data');
+    const data = Array.isArray(rows) && rows[0] && rows[0].data;
+    const pdfs = data && Array.isArray(data.pdfs) ? data.pdfs.filter(p => p && !tirar.has(String(p.chave))) : [];
+    if (!pdfs.length) {
+      plano.apagar.push(plano.mistos[i]);
+      continue;
+    }
+    await fetch(base, {
+      method: 'POST',
+      headers: headers,
+      body: JSON.stringify({ id: id, data: { __format: 'nfe_pdfs', pdfs: pdfs }, atualizado_em: new Date().toISOString() }),
+    });
+  }
+  const apagarIds = (plano.apagar || []).map(n => prefix + n);
+  if (apagarIds.length) {
+    const inList = apagarIds.map(id => '"' + id + '"').join(',');
+    await fetch(base + '?id=in.(' + inList + ')', {
+      method: 'DELETE',
+      headers: { apikey: key, Authorization: 'Bearer ' + key },
+    });
+  }
+  await nfeGravarIndicePdf(plano.manter, indice.ate);
+}
+
+async function nfeLimiteChunksPdf() {
+  const anunciados = nfeChunksAnunciadosPdf();
+  if (anunciados > 0) return anunciados;
+  const base = nfeListaUrlPdf();
+  const prefix = nfePrefixPdfNuvem();
+  if (!base) return 0;
+  const idRes = await nfeFetchJsonPdf(base + '?id=like.' + prefix + '*&select=id');
+  let max = -1;
+  (idRes || []).forEach(r => {
+    const id = r && r.id;
+    const m = String(id || '').match(new RegExp('^' + prefix + '(\\d+)$'));
+    if (m) max = Math.max(max, parseInt(m[1], 10));
+  });
+  const total = max + 1;
+  if (total > 0 && typeof _nfePdfChunks !== 'undefined') _nfePdfChunks = total;
+  return total > 0 ? total : 0;
+}
+
+async function nfeProcurarChunkPdf(ch, desde, ate) {
+  const base = nfeListaUrlPdf();
+  const prefix = nfePrefixPdfNuvem();
+  const filtro = encodeURIComponent(JSON.stringify([{ chave: ch }]));
+  const BATCH = 12;
+  const inicio = Math.max(0, Number(desde) || 0);
+  const fim = Math.max(inicio, Number(ate) || 0);
+  for (let end = fim; end > inicio; end -= BATCH) {
+    const start = Math.max(inicio, end - BATCH);
+    const ids = [];
+    for (let i = start; i < end; i++) ids.push(prefix + i);
+    if (!ids.length) continue;
+    const url = base + '?id=in.(' + ids.join(',') + ')&select=id&data-%3Epdfs=cs.' + filtro;
+    const rows = await nfeFetchJsonPdf(url);
+    const id = rows && rows[0] && rows[0].id;
+    if (id) return String(id);
+  }
+  return '';
+}
+
 async function nfeChunksPdfPorIndice(ch) {
   const base = nfeListaUrlPdf();
   const prefix = nfePrefixPdfNuvem();
@@ -17566,15 +17746,35 @@ async function nfeCarregarPdfDaNuvem(ch) {
     return { map: _nfePdfsNuvem, erro: false };
   }
   try {
-    const filtro = encodeURIComponent(JSON.stringify([{ chave: ch }]));
-    const url = base + '?id=like.' + nfePrefixPdfNuvem() + '*&select=data&data-%3Epdfs=cs.' + filtro;
-    let rows;
-    try {
-      rows = await nfeFetchJsonPdf(url);
-    } catch (e) {
-      if (e && e.status === 400) rows = await nfeChunksPdfPorIndice(ch);
-      else throw e;
+    let rows = null;
+    let chunkId = '';
+    let indice = null;
+    try { indice = await nfeLerIndicePdfNuvem(); } catch (_) { indice = null; }
+    if (indice && indice.map && Object.prototype.hasOwnProperty.call(indice.map, ch) && indice.map[ch] != null && indice.map[ch] !== '') {
+      chunkId = nfePrefixPdfNuvem() + indice.map[ch];
     }
+    if (!chunkId) {
+      const total = await nfeLimiteChunksPdf();
+      const ate = indice && Number.isFinite(Number(indice.ate)) ? Number(indice.ate) : -1;
+      const coberto = !!(indice && ate >= 0 && total > 0 && total <= ate + 1);
+      if (!coberto && total > 0) {
+        const desde = ate >= 0 ? ate + 1 : 0;
+        if (total > desde) chunkId = await nfeProcurarChunkPdf(ch, desde, total);
+      } else if (!coberto && total === 0) {
+        const filtro = encodeURIComponent(JSON.stringify([{ chave: ch }]));
+        const url = base + '?id=like.' + nfePrefixPdfNuvem() + '*&select=data&data-%3Epdfs=cs.' + filtro;
+        try {
+          rows = await nfeFetchJsonPdf(url);
+        } catch (e) {
+          if (e && e.status === 400) rows = await nfeChunksPdfPorIndice(ch);
+          else throw e;
+        }
+      }
+    }
+    if (chunkId) {
+      rows = await nfeFetchJsonPdf(base + '?id=eq.' + encodeURIComponent(chunkId) + '&select=data');
+    }
+    if (!rows) rows = [];
     let map = nfeMapaDeRowsPdf(rows);
     if (!nfeMapaTemBytes(map, ch)) {
       const inline = await nfePdfInlineDaCelula(ch);
@@ -17593,7 +17793,12 @@ async function nfeCarregarPdfDaNuvem(ch) {
 
 async function nfePdfResolvido(chave) {
   const ch = String(chave || '').replace(/[^0-9A-Za-z]/g, '');
-  const nota = (_nfeNotas || []).find(n => n && String(n.chave) === ch) || null;
+  const nota = (_nfeNotas || []).find(n => n && String(n.chave) === ch)
+    || ((_nfeTodas || []).find(n => n && String(n.chave) === ch))
+    || null;
+  if (nota && !nfeYmNaJanela(nfeYmNota(nota))) {
+    return { nota, hit: { ok: false, msg: 'Esta NF tem mais de 6 meses e foi arquivada. Procura noutro lado.' } };
+  }
   let map = null;
   if (!nfeNotaJaTemPdf(nota)) {
     try {
@@ -48957,12 +49162,12 @@ window.addEventListener('DOMContentLoaded', async () => {
 });
 </script>
 <script>
-// v2026-12-01-comissao-alvaro-opcao: Álvaro Dez/2026 desconta 748,32 do Grupo Opção
+// v2026-12-01-nfe-6-meses: NF e PDF ficam 6 meses; depois arquivam-se
 (function registerSwSafe() {
   if (!('serviceWorker' in navigator)) return;
   var SW_URL = '/delta-foods-equipamentos-app/sw.js';
   var SW_SCOPE = '/delta-foods-equipamentos-app/';
-  var CACHE_KEEP = 'v2026-12-01-comissao-alvaro-opcao';
+  var CACHE_KEEP = 'v2026-12-01-nfe-6-meses';
 
   function tryRegister() {
     try {

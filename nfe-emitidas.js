@@ -298,6 +298,73 @@
     return m[3] + '-' + mes;
   }
 
+  /** Meses em que a NF e o PDF ficam nesta app. Depois disto arquiva-se. */
+  var NFE_JANELA_MESES = 6;
+
+  function nfeSomarYm(ym, delta) {
+    var m = String(ym || '').match(/^(\d{4})-(\d{2})$/);
+    if (!m) return '';
+    var i = Number(m[1]) * 12 + (Number(m[2]) - 1) + Number(delta || 0);
+    var y = Math.floor(i / 12);
+    var mo = i % 12;
+    if (mo < 0) { mo += 12; y -= 1; }
+    return String(y) + '-' + String(mo + 1).padStart(2, '0');
+  }
+
+  /**
+   * true se a data (ou YYYY-MM) ainda está nos últimos 6 meses, incluindo o mês corrente.
+   * Sem data fica: não se arquiva uma nota que não sabemos datar.
+   */
+  function nfeDentroDaJanela(dataOuYm, ymHoje, meses) {
+    var n = meses == null ? NFE_JANELA_MESES : Number(meses);
+    if (!n || n < 1) n = NFE_JANELA_MESES;
+    var ym = nfeYmDeData(dataOuYm);
+    if (!ym && /^\d{4}-\d{2}$/.test(String(dataOuYm || ''))) ym = String(dataOuYm);
+    var hoje = nfeYmDeData(ymHoje) || (/^\d{4}-\d{2}$/.test(String(ymHoje || '')) ? String(ymHoje) : '');
+    if (!ym || !hoje) return true;
+    var corte = nfeSomarYm(hoje, -(n - 1));
+    if (!corte) return true;
+    return ym >= corte;
+  }
+
+  /**
+   * Que blocos de PDF saem da nuvem. Só tira chave com data conhecida fora da janela.
+   * Bloco só com essas chaves apaga-se; bloco misto reescreve-se sem elas.
+   */
+  function nfePlanoArquivoPdf(map, notas, ymHoje) {
+    var dataDe = {};
+    (notas || []).forEach(function (n) {
+      if (n && n.chave) dataDe[String(n.chave)] = n.data || '';
+    });
+    var porChunk = {};
+    var tirar = [];
+    Object.keys(map || {}).forEach(function (ch) {
+      var id = String(map[ch]);
+      if (!porChunk[id]) porChunk[id] = [];
+      porChunk[id].push(ch);
+      var d = dataDe[ch];
+      if (!d) return;
+      if (!nfeDentroDaJanela(d, ymHoje)) tirar.push(ch);
+    });
+    var tirarSet = {};
+    tirar.forEach(function (ch) { tirarSet[ch] = true; });
+    var apagar = [];
+    var mistos = [];
+    Object.keys(porChunk).forEach(function (id) {
+      var chaves = porChunk[id];
+      var n = 0;
+      chaves.forEach(function (ch) { if (tirarSet[ch]) n++; });
+      if (!n) return;
+      if (n === chaves.length) apagar.push(id);
+      else mistos.push(id);
+    });
+    var manter = {};
+    Object.keys(map || {}).forEach(function (ch) {
+      if (!tirarSet[ch]) manter[ch] = map[ch];
+    });
+    return { apagar: apagar, mistos: mistos, tirar: tirar, manter: manter };
+  }
+
   /**
    * NPess que conta, por código SAP. Códigos diferentes não se juntam.
    * É o das vendas mais recentes: o mês maior; se 2026 já tem vendas, 2025 não entra.
@@ -1360,7 +1427,7 @@
    * não se voltam a fundir nem a enviar. Boletos a mais trazem a DANFE
    * do ZIP para refazer o PDF único. PDF sem nota fica solto.
    */
-  function nfePdfsPorTratar(notas, pdfs) {
+  function nfePdfsPorTratar(notas, pdfs, opt) {
     var by = new Map();
     (notas || []).forEach(function (n) {
       if (n && n.chave && !by.has(String(n.chave))) by.set(String(n.chave), n);
@@ -1405,16 +1472,19 @@
       else if (!porChave.get(ch).danfe) porChave.get(ch).danfe = p;
     });
 
+    var naNuvem = opt && opt.naNuvem;
     var tratar = [];
     var chaves = [];
     porChave.forEach(function (pack, ch) {
       var ex = by.get(ch);
       var nBol = pack.boletos.length;
-      var precisaDanfe = !!(pack.danfe && !nfeTemMarcaDanfe(ex));
-      var precisaBoleto = nBol > nfeContaBoletosMarca(ex);
+      var fora = !!(naNuvem && !Object.prototype.hasOwnProperty.call(naNuvem, String(ch)));
+      var precisaDanfe = !!(pack.danfe && (!nfeTemMarcaDanfe(ex) || fora));
+      var precisaBoleto = nBol > nfeContaBoletosMarca(ex) || !!(fora && nBol > 0);
       var teraDanfe = !!(pack.danfe || nfeTemMarcaDanfe(ex));
       var bolDepois = Math.max(nBol, nfeContaBoletosMarca(ex));
       var precisaJunto = !!(teraDanfe && bolDepois > 0 && pack.danfe && nBol > 0 && !nfeTemMarcaJunto(ex));
+      if (fora && pack.danfe && nBol > 0) precisaJunto = true;
       if (precisaBoleto && nfeTemMarcaJunto(ex)) precisaJunto = true;
       if (!precisaDanfe && !precisaBoleto && !precisaJunto) return;
       chaves.push(ch);
@@ -1545,6 +1615,10 @@
     nfeMapaPdfsDeChunks: nfeMapaPdfsDeChunks,
     nfeJuntarPdfsLocais: nfeJuntarPdfsLocais,
     nfePdfDaNota: nfePdfDaNota,
+    NFE_JANELA_MESES: NFE_JANELA_MESES,
+    nfeSomarYm: nfeSomarYm,
+    nfeDentroDaJanela: nfeDentroDaJanela,
+    nfePlanoArquivoPdf: nfePlanoArquivoPdf,
     nfeReadZipEntries: nfeReadZipEntries,
     nfeReadZipXmls: nfeReadZipXmls,
   };
