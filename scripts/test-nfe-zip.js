@@ -334,7 +334,7 @@ function testUiCarga() {
   assert(canal.includes('id="canal-nfe-host"'), 'as notas renderizam-se no menu do canal');
   assert(!canal.includes('type="file"'), 'o menu do canal não carrega o zip');
   assert(html.includes('nfeNotasDoCanal(_nfeNotas, canalId)'), 'o menu do canal usa o filtro por canal');
-  assert(html.includes('v2026-12-01-comissao-alvaro-opcao'), 'service worker referido no index');
+  assert(html.includes('v2026-12-01-nfe-6-meses'), 'service worker referido no index');
   assert(!html.includes('v2026-10-21-nfe-mes-quente'), 'service worker antigo já não está no index');
   assert(!html.includes('v2026-10-21-nfe-filtros-rapidos'), 'service worker antigo já não está no index');
   assert(!html.includes('v2026-10-21-contratos-autosave'), 'service worker antigo já não está no index');
@@ -346,7 +346,7 @@ function testUiCarga() {
   assert(!html.includes('v2026-10-02-nf-mesmo-vendedor'), 'service worker referido no index');
   assert(!html.includes('v2026-10-02-vendedor-atual'), 'service worker referido no index');
   assert(!html.includes('v2026-10-02-nfe-pdf'), 'service worker referido no index');
-  assert(sw.includes('v2026-12-01-comissao-alvaro-opcao'), 'service worker actualizado');
+  assert(sw.includes('v2026-12-01-nfe-6-meses'), 'service worker actualizado');
   assert(!sw.includes('v2026-10-21-nfe-mes-quente'), 'service worker antigo já não está no sw');
   assert(!sw.includes('v2026-10-21-nfe-filtros-rapidos'), 'service worker antigo já não está no sw');
   assert(!sw.includes('v2026-10-21-contratos-autosave'), 'service worker antigo já não está no sw');
@@ -1421,6 +1421,33 @@ async function testMesesQuentesHotPath() {
   g = ui.nfeHtml();
   assert(g.includes('102605') && !g.includes('101100'), 'voltar a Outubro é imediato (já estava quente)');
   assert(ui.nfeMesJaCarregado('2026-08'), 'Agosto fica em cache na sessão');
+
+  const antiga = { chave: 'V1', numero: '100001', canalId: 'horeca', canalNome: 'Horeca', vendedor: 'Daniela Santos', cliente: 'Velha Ltda', cod: '9', valor: 3, data: '2024-11-02', status: 'unico', temPdf: true };
+  ui.nfeAplicarHotPath(notas.concat([antiga]));
+  await ui.nfeSetFiltro('geral', 'mes', '2024-11');
+  await new Promise(r => setTimeout(r, 0));
+  g = ui.nfeHtml();
+  assert(g.includes('estão arquivadas'), 'mês com mais de 6 meses diz que foi arquivado, veio ' + g.slice(0, 400));
+  assert(!g.includes('100001'), 'a nota de Nov/2024 não entra na lista');
+  assert(!ui.getNotas().some(n => n.chave === 'V1'), 'Nov/2024 não vai para o hot path');
+}
+
+function testJanelaSeisMeses() {
+  assert(nfe.NFE_JANELA_MESES === 6, 'a janela são 6 meses');
+  assert(nfe.nfeSomarYm('2026-12', -5) === '2026-07', 'Dezembro menos 5 meses é Julho');
+  assert(nfe.nfeDentroDaJanela('2026-07-01', '2026-12') === true, 'Julho ainda está na janela em Dezembro');
+  assert(nfe.nfeDentroDaJanela('2026-06-30', '2026-12') === false, 'Junho já saiu em Dezembro');
+  assert(nfe.nfeDentroDaJanela('2024-11-02', '2026-12') === false, 'Nov/2024 está fora');
+  assert(nfe.nfeDentroDaJanela('2026-10-20', '2026-10') === true, 'o mês corrente fica');
+  assert(nfe.nfeDentroDaJanela('', '2026-12') === true, 'sem data não se arquiva');
+  const plano = nfe.nfePlanoArquivoPdf(
+    { a: 0, b: 0, c: 1 },
+    [{ chave: 'a', data: '2024-11-02' }, { chave: 'b', data: '2026-10-01' }, { chave: 'c', data: '2026-01-15' }],
+    '2026-12'
+  );
+  assert(plano.apagar.join(',') === '1', 'bloco só com notas velhas apaga-se, veio ' + plano.apagar.join(','));
+  assert(plano.mistos.join(',') === '0', 'bloco misto reescreve-se');
+  assert(plano.manter.b === 0 && !plano.manter.a && !plano.manter.c, 'o índice fica só com a nota dos últimos 6 meses');
 }
 
 testAtribuicao();
@@ -1459,6 +1486,10 @@ function testPdfsPorTratar() {
   };
   const repetida = nfe.nfePdfsPorTratar([pronta], [danfe, b1, b2, b3]);
   assert(repetida.chaves.length === 0 && repetida.pdfs.length === 0, 'nota já com DANFE, boletos e PDF junto não volta a ser fundida');
+  const semNuvem = nfe.nfePdfsPorTratar([pronta], [danfe, b1, b2, b3], { naNuvem: {} });
+  assert(semNuvem.chaves.length === 1 && semNuvem.pdfs.length === 4, 'marca sem bytes na nuvem volta a entrar no ZIP, veio ' + semNuvem.pdfs.length);
+  const comNuvem = nfe.nfePdfsPorTratar([pronta], [danfe, b1, b2, b3], { naNuvem: { [chave]: 4 } });
+  assert(comNuvem.chaves.length === 0 && comNuvem.pdfs.length === 0, 'chave que já está num bloco não se repete');
   const faltaJunto = Object.assign({}, pronta, { temPdfJunto: false, pdfJuntoNome: '' });
   const refaz = nfe.nfePdfsPorTratar([faltaJunto], [danfe, b1, b2, b3]);
   assert(refaz.chaves.length === 1 && refaz.pdfs.length === 4, 'sem PDF junto, a DANFE e os boletos voltam a entrar uma vez');
@@ -1478,6 +1509,7 @@ function testPdfsPorTratar() {
 }
 
 testCargaLeve();
+testJanelaSeisMeses();
 testPdfsPorTratar();
 testXmlAvulso();
 testUiCarga();
@@ -2231,6 +2263,43 @@ async function testPdfTabletNuvem() {
   await apiVazio.nfeAbrirPdf(chave);
   assert(toastsVazio.some(t => t.indexOf('não tem o PDF na nuvem') >= 0), 'bloco vazio com marca diz que o PDF não está na nuvem, veio ' + toastsVazio.join('|'));
   assert(!toastsVazio.some(t => t.indexOf('Esta NF não tem PDF.') >= 0), 'bloco vazio não usa a mensagem genérica');
+
+  const fetchesInd = [];
+  global._nfePdfChunks = 4;
+  global._nfeIndicePdfMem = null;
+  global.fetch = async (url) => {
+    fetchesInd.push(String(url));
+    const u = String(url);
+    if (u.indexOf('nfe_pdfs_indice') >= 0) {
+      return { ok: true, status: 200, json: async () => [{ data: { __format: 'nfe_pdfs_indice', ate: 3, chunks: { [chave]: 2 } } }] };
+    }
+    if (u.indexOf('id=eq.nfe_pdfs_2') >= 0) return { ok: true, status: 200, json: async () => chunk };
+    return { ok: true, status: 200, json: async () => [] };
+  };
+  blobs.length = 0;
+  const toastsInd = [];
+  global.toast = (m) => { toastsInd.push(String(m)); };
+  const apiInd = loadNfeUi([notaLeve()], '', 'nfe');
+  await apiInd.nfeAbrirPdf(chave);
+  assert(!toastsInd.some(t => /não tem PDF|nao tem pdf|nuvem/i.test(t)), 'com índice o PDF abre, veio ' + toastsInd.join('|'));
+  assert(fetchesInd.some(u => u.indexOf('id=eq.nfe_pdfs_2') >= 0), 'o clique pede só o bloco indicado, veio ' + fetchesInd.join('|'));
+  assert(!fetchesInd.some(u => u.indexOf('id=like.') >= 0 && u.indexOf('select=data') >= 0), 'com índice não varre todos os blocos');
+  const indBlob = blobs.find(b => b && b.size > 0);
+  assert(indBlob && Buffer.from(await indBlob.arrayBuffer()).equals(junto), 'o índice abre o PDF junto');
+
+  const fetchesVelha = [];
+  global.fetch = async (url) => {
+    fetchesVelha.push(String(url));
+    return { ok: true, status: 200, json: async () => [] };
+  };
+  const toastsVelha = [];
+  global.toast = (m) => { toastsVelha.push(String(m)); };
+  const apiVelha = loadNfeUi([{
+    chave: chave, numero: '55', data: '2024-11-02', temPdf: true, cliente: 'Velha', valor: 1, status: 'unico', canalId: 'horeca',
+  }], '', 'nfe');
+  await apiVelha.nfeAbrirPdf(chave);
+  assert(toastsVelha.some(t => t.indexOf('foi arquivada') >= 0), 'NF com mais de 6 meses não tenta ler o PDF, veio ' + toastsVelha.join('|'));
+  assert(fetchesVelha.length === 0, 'nota arquivada não pede a nuvem');
 }
 
 testMesesQuentesHotPath()

@@ -1,6 +1,6 @@
-// Service Worker v2026-12-01-comissao-alvaro-opcao — Álvaro Dez/2026 desconta 748,32 do Grupo Opção
+// Service Worker v2026-12-01-nfe-6-meses — NF e PDF ficam 6 meses
 // Mantém-se registado (obrigatório para «Instalar aplicação» / PWA standalone).
-const CACHE = 'v2026-12-01-comissao-alvaro-opcao';
+const CACHE = 'v2026-12-01-nfe-6-meses';
 
 self.addEventListener('install', e => {
   self.skipWaiting();
