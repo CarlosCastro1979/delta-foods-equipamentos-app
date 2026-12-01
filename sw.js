@@ -1,6 +1,6 @@
-// Service Worker v2026-11-30-accuracy-media-meses — ranking de accuracy é a média dos meses com resultado
+// Service Worker v2026-12-01-comissao-jocinei-gbr — comissão de Jocinei desconta 2771,63 da GBR
 // Mantém-se registado (obrigatório para «Instalar aplicação» / PWA standalone).
-const CACHE = 'v2026-11-30-accuracy-media-meses';
+const CACHE = 'v2026-12-01-comissao-jocinei-gbr';
 
 self.addEventListener('install', e => {
   self.skipWaiting();

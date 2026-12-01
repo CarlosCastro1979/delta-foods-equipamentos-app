@@ -36,6 +36,7 @@ const {
   guardarMapaComissaoRc,
   COMISSAO_RC_SUPA_ID,
   aplicarCarryComissao,
+  ajusteComissaoRc,
   estadoMensalComissaoRc,
   resumoAnualComissaoRc,
   htmlResumoAnualComissaoRc,
@@ -398,9 +399,10 @@ check('Jocinei Out/2026: 8283,23 a descontar e o saldo abate nos meses seguintes
 
   const nov = estadoMensalComissaoRc(mapa, store, '2026-11').linhas.find(r => r.nome === 'Jocinei Neves');
   assert.equal(nov.comissao, 4000);
-  assert.equal(nov.abatimento, 4000);
+  assert.equal(nov.ajuste, -2771.63);
+  assert.equal(nov.abatimento, 6771.63);
   assert.equal(nov.aPagar, 0);
-  assert.equal(nov.saldo, -3396.5);
+  assert.equal(nov.saldo, -6168.13);
 
   const anual26 = resumoAnualComissaoRc(mapa, store, 2026);
   const outAnual = anual26.meses['2026-10'].passos['Jocinei Neves'];
@@ -408,14 +410,30 @@ check('Jocinei Out/2026: 8283,23 a descontar e o saldo abate nos meses seguintes
   assert.equal(outAnual.abatimento, 8283.23);
   assert.equal(outAnual.aPagar, 0);
   assert.equal(outAnual.saldo, -7396.5);
-  assert.equal(anual26.meses['2026-11'].passos['Jocinei Neves'].abatimento, 4000);
+  assert.equal(anual26.meses['2026-11'].passos['Jocinei Neves'].abatimento, 6771.63);
   assert.equal(anual26.meses['2026-11'].aPagar['Jocinei Neves'], 0);
 
   const anual = resumoAnualComissaoRc(mapa, store, 2027);
   const jan = anual.meses['2027-01'].passos['Jocinei Neves'];
   assert.equal(jan.aPagar, 0);
-  assert.equal(jan.saldo, -3396.5);
-  assert.ok(anual.total.saldosDezembro.some(s => s.nome === 'Jocinei Neves' && s.saldo === -3396.5));
+  assert.equal(jan.saldo, -6168.13);
+  assert.ok(anual.total.saldosDezembro.some(s => s.nome === 'Jocinei Neves' && s.saldo === -6168.13));
+});
+
+check('Jocinei Nov/2026: 2771,63 da GBR entra a negativo e aumenta a dívida', () => {
+  const aj = ajusteComissaoRc('Jocinei Neves', '2026-11');
+  assert.equal(aj.valor, -2771.63);
+  assert.equal(aj.motivo, 'Dívidas por pagar da GBR');
+  const mapa = mapaDeLinhasComissaoRc([
+    { pessoa: 'JOCINEI NEVES', cod: '433642', nome: 'Gbr Comercio E Distribuicao Ltda' },
+  ]);
+  const store = { meses: { '2026-11': mesFatur('433642', 10000) } };
+  const nov = estadoMensalComissaoRc(mapa, store, '2026-11').linhas[0];
+  assert.equal(nov.comissao, 400);
+  assert.equal(nov.ajuste, -2771.63);
+  assert.equal(nov.abatimento, 2771.63);
+  assert.equal(nov.aPagar, 0);
+  assert.equal(nov.saldo, -2371.63);
 });
 
 check('dívida do ano anterior abate em Janeiro', () => {
@@ -575,8 +593,8 @@ check('submenus mensal e anual e o carregador de RC mantêm-se', () => {
   assert.ok(js.includes('ccExact: true'));
   assert.ok(js.includes('estadoMensalComissaoRc(_crMapa, store, periodo.ym)'));
   assert.ok(js.includes("emailBtn.style.display = _crVista === 'anual' ? 'none' : ''"));
-  assert.ok(sw.includes('v2026-11-16-outlook-anexo-eml'));
-  assert.ok(html.includes('v2026-11-16-outlook-anexo-eml'));
+  assert.ok(sw.includes('v2026-12-01-comissao-jocinei-gbr'));
+  assert.ok(html.includes('v2026-12-01-comissao-jocinei-gbr'));
 });
 
 check('email da comissão mensal: destinatários, saudação, quadro e detalhe 749002', () => {
@@ -759,8 +777,8 @@ check('o ecrã Dados tem o carregador por baixo da lista de clientes', () => {
   assert.ok(fn.includes("toast('Guardado')"));
   assert.ok(!fn.includes('publicarListaClientesSupabase'));
   assert.ok(!fn.includes('vendas_quadro'));
-  assert.ok(sw.includes('v2026-11-16-outlook-anexo-eml'));
-  assert.ok(html.includes('v2026-11-16-outlook-anexo-eml'));
+  assert.ok(sw.includes('v2026-12-01-comissao-jocinei-gbr'));
+  assert.ok(html.includes('v2026-12-01-comissao-jocinei-gbr'));
 });
 
 function folhaExcelFalsa() {

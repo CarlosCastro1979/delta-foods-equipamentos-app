@@ -27,6 +27,12 @@
       valor: -8283.23,
       motivo: 'Comissão recebida sobre venda que o cliente não pagou',
     },
+    {
+      nome: 'JOCINEI NEVES',
+      ym: '2026-11',
+      valor: -2771.63,
+      motivo: 'Dívidas por pagar da GBR',
+    },
   ];
   /** NPess do vendedor Diogo Oliveira. Qualquer um destes, ou um nome com «Diogo», fica de fora. */
   var COMISSAO_RC_NPESS_DIOGO = {
