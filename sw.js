@@ -1,6 +1,6 @@
-// Service Worker v2026-12-01-comissao-ricardo-cencosud — Ricardo Dez/2025 desconta 8677,09 da Cencosud
+// Service Worker v2026-12-01-comissao-ricardo-dez26 — Ricardo lança 8677,09 da Cencosud em Dez/2026
 // Mantém-se registado (obrigatório para «Instalar aplicação» / PWA standalone).
-const CACHE = 'v2026-12-01-comissao-ricardo-cencosud';
+const CACHE = 'v2026-12-01-comissao-ricardo-dez26';
 
 self.addEventListener('install', e => {
   self.skipWaiting();

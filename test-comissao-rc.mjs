@@ -453,23 +453,24 @@ check('dívida do ano anterior abate em Janeiro', () => {
   };
   const dez = estadoMensalComissaoRc(mapa, store, '2025-12').linhas.find(r => r.nome === 'RICARDO MIRANDA');
   assert.equal(dez.comissao, -10);
+  assert.equal(dez.ajuste, 0);
   assert.equal(dez.aPagar, 0);
-  assert.equal(dez.saldo, -8687.09);
-  assert.ok(dez.comentario.includes('Cencosud'));
+  assert.equal(dez.saldo, -10);
+  assert.equal(dez.comentario || '', '');
 
   const jan = estadoMensalComissaoRc(mapa, store, '2026-01').linhas.find(r => r.nome === 'RICARDO MIRANDA');
   assert.equal(jan.comissao, 0);
   assert.equal(jan.abatimento, 0);
   assert.equal(jan.aPagar, 0);
-  assert.equal(jan.saldo, -8687.09);
+  assert.equal(jan.saldo, -10);
   assert.equal(jan.comentario || '', '');
 
   const fev = estadoMensalComissaoRc(mapa, store, '2026-02').linhas.find(r => r.nome === 'RICARDO MIRANDA');
   assert.equal(fev.comissao, 20);
-  assert.equal(fev.abatimento, 20);
-  assert.equal(fev.aPagar, 0);
-  assert.equal(fev.saldo, -8667.09);
-  assert.ok(fev.comentario.includes('Cencosud'));
+  assert.equal(fev.abatimento, 10);
+  assert.equal(fev.aPagar, 10);
+  assert.equal(fev.saldo, 0);
+  assert.equal(fev.comentario || '', '');
 
   const anual = resumoAnualComissaoRc(mapa, store, 2026);
   const chavesAno = [];
@@ -482,14 +483,18 @@ check('dívida do ano anterior abate em Janeiro', () => {
   assert.equal(ric(1).comissao, 0);
   assert.equal(ric(1).aPagar, 0);
   assert.equal(anual.meses['2026-01'].aPagar['RICARDO MIRANDA'], 0);
-  assert.equal(ric(1).saldo, -8687.09);
+  assert.equal(ric(1).saldo, -10);
   assert.equal(ric(2).comissao, 20);
-  assert.equal(ric(2).abatimento, 20);
-  assert.equal(ric(2).aPagar, 0);
-  assert.equal(anual.meses['2026-02'].aPagar['RICARDO MIRANDA'], 0);
-  assert.equal(ric(2).saldo, -8667.09);
-  assert.ok(ric(2).comentario.includes('Cencosud'));
-  assert.equal(ric(12).saldo, -8667.09);
+  assert.equal(ric(2).abatimento, 10);
+  assert.equal(ric(2).aPagar, 10);
+  assert.equal(anual.meses['2026-02'].aPagar['RICARDO MIRANDA'], 10);
+  assert.equal(ric(2).saldo, 0);
+  assert.equal(ric(2).comentario || '', '');
+  assert.equal(ric(12).abatimento, 8677.09);
+  assert.equal(ric(12).aPagar, 0);
+  assert.equal(ric(12).saldo, -8677.09);
+  assert.ok(ric(12).comentario.includes('Cencosud'));
+  assert.ok(ric(12).comentario.includes('Dez/2025'));
   assert.ok(chavesAno.filter(ym => ym < '2026-10').every(ym => {
     const r = anual.meses[ym].passos['JOCINEI NEVES'];
     return r.aPagar === 0 && r.saldo === 0 && r.comissao === 0;
@@ -504,13 +509,14 @@ check('dívida do ano anterior abate em Janeiro', () => {
   assert.equal(jocNov.saldo, -11054.86);
   assert.ok(jocNov.comentario.includes('GBR'));
   assert.equal(anual.meses['2026-12'].passos['JOCINEI NEVES'].saldo, -11054.86);
-  assert.equal(anual.total.saldoDezembro, -19721.95);
-  assert.ok(anual.total.saldosDezembro.some(s => s.nome === 'RICARDO MIRANDA' && s.saldo === -8667.09));
+  assert.equal(anual.total.saldoDezembro, -19731.95);
+  assert.ok(anual.total.saldosDezembro.some(s => s.nome === 'RICARDO MIRANDA' && s.saldo === -8677.09));
   assert.ok(anual.total.saldosDezembro.some(s => s.nome === 'JOCINEI NEVES' && s.saldo === -11054.86));
 });
 
-check('Ricardo Dez/2025: 8677,09 da Cencosud comenta os meses em que o valor é abatido', () => {
-  const aj = ajusteComissaoRc('Ricardo Miranda', '2025-12');
+check('Ricardo: 8677,09 da Cencosud lança-se em Dez/2026 e o comentário fica nesse abatimento', () => {
+  assert.equal(ajusteComissaoRc('Ricardo Miranda', '2025-12').valor, 0);
+  const aj = ajusteComissaoRc('Ricardo Miranda', '2026-12');
   assert.equal(aj.valor, -8677.09);
   assert.equal(aj.motivo, 'NF do Cencosud não entregues. Comissão paga em Dez/2025');
   const mapa = mapaDeLinhasComissaoRc([
@@ -519,30 +525,42 @@ check('Ricardo Dez/2025: 8677,09 da Cencosud comenta os meses em que o valor é 
   const store = {
     meses: {
       '2025-12': mesFatur('749002', 25000),
-      '2026-01': mesFatur('749002', 50000),
-      '2026-02': mesFatur('749002', 0),
+      '2026-11': mesFatur('749002', 0),
     },
   };
-  const dez = estadoMensalComissaoRc(mapa, store, '2025-12').linhas[0];
-  assert.equal(dez.comissao, 1000);
-  assert.equal(dez.ajuste, -8677.09);
-  assert.equal(dez.abatimento, 8677.09);
-  assert.equal(dez.aPagar, 0);
-  assert.equal(dez.saldo, -7677.09);
-  assert.ok(dez.comentario.includes('Cencosud'));
-  assert.ok(dez.comentario.includes('Dez/2025'));
+  const dez25 = estadoMensalComissaoRc(mapa, store, '2025-12').linhas[0];
+  assert.equal(dez25.comissao, 1000);
+  assert.equal(dez25.ajuste, 0);
+  assert.equal(dez25.aPagar, 1000);
+  assert.equal(dez25.saldo, 0);
+  assert.equal(dez25.comentario || '', '');
 
-  const jan = estadoMensalComissaoRc(mapa, store, '2026-01').linhas[0];
+  const dez26 = estadoMensalComissaoRc(mapa, store, '2026-12').linhas[0];
+  assert.equal(dez26.comissao, 0);
+  assert.equal(dez26.ajuste, -8677.09);
+  assert.equal(dez26.abatimento, 8677.09);
+  assert.equal(dez26.aPagar, 0);
+  assert.equal(dez26.saldo, -8677.09);
+  assert.ok(dez26.comentario.includes('Cencosud'));
+  assert.ok(dez26.comentario.includes('Dez/2025'));
+
+  const depois = {
+    meses: {
+      '2026-12': mesFatur('749002', 0),
+      '2027-01': mesFatur('749002', 50000),
+      '2027-02': mesFatur('749002', 0),
+    },
+  };
+  const jan = estadoMensalComissaoRc(mapa, depois, '2027-01').linhas[0];
   assert.equal(jan.ajuste, 0);
   assert.equal(jan.abatimento, 2000);
   assert.equal(jan.aPagar, 0);
-  assert.equal(jan.saldo, -5677.09);
+  assert.equal(jan.saldo, -6677.09);
   assert.ok(jan.comentario.includes('Cencosud'));
-
-  const fev = estadoMensalComissaoRc(mapa, store, '2026-02').linhas[0];
+  const fev = estadoMensalComissaoRc(mapa, depois, '2027-02').linhas[0];
   assert.equal(fev.abatimento, 0);
   assert.equal(fev.comentario || '', '');
-  assert.equal(fev.saldo, -5677.09);
+  assert.equal(fev.saldo, -6677.09);
 });
 
 check('resumo anual é meses × RC: 12 chaves, nomes nas colunas, célula = a pagar', () => {
@@ -582,37 +600,41 @@ check('resumo anual é meses × RC: 12 chaves, nomes nas colunas, célula = a pa
   assert.equal(anual.total.porRc['RICARDO MIRANDA'], 30);
   assert.equal(anual.total.porRc['ÁLVARO MESQUITA'], 20);
   assert.equal(anual.total.aPagar, 50);
-  assert.equal(anual.total.saldoDezembro, 0);
-  assert.deepEqual(anual.total.saldosDezembro, []);
+  assert.equal(anual.total.saldoDezembro, -8677.09);
+  assert.deepEqual(anual.total.saldosDezembro, [{ nome: 'RICARDO MIRANDA', saldo: -8677.09 }]);
 
   const html = htmlResumoAnualComissaoRc(anual);
   assert.equal((html.match(/<tr/g) || []).length, 14);
   for (const mes of ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro']) {
-    assert.equal(html.split(mes).length - 1, 1, mes);
+    const vezes = html.split(mes).length - 1;
+    assert.equal(vezes, mes === 'Dezembro' ? 2 : 1, mes);
   }
   assert.ok(html.indexOf('>Mês<') < html.indexOf('>ÁLVARO MESQUITA<'));
   assert.ok(html.indexOf('>ÁLVARO MESQUITA<') < html.indexOf('>RICARDO MIRANDA<'));
   assert.ok(html.indexOf('>RICARDO MIRANDA<') < html.indexOf('>Total<'));
   assert.equal(html.split('ÁLVARO MESQUITA').length - 1, 1);
-  assert.equal(html.split('RICARDO MIRANDA').length - 1, 1);
+  assert.equal(html.split('RICARDO MIRANDA').length - 1, 2);
   assert.ok(!html.includes('Abatimento'));
   assert.ok(!html.includes('Comissão do mês'));
   assert.ok(!html.includes('<th>RC</th>'));
   assert.ok(html.includes('Comissão negativa não é paga'));
-  assert.ok(!html.includes('Saldo a transportar em Dezembro'));
+  assert.ok(html.includes('Saldo a transportar em Dezembro'));
+  assert.ok(html.includes('8.677,09'));
   assert.ok(!/diogo/i.test(html));
 
   const fim = resumoAnualComissaoRc(mapa, { meses: { '2026-11': mesFatur('5', -250) } }, 2026);
   assert.equal(fim.meses['2026-11'].aPagar['RICARDO MIRANDA'], 0);
   assert.equal(fim.meses['2026-12'].aPagar['RICARDO MIRANDA'], 0);
-  assert.equal(fim.meses['2026-12'].passos['RICARDO MIRANDA'].saldo, -10);
-  assert.deepEqual(fim.total.saldosDezembro, [{ nome: 'RICARDO MIRANDA', saldo: -10 }]);
+  assert.equal(fim.meses['2026-12'].passos['RICARDO MIRANDA'].saldo, -8687.09);
+  assert.equal(fim.meses['2026-12'].passos['RICARDO MIRANDA'].abatimento, 8677.09);
+  assert.ok(fim.meses['2026-12'].passos['RICARDO MIRANDA'].comentario.includes('Cencosud'));
+  assert.deepEqual(fim.total.saldosDezembro, [{ nome: 'RICARDO MIRANDA', saldo: -8687.09 }]);
   const nota = htmlResumoAnualComissaoRc(fim);
   assert.equal((nota.match(/<tr/g) || []).length, 14);
   assert.equal(nota.split('RICARDO MIRANDA').length - 1, 2);
   assert.ok(nota.includes('Saldo a transportar em Dezembro'));
   assert.ok(nota.includes('vq-var-neg'));
-  assert.ok(nota.includes('10,00'));
+  assert.ok(nota.includes('8.687,09'));
   assert.equal(nota.split('ÁLVARO MESQUITA').length - 1, 1);
 });
 
@@ -648,8 +670,8 @@ check('submenus mensal e anual e o carregador de RC mantêm-se', () => {
   assert.ok(js.includes('ccExact: true'));
   assert.ok(js.includes('estadoMensalComissaoRc(_crMapa, store, periodo.ym)'));
   assert.ok(js.includes("emailBtn.style.display = _crVista === 'anual' ? 'none' : ''"));
-  assert.ok(sw.includes('v2026-12-01-comissao-ricardo-cencosud'));
-  assert.ok(html.includes('v2026-12-01-comissao-ricardo-cencosud'));
+  assert.ok(sw.includes('v2026-12-01-comissao-ricardo-dez26'));
+  assert.ok(html.includes('v2026-12-01-comissao-ricardo-dez26'));
 });
 
 check('email da comissão mensal: destinatários, saudação, quadro e detalhe 749002', () => {
@@ -832,8 +854,8 @@ check('o ecrã Dados tem o carregador por baixo da lista de clientes', () => {
   assert.ok(fn.includes("toast('Guardado')"));
   assert.ok(!fn.includes('publicarListaClientesSupabase'));
   assert.ok(!fn.includes('vendas_quadro'));
-  assert.ok(sw.includes('v2026-12-01-comissao-ricardo-cencosud'));
-  assert.ok(html.includes('v2026-12-01-comissao-ricardo-cencosud'));
+  assert.ok(sw.includes('v2026-12-01-comissao-ricardo-dez26'));
+  assert.ok(html.includes('v2026-12-01-comissao-ricardo-dez26'));
 });
 
 function folhaExcelFalsa() {
@@ -969,13 +991,14 @@ check('excel do resumo anual: 12 meses, colunas de RC, líquido pago numérico e
   assert.equal(ws.getCell(15, 4).font.bold, true);
   assert.equal(ws.getCell(15, 4).numFmt, meta.numFmt);
 
-  assert.equal(meta.note, '');
-  assert.equal(meta.noteRow, 0);
+  assert.ok(meta.note.includes('Saldo a transportar em Dezembro: RICARDO MIRANDA '));
+  assert.ok(meta.note.includes('8.677,09'));
+  assert.equal(meta.noteRow, 17);
   const textos = [];
   for (const cell of ws.cells.values()) {
     if (typeof cell.value === 'string') textos.push(cell.value);
   }
-  assert.ok(!textos.some(t => t.includes('Saldo a transportar')));
+  assert.ok(textos.some(t => t.includes('Saldo a transportar')));
   assert.ok(!textos.some(t => t.includes('Abatimento')));
   assert.ok(!textos.some(t => t.includes('Comissão do mês')));
 
@@ -991,6 +1014,7 @@ check('excel do resumo anual: 12 meses, colunas de RC, líquido pago numérico e
   assert.equal(wsFim.getCell(13, 3).value, 0);
   assert.equal(wsFim.getCell(14, 3).value, 0);
   assert.equal(fim.meses['2026-11'].passos['RICARDO MIRANDA'].saldo, -10);
+  assert.equal(fim.meses['2026-12'].passos['RICARDO MIRANDA'].saldo, -8687.09);
   assert.equal(metaFim.noteRow, 17);
   assert.ok(metaFim.note.startsWith('Comissão negativa não é paga'));
   assert.ok(metaFim.note.includes('Saldo a transportar em Dezembro: RICARDO MIRANDA '));
