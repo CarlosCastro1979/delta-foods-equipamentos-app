@@ -563,6 +563,30 @@ check('Ricardo: 8677,09 da Cencosud lança-se em Dez/2026 e o comentário fica n
   assert.equal(fev.saldo, -6677.09);
 });
 
+check('Álvaro Dez/2026: 748,32 das máquinas bonificadas do Grupo Opção', () => {
+  const aj = ajusteComissaoRc('Álvaro Mesquita', '2026-12');
+  assert.equal(aj.valor, -748.32);
+  assert.equal(aj.motivo, 'Máquinas bonificadas do Grupo Opção');
+  assert.equal(ajusteComissaoRc('Álvaro Mesquita', '2026-11').valor, 0);
+  const mapa = mapaDeLinhasComissaoRc([
+    { pessoa: 'ÁLVARO MESQUITA', cod: '428521', nome: 'Grupo Opção (Food)' },
+  ]);
+  const store = { meses: { '2026-11': mesFatur('428521', 10000) } };
+  const nov = estadoMensalComissaoRc(mapa, store, '2026-11').linhas[0];
+  assert.equal(nov.comissao, 400);
+  assert.equal(nov.ajuste, 0);
+  assert.equal(nov.aPagar, 400);
+  assert.equal(nov.saldo, 0);
+  const dez = estadoMensalComissaoRc(mapa, store, '2026-12').linhas[0];
+  assert.equal(dez.comissao, 0);
+  assert.equal(dez.ajuste, -748.32);
+  assert.equal(dez.abatimento, 748.32);
+  assert.equal(dez.aPagar, 0);
+  assert.equal(dez.saldo, -748.32);
+  assert.ok(dez.comentario.includes('Opção'));
+  assert.ok(dez.comentario.includes('bonificadas'));
+});
+
 check('resumo anual é meses × RC: 12 chaves, nomes nas colunas, célula = a pagar', () => {
   const mapa = mapaDeLinhasComissaoRc([
     { pessoa: 'RICARDO MIRANDA', cod: '5', nome: 'Devolução' },
@@ -600,8 +624,11 @@ check('resumo anual é meses × RC: 12 chaves, nomes nas colunas, célula = a pa
   assert.equal(anual.total.porRc['RICARDO MIRANDA'], 30);
   assert.equal(anual.total.porRc['ÁLVARO MESQUITA'], 20);
   assert.equal(anual.total.aPagar, 50);
-  assert.equal(anual.total.saldoDezembro, -8677.09);
-  assert.deepEqual(anual.total.saldosDezembro, [{ nome: 'RICARDO MIRANDA', saldo: -8677.09 }]);
+  assert.equal(anual.total.saldoDezembro, -9425.41);
+  assert.deepEqual(anual.total.saldosDezembro, [
+    { nome: 'ÁLVARO MESQUITA', saldo: -748.32 },
+    { nome: 'RICARDO MIRANDA', saldo: -8677.09 },
+  ]);
 
   const html = htmlResumoAnualComissaoRc(anual);
   assert.equal((html.match(/<tr/g) || []).length, 14);
@@ -612,7 +639,7 @@ check('resumo anual é meses × RC: 12 chaves, nomes nas colunas, célula = a pa
   assert.ok(html.indexOf('>Mês<') < html.indexOf('>ÁLVARO MESQUITA<'));
   assert.ok(html.indexOf('>ÁLVARO MESQUITA<') < html.indexOf('>RICARDO MIRANDA<'));
   assert.ok(html.indexOf('>RICARDO MIRANDA<') < html.indexOf('>Total<'));
-  assert.equal(html.split('ÁLVARO MESQUITA').length - 1, 1);
+  assert.equal(html.split('ÁLVARO MESQUITA').length - 1, 2);
   assert.equal(html.split('RICARDO MIRANDA').length - 1, 2);
   assert.ok(!html.includes('Abatimento'));
   assert.ok(!html.includes('Comissão do mês'));
@@ -628,14 +655,17 @@ check('resumo anual é meses × RC: 12 chaves, nomes nas colunas, célula = a pa
   assert.equal(fim.meses['2026-12'].passos['RICARDO MIRANDA'].saldo, -8687.09);
   assert.equal(fim.meses['2026-12'].passos['RICARDO MIRANDA'].abatimento, 8677.09);
   assert.ok(fim.meses['2026-12'].passos['RICARDO MIRANDA'].comentario.includes('Cencosud'));
-  assert.deepEqual(fim.total.saldosDezembro, [{ nome: 'RICARDO MIRANDA', saldo: -8687.09 }]);
+  assert.deepEqual(fim.total.saldosDezembro, [
+    { nome: 'ÁLVARO MESQUITA', saldo: -748.32 },
+    { nome: 'RICARDO MIRANDA', saldo: -8687.09 },
+  ]);
   const nota = htmlResumoAnualComissaoRc(fim);
   assert.equal((nota.match(/<tr/g) || []).length, 14);
   assert.equal(nota.split('RICARDO MIRANDA').length - 1, 2);
   assert.ok(nota.includes('Saldo a transportar em Dezembro'));
   assert.ok(nota.includes('vq-var-neg'));
   assert.ok(nota.includes('8.687,09'));
-  assert.equal(nota.split('ÁLVARO MESQUITA').length - 1, 1);
+  assert.equal(nota.split('ÁLVARO MESQUITA').length - 1, 2);
 });
 
 check('submenus mensal e anual e o carregador de RC mantêm-se', () => {
@@ -670,8 +700,8 @@ check('submenus mensal e anual e o carregador de RC mantêm-se', () => {
   assert.ok(js.includes('ccExact: true'));
   assert.ok(js.includes('estadoMensalComissaoRc(_crMapa, store, periodo.ym)'));
   assert.ok(js.includes("emailBtn.style.display = _crVista === 'anual' ? 'none' : ''"));
-  assert.ok(sw.includes('v2026-12-01-comissao-ricardo-dez26'));
-  assert.ok(html.includes('v2026-12-01-comissao-ricardo-dez26'));
+  assert.ok(sw.includes('v2026-12-01-comissao-alvaro-opcao'));
+  assert.ok(html.includes('v2026-12-01-comissao-alvaro-opcao'));
 });
 
 check('email da comissão mensal: destinatários, saudação, quadro e detalhe 749002', () => {
@@ -854,8 +884,8 @@ check('o ecrã Dados tem o carregador por baixo da lista de clientes', () => {
   assert.ok(fn.includes("toast('Guardado')"));
   assert.ok(!fn.includes('publicarListaClientesSupabase'));
   assert.ok(!fn.includes('vendas_quadro'));
-  assert.ok(sw.includes('v2026-12-01-comissao-ricardo-dez26'));
-  assert.ok(html.includes('v2026-12-01-comissao-ricardo-dez26'));
+  assert.ok(sw.includes('v2026-12-01-comissao-alvaro-opcao'));
+  assert.ok(html.includes('v2026-12-01-comissao-alvaro-opcao'));
 });
 
 function folhaExcelFalsa() {
@@ -991,7 +1021,9 @@ check('excel do resumo anual: 12 meses, colunas de RC, líquido pago numérico e
   assert.equal(ws.getCell(15, 4).font.bold, true);
   assert.equal(ws.getCell(15, 4).numFmt, meta.numFmt);
 
-  assert.ok(meta.note.includes('Saldo a transportar em Dezembro: RICARDO MIRANDA '));
+  assert.ok(meta.note.includes('Saldo a transportar em Dezembro: ÁLVARO MESQUITA '));
+  assert.ok(meta.note.includes('748,32'));
+  assert.ok(meta.note.includes('RICARDO MIRANDA '));
   assert.ok(meta.note.includes('8.677,09'));
   assert.equal(meta.noteRow, 17);
   const textos = [];
@@ -1017,7 +1049,9 @@ check('excel do resumo anual: 12 meses, colunas de RC, líquido pago numérico e
   assert.equal(fim.meses['2026-12'].passos['RICARDO MIRANDA'].saldo, -8687.09);
   assert.equal(metaFim.noteRow, 17);
   assert.ok(metaFim.note.startsWith('Comissão negativa não é paga'));
-  assert.ok(metaFim.note.includes('Saldo a transportar em Dezembro: RICARDO MIRANDA '));
+  assert.ok(metaFim.note.includes('Saldo a transportar em Dezembro: ÁLVARO MESQUITA '));
+  assert.ok(metaFim.note.includes('748,32'));
+  assert.ok(metaFim.note.includes('RICARDO MIRANDA '));
   assert.equal(wsFim.getCell(17, 1).value, metaFim.note);
   assert.equal(textoNotaResumoAnualExcelComissaoRc(fim), metaFim.note);
   assert.deepEqual(wsFim.merges.find(m => m[0] === 17), [17, 1, 17, 4]);

@@ -1,6 +1,6 @@
-// Service Worker v2026-12-01-comissao-ricardo-dez26 — Ricardo lança 8677,09 da Cencosud em Dez/2026
+// Service Worker v2026-12-01-comissao-alvaro-opcao — Álvaro Dez/2026 desconta 748,32 do Grupo Opção
 // Mantém-se registado (obrigatório para «Instalar aplicação» / PWA standalone).
-const CACHE = 'v2026-12-01-comissao-ricardo-dez26';
+const CACHE = 'v2026-12-01-comissao-alvaro-opcao';
 
 self.addEventListener('install', e => {
   self.skipWaiting();

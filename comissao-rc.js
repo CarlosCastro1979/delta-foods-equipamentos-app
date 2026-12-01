@@ -39,6 +39,12 @@
       valor: -8677.09,
       motivo: 'NF do Cencosud não entregues. Comissão paga em Dez/2025',
     },
+    {
+      nome: 'ÁLVARO MESQUITA',
+      ym: '2026-12',
+      valor: -748.32,
+      motivo: 'Máquinas bonificadas do Grupo Opção',
+    },
   ];
   /** NPess do vendedor Diogo Oliveira. Qualquer um destes, ou um nome com «Diogo», fica de fora. */
   var COMISSAO_RC_NPESS_DIOGO = {
