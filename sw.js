@@ -1,6 +1,6 @@
-// Service Worker v2026-11-30-vendas-carga-completa — carga de vendas lê a folha inteira e não recua a data
+// Service Worker v2026-11-30-accuracy-media-meses — ranking de accuracy é a média dos meses com resultado
 // Mantém-se registado (obrigatório para «Instalar aplicação» / PWA standalone).
-const CACHE = 'v2026-11-30-vendas-carga-completa';
+const CACHE = 'v2026-11-30-accuracy-media-meses';
 
 self.addEventListener('install', e => {
   self.skipWaiting();
