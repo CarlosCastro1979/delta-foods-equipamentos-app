@@ -27,6 +27,18 @@
       valor: -8283.23,
       motivo: 'Comissão recebida sobre venda que o cliente não pagou',
     },
+    {
+      nome: 'JOCINEI NEVES',
+      ym: '2026-11',
+      valor: -2771.63,
+      motivo: 'Dívidas por pagar da GBR',
+    },
+    {
+      nome: 'RICARDO MIRANDA',
+      ym: '2025-12',
+      valor: -8677.09,
+      motivo: 'NF do Cencosud não entregues. Comissão paga em Dez/2025',
+    },
   ];
   /** NPess do vendedor Diogo Oliveira. Qualquer um destes, ou um nome com «Diogo», fica de fora. */
   var COMISSAO_RC_NPESS_DIOGO = {
@@ -415,10 +427,11 @@ function comissaoDeFaturacao(faturacao) {
     return normNomeRc(a).toUpperCase() === normNomeRc(b).toUpperCase();
   }
 
-  /** Soma dos ajustes daquele RC naquele mês (0 se não houver). */
+  /** Ajustes daquele RC naquele mês. O motivo acompanha a dívida até ser abatida. */
   function ajusteComissaoRc(nome, ym) {
     var total = 0;
     var motivo = '';
+    var itens = [];
     for (var i = 0; i < COMISSAO_RC_AJUSTES.length; i++) {
       var a = COMISSAO_RC_AJUSTES[i];
       if (!a || String(a.ym) !== String(ym)) continue;
@@ -426,12 +439,50 @@ function comissaoDeFaturacao(faturacao) {
       var v = Number(a.valor);
       if (!Number.isFinite(v) || v === 0) continue;
       total += v;
-      if (a.motivo) motivo = motivo ? (motivo + ' · ' + a.motivo) : a.motivo;
+      var mot = String(a.motivo || '').trim();
+      if (mot) motivo = motivo ? (motivo + ' · ' + mot) : mot;
+      itens.push({ valor: v, motivo: mot });
     }
     return {
       valor: Math.round(total * 100) / 100,
       motivo: motivo,
+      itens: itens,
     };
+  }
+
+  function copiarDividasRc(lista) {
+    var out = [];
+    var src = lista || [];
+    for (var i = 0; i < src.length; i++) {
+      if (!src[i] || !(src[i].cents > 0)) continue;
+      out.push({ cents: src[i].cents, motivo: src[i].motivo || '' });
+    }
+    return out;
+  }
+
+  function motivosUnicosRc(lista) {
+    var out = [];
+    for (var i = 0; i < lista.length; i++) {
+      var m = lista[i];
+      if (!m || out.indexOf(m) >= 0) continue;
+      out.push(m);
+    }
+    return out.join(' · ');
+  }
+
+  /** Abate a dívida mais antiga primeiro e devolve os motivos tocados neste mês. */
+  function consumirDividasRc(dividas, abatCents) {
+    var motivos = [];
+    var rest = abatCents > 0 ? abatCents : 0;
+    for (var i = 0; i < dividas.length && rest > 0; i++) {
+      var d = dividas[i];
+      if (!d || !(d.cents > 0)) continue;
+      if (d.motivo) motivos.push(d.motivo);
+      var usa = d.cents < rest ? d.cents : rest;
+      d.cents -= usa;
+      rest -= usa;
+    }
+    return motivos;
   }
 
   function centsDeReais(n) {
@@ -475,27 +526,43 @@ function comissaoDeFaturacao(faturacao) {
    * A comissão fica a dos 4% das vendas. O ajuste negativo soma-se ao abatimento:
    * primeiro consome o a pagar e o que sobra aumenta a dívida do saldo.
    */
-  function passoComAjusteRc(nome, ym, comissaoVendas, saldoAnterior) {
+  function passoComAjusteRc(nome, ym, comissaoVendas, saldoAnterior, dividasOpt) {
+    var dividas = dividasOpt || [];
     var passo = aplicarCarryComissao(comissaoVendas, saldoAnterior);
     var aj = ajusteComissaoRc(nome, ym);
-    var deduzir = aj.valor < 0 ? centsDeReais(-aj.valor) : 0;
-    var abat = centsDeReais(passo.abatimento) + deduzir;
+    var motivos = consumirDividasRc(dividas, centsDeReais(passo.abatimento));
+    var itens = aj.itens || [];
+    var deduzir = 0;
     var pagar = centsDeReais(passo.aPagar);
     var saldo = centsDeReais(passo.saldo);
-    if (deduzir) {
-      if (pagar >= deduzir) pagar -= deduzir;
-      else {
-        saldo -= deduzir - pagar;
-        pagar = 0;
+    for (var i = 0; i < itens.length; i++) {
+      var v = Number(itens[i].valor);
+      if (!(v < 0)) continue;
+      var cents = centsDeReais(-v);
+      deduzir += cents;
+      var coberto = pagar >= cents ? cents : pagar;
+      var falta = cents - coberto;
+      pagar -= coberto;
+      if (falta) {
+        saldo -= falta;
+        dividas.push({ cents: falta, motivo: itens[i].motivo || '' });
       }
+      if (itens[i].motivo) motivos.push(itens[i].motivo);
     }
+    var vivas = [];
+    for (var k = 0; k < dividas.length; k++) {
+      if (dividas[k] && dividas[k].cents > 0) vivas.push(dividas[k]);
+    }
+    dividas.length = 0;
+    for (var k2 = 0; k2 < vivas.length; k2++) dividas.push(vivas[k2]);
     return {
       comissao: passo.comissao,
-      abatimento: abat / 100,
+      abatimento: (centsDeReais(passo.abatimento) + deduzir) / 100,
       aPagar: pagar / 100,
       saldo: saldo / 100,
       ajuste: aj.valor,
       ajusteMotivo: aj.motivo,
+      comentario: motivosUnicosRc(motivos),
     };
   }
 
@@ -510,7 +577,7 @@ function comissaoDeFaturacao(faturacao) {
     var base = normalizarMapaComissaoRc(mapa);
     var porNome = {};
     for (var i = 0; i < base.rcs.length; i++) {
-      porNome[base.rcs[i].nome] = { saldo: 0, meses: {} };
+      porNome[base.rcs[i].nome] = { saldo: 0, meses: {}, dividas: [] };
     }
     for (var m = 0; m < yms.length; m++) {
       var ym = yms[m];
@@ -518,8 +585,9 @@ function comissaoDeFaturacao(faturacao) {
       for (var j = 0; j < calc.linhas.length; j++) {
         var linha = calc.linhas[j];
         var bucket = porNome[linha.nome];
-        if (!bucket) bucket = porNome[linha.nome] = { saldo: 0, meses: {} };
-        var passo = passoComAjusteRc(linha.nome, ym, linha.comissao, bucket.saldo);
+        if (!bucket) bucket = porNome[linha.nome] = { saldo: 0, meses: {}, dividas: [] };
+        if (!bucket.dividas) bucket.dividas = [];
+        var passo = passoComAjusteRc(linha.nome, ym, linha.comissao, bucket.saldo, bucket.dividas);
         bucket.saldo = passo.saldo;
         bucket.meses[ym] = {
           nome: linha.nome,
@@ -529,9 +597,11 @@ function comissaoDeFaturacao(faturacao) {
           comissao: passo.comissao,
           ajuste: passo.ajuste,
           ajusteMotivo: passo.ajusteMotivo,
+          comentario: passo.comentario,
           abatimento: passo.abatimento,
           aPagar: passo.aPagar,
           saldo: passo.saldo,
+          dividas: copiarDividasRc(bucket.dividas),
           clientes: linha.clientes,
         };
       }
@@ -539,11 +609,16 @@ function comissaoDeFaturacao(faturacao) {
     return { yms: yms, porNome: porNome, nomes: base.rcs.map(function (r) { return r.nome; }) };
   }
 
-  function saldoAntesDeYm(bucket, ym) {
-    if (!bucket || !bucket.meses) return 0;
+  function mesAntesDeYm(bucket, ym) {
+    if (!bucket || !bucket.meses) return null;
     var keys = Object.keys(bucket.meses).filter(function (k) { return k < ym; }).sort();
-    if (!keys.length) return 0;
-    return bucket.meses[keys[keys.length - 1]].saldo;
+    if (!keys.length) return null;
+    return bucket.meses[keys[keys.length - 1]];
+  }
+
+  function saldoAntesDeYm(bucket, ym) {
+    var prev = mesAntesDeYm(bucket, ym);
+    return prev ? prev.saldo : 0;
   }
 
   /**
@@ -566,7 +641,10 @@ function comissaoDeFaturacao(faturacao) {
       var bucket = serie.porNome[linha.nome];
       var estado = bucket && bucket.meses[ym];
       if (!estado) {
-        var passo = passoComAjusteRc(linha.nome, ym, linha.comissao, saldoAntesDeYm(bucket, ym));
+        var prev = mesAntesDeYm(bucket, ym);
+        var passo = passoComAjusteRc(
+          linha.nome, ym, linha.comissao, prev ? prev.saldo : 0, copiarDividasRc(prev && prev.dividas)
+        );
         estado = {
           nome: linha.nome,
           ym: ym,
@@ -575,6 +653,7 @@ function comissaoDeFaturacao(faturacao) {
           comissao: passo.comissao,
           ajuste: passo.ajuste,
           ajusteMotivo: passo.ajusteMotivo,
+          comentario: passo.comentario,
           abatimento: passo.abatimento,
           aPagar: passo.aPagar,
           saldo: passo.saldo,
@@ -629,7 +708,9 @@ function comissaoDeFaturacao(faturacao) {
     for (var i = 0; i < nomes.length; i++) {
       var nome = nomes[i];
       var bucket = serie.porNome[nome] || { saldo: 0, meses: {} };
-      var saldo = saldoAntesDeYm(bucket, inicio);
+      var anterior = mesAntesDeYm(bucket, inicio);
+      var saldo = anterior ? anterior.saldo : 0;
+      var dividasAno = copiarDividasRc(anterior && anterior.dividas);
       var lista = [];
       var somaRc = 0;
       for (var m = 1; m <= 12; m++) {
@@ -642,10 +723,13 @@ function comissaoDeFaturacao(faturacao) {
             abatimento: existente.abatimento,
             aPagar: existente.aPagar,
             saldo: existente.saldo,
+            comentario: existente.comentario || '',
           };
           saldo = existente.saldo;
+          dividasAno = copiarDividasRc(existente.dividas);
         } else {
-          passo = aplicarCarryComissao(0, saldo);
+          var cheio = passoComAjusteRc(nome, ym, 0, saldo, dividasAno);
+          passo = cheio;
           saldo = passo.saldo;
         }
         lista.push({
@@ -656,6 +740,7 @@ function comissaoDeFaturacao(faturacao) {
           abatimento: passo.abatimento,
           aPagar: passo.aPagar,
           saldo: passo.saldo,
+          comentario: passo.comentario || '',
         });
         somaRc += centsDeReais(passo.aPagar);
         totCom += centsDeReais(passo.comissao);
@@ -874,19 +959,45 @@ function comissaoDeFaturacao(faturacao) {
       encodeURIComponent(nome) + '\')">' + n + '</button>';
   }
 
-  function crTdValor(n) {
+  function crTdValor(n, title) {
     var cls = n < 0 ? ' vq-var-neg' : '';
-    return '<td class="vq-num' + cls + '">' + crEsc(crRs(n)) + '</td>';
+    var t = title ? ' title="' + crEsc(title) + '"' : '';
+    return '<td class="vq-num' + cls + '"' + t + '>' + crEsc(crRs(n)) + '</td>';
   }
 
   function crTdAbatimento(row) {
-    if (row && row.ajuste) {
-      var title = crRs(Math.abs(row.ajuste)) + ' a descontar';
-      if (row.ajusteMotivo) title += '. ' + row.ajusteMotivo;
-      title += '. A comissão do mês mantém-se. O que o abatimento não cobre fica no saldo a transportar.';
+    var nota = row && (row.comentario || row.ajusteMotivo) || '';
+    if (row && nota && row.abatimento) {
+      var title = nota;
+      if (row.ajuste) {
+        title = crRs(Math.abs(row.ajuste)) + ' a descontar. ' + nota;
+        title += '. A comissão do mês mantém-se. O que o abatimento não cobre fica no saldo a transportar.';
+      }
       return '<td class="vq-num" title="' + crEsc(title) + '">' + crEsc(crRs(row.abatimento)) + '</td>';
     }
     return crTdValor(row && row.abatimento);
+  }
+
+  function notasAbatimentoComissaoRc(modelo) {
+    var out = [];
+    var linhas = (modelo && modelo.linhas) || [];
+    for (var i = 0; i < linhas.length; i++) {
+      var row = linhas[i];
+      if (!row || !row.comentario || !(row.abatimento > 0)) continue;
+      out.push({ nome: row.nome, comentario: row.comentario });
+    }
+    return out;
+  }
+
+  function htmlNotasAbatimentoRc(modelo) {
+    var notas = notasAbatimentoComissaoRc(modelo);
+    if (!notas.length) return '';
+    var html = '';
+    for (var i = 0; i < notas.length; i++) {
+      html += '<div class="vcob-note">Abatimento de ' + crEsc(notas[i].nome) + ': ' +
+        crEsc(notas[i].comentario) + '</div>';
+    }
+    return html;
   }
 
   /** Saldo negativo é dívida que ainda vai ser abatida. O sinal fica explícito. */
@@ -1020,6 +1131,7 @@ function comissaoDeFaturacao(faturacao) {
       crTdValor(tot.aPagar) + crTdSaldo(tot.saldo) + '</tr>' +
       '</tbody></table></div>' +
       '<div class="vcob-note">' + crEsc(CR_NOTA_ABATIMENTO) + '</div>' +
+      htmlNotasAbatimentoRc(modelo) +
       detalhe;
   }
 
@@ -1054,7 +1166,9 @@ function comissaoDeFaturacao(faturacao) {
         var mes = (base.meses && base.meses[ym]) || { nome: CR_MESES_NOME[m - 1], aPagar: {}, total: 0 };
         body += '<tr class="vq-vend"><td class="vq-linha">' + crEsc(mes.nome || CR_MESES_NOME[m - 1]) + '</td>';
         for (var i = 0; i < rcs.length; i++) {
-          body += crTdValor(mes.aPagar && mes.aPagar[rcs[i]] != null ? mes.aPagar[rcs[i]] : 0);
+          var celPasso = mes.passos && mes.passos[rcs[i]];
+          var notaCel = celPasso && celPasso.comentario && celPasso.abatimento ? celPasso.comentario : '';
+          body += crTdValor(mes.aPagar && mes.aPagar[rcs[i]] != null ? mes.aPagar[rcs[i]] : 0, notaCel);
         }
         body += crTdValor(mes.total || 0) + '</tr>';
       }
@@ -1387,12 +1501,21 @@ function comissaoDeFaturacao(faturacao) {
     });
     var mm = String(mes || 0).padStart(2, '0');
     var tituloMes = nomeMes ? (nomeMes.charAt(0).toUpperCase() + nomeMes.slice(1)) : String(mes || '');
+    var notasMail = notasAbatimentoComissaoRc(modelo);
+    var notasHtml = '';
+    var notasTexto = [];
+    for (var n = 0; n < notasMail.length; n++) {
+      var linhaNota = 'Abatimento de ' + notasMail[n].nome + ': ' + notasMail[n].comentario;
+      notasHtml += '<p>' + escEmailRc(linhaNota) + '</p>\n';
+      notasTexto.push(linhaNota);
+    }
     var html =
       '<!DOCTYPE html>\n<html><head><meta charset="UTF-8"></head>\n' +
       '<body style="font-family:Calibri,Arial,sans-serif;font-size:14px;color:#111827;line-height:1.45;">\n' +
       '<p>' + escEmailRc(saudacao) + ',</p>\n' +
       '<p>' + escEmailRc(frase) + '</p>\n' +
       tabelaHtmlComissaoRc(cols, linhasVals, totalVals) + '\n' +
+      notasHtml +
       '<p>' + escEmailRc(fecho) + '</p>\n' +
       '<p>Muito obrigado,' + (remetente ? '<br>' + escEmailRc(remetente) : '') + '</p>\n' +
       '</body></html>';
@@ -1403,10 +1526,11 @@ function comissaoDeFaturacao(faturacao) {
       '',
       tabelaTextoComissaoRc(cols, linhasVals, totalVals),
       '',
+    ].concat(notasTexto.length ? notasTexto.concat(['']) : []).concat([
       fecho,
       '',
       'Muito obrigado,',
-    ];
+    ]);
     if (remetente) textoLinhas.push(remetente);
     var largurasAp = cols.map(function (col) {
       if (col.tipo === 'text') return { wch: 28 };

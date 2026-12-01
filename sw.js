@@ -1,6 +1,6 @@
-// Service Worker v2026-11-30-accuracy-media-meses — ranking de accuracy é a média dos meses com resultado
+// Service Worker v2026-12-01-comissao-ricardo-cencosud — Ricardo Dez/2025 desconta 8677,09 da Cencosud
 // Mantém-se registado (obrigatório para «Instalar aplicação» / PWA standalone).
-const CACHE = 'v2026-11-30-accuracy-media-meses';
+const CACHE = 'v2026-12-01-comissao-ricardo-cencosud';
 
 self.addEventListener('install', e => {
   self.skipWaiting();
