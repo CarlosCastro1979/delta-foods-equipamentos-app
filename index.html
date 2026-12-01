@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- dfb-build: v2026-11-30-vendas-carga-completa Carga de vendas lê a folha inteira e não recua a data -->
+<!-- dfb-build: v2026-11-30-accuracy-media-meses Ranking de accuracy é a média dos meses com resultado -->
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
@@ -14624,12 +14624,12 @@ function pvAccuracyMedia(meses) {
 
 /**
  * Ranking de incentivo — Accuracy de fecho agrupado por vendedor.
- * A empresa é ignorada: DFB + Q Brasil, mesma pessoa. Canais do mesmo
- * vendedor nas duas empresas entram na mesma soma (ΣPrev e ΣN), e só
- * depois se calcula o %. Uma linha por vendedor — nunca «Delta» e «Q Brasil»
- * separadas. Não é a média das % (nem da coluna Média do detalhe).
- * O detalhe (abaixo) também agrupa por vendedor; o mapa mensal continua
- * linha a linha por empresa/canal.
+ * A empresa é ignorada: DFB + Q Brasil, mesma pessoa, uma linha.
+ * Em cada mês os canais do vendedor formam um resultado (ΣPrev e ΣN desse mês).
+ * A Accuracy do ranking é a média aritmética desses meses que têm resultado.
+ * Não soma a Previsão e o N de meses diferentes: um mês grande não pesa mais.
+ * É a mesma Média da linha Total do vendedor no detalhe. Não é a média das %
+ * de cada canal. O mapa mensal continua linha a linha por empresa/canal.
  * Lista = PREV_VENDAS_ACESSO. ADMINS (Carlos, Christian, Andrea, Daniela K.)
  * não entram. Eduardo Madeira (99520020) não é linha do ranking: o Dist. DFB
  * (Massimo + Eduardo) soma no Massimo («o Massimo é o chefe»).
@@ -14752,16 +14752,15 @@ function pvAccParesDeItem(item) {
 }
 
 /**
- * Ranking: melhor = accuracy mais perto de 100%.
- * Empate: mesmo lugar (rank denso 1,2,2,3); desempate de apresentação = nome.
- * Linhas sem N e Previsão válidos são ignoradas.
- * Chave do agregado = só o nome do vendedor. parent/empresa (DFB vs Q Brasil)
- * não parte a soma: DFB + Q Brasil, mesma pessoa.
+ * Ranking: accuracy = média aritmética dos meses com resultado.
+ * Melhor = mais perto de 100%. Empate: mesmo lugar (rank denso 1,2,2,3); desempate = nome.
+ * Em cada mês, DFB + Q Brasil da mesma pessoa formam um resultado.
+ * Meses sem N e Previsão válidos ficam de fora da média.
  */
 function pvAccBuildRanking(list) {
   const allowed = {};
   (PV_ACC_RANKING_VENDEDORES || []).forEach(nome => {
-    allowed[nome] = { vendedor: nome, canalIds: [], canais: [], certainties: [], pares: [], empresas: [] };
+    allowed[nome] = { vendedor: nome, canalIds: [], canais: [], certainties: [], pares: [], empresas: [], itens: [] };
   });
   const semDono = [];
   const foraSoma = [];
@@ -14789,11 +14788,13 @@ function pvAccBuildRanking(list) {
     const emp = pvAccEmpresaDeItem(item);
     if (emp && !allowed[vend].empresas.includes(emp)) allowed[vend].empresas.push(emp);
     allowed[vend].pares = allowed[vend].pares.concat(pvAccParesDeItem(item));
+    allowed[vend].itens.push(item);
   });
 
   const rows = (PV_ACC_RANKING_VENDEDORES || []).map(nome => {
     const b = allowed[nome];
     const agg = pvAccAgregarPares(b.pares);
+    const accMeses = pvAccuracyMedia(pvAccMesesAgregados(b.itens));
     return {
       vendedor: nome,
       canalIds: b.canalIds,
@@ -14804,7 +14805,7 @@ function pvAccBuildRanking(list) {
       hasOk: b.certainties.some(c => c === 'ok'),
       prev: agg.prev,
       n: agg.n,
-      acc: agg.acc,
+      acc: accMeses,
       pos: null,
     };
   });
@@ -23417,8 +23418,8 @@ function pvRenderAccuracyRankingHtml(ranking, ano) {
       <div style="padding:10px 14px;border-bottom:1px solid var(--border);font-size:13px;font-weight:600;">
         Ranking de Accuracy ${ano}
         <span style="font-weight:400;color:var(--muted);margin-left:8px;">
-          Soma Previsão e N dos canais do vendedor nas duas empresas (DFB + Q Brasil, mesma pessoa), depois % = 100 × (1 − |ΣN − ΣPrev| / ΣPrev), 0–100%.
-          Não é a média das % das linhas (canais pequenos não enviesam). Melhor = mais perto de 100%. Empate = mesmo lugar, nome a desempate.
+          Accuracy = média aritmética dos meses com resultado (a mesma Média da linha Total). Em cada mês, DFB + Q Brasil da mesma pessoa formam um resultado. Não soma a Previsão e o N de meses diferentes.
+          Não é a média das % de cada canal. Melhor = mais perto de 100%. Empate = mesmo lugar, nome a desempate.
           Clica no vendedor ou no número para filtrar o detalhe.
         </span>
       </div>
@@ -23429,9 +23430,9 @@ function pvRenderAccuracyRankingHtml(ranking, ano) {
             <th style="text-align:left;">Vendedor</th>
             <th style="text-align:left;">Canais somados</th>
             <th style="text-align:center;">N.º</th>
-            <th style="text-align:right;">Previsão agregada</th>
-            <th style="text-align:right;">N agregado</th>
-            <th style="text-align:center;">Accuracy</th>
+            <th style="text-align:right;" title="Soma da Previsão dos meses. Não entra no cálculo da Accuracy.">Previsão agregada</th>
+            <th style="text-align:right;" title="Soma do N dos meses. Não entra no cálculo da Accuracy.">N agregado</th>
+            <th style="text-align:center;" title="Média aritmética dos meses com resultado">Accuracy</th>
           </tr>
         </thead>
         <tbody>${rankRows}</tbody>
@@ -23631,7 +23632,7 @@ async function pvExportarExcel() {
       const detalhe = pvAccBuildDetalhePorVendedor(list, ranking);
       const rows = [
         ['Accuracy = 100 × (1 − |N − Previsão| / Previsão), limitado a 0–100% (não é atingimento)'],
-        ['Ranking: soma Previsão e N dos canais do vendedor nas duas empresas (DFB + Q Brasil, mesma pessoa), depois accuracy no agregado (não média das %)'],
+        ['Ranking: média aritmética dos meses com resultado (não soma Previsão e N de meses diferentes). Em cada mês, DFB + Q Brasil da mesma pessoa formam um resultado'],
         ['Detalhe: agrupado por vendedor (DFB + Q Brasil juntos); Total = ΣPrev/ΣN do vendedor'],
         [],
         ['Posição', 'Vendedor', 'Canais somados', 'N.º canais', 'Previsão agregada', 'N agregado', 'Accuracy %'],
@@ -48956,12 +48957,12 @@ window.addEventListener('DOMContentLoaded', async () => {
 });
 </script>
 <script>
-// v2026-11-30-vendas-carga-completa: sem popup instalador. SW só após load + documento activo (evita InvalidStateError)
+// v2026-11-30-accuracy-media-meses: ranking de accuracy é a média dos meses com resultado
 (function registerSwSafe() {
   if (!('serviceWorker' in navigator)) return;
   var SW_URL = '/delta-foods-equipamentos-app/sw.js';
   var SW_SCOPE = '/delta-foods-equipamentos-app/';
-  var CACHE_KEEP = 'v2026-11-30-vendas-carga-completa';
+  var CACHE_KEEP = 'v2026-11-30-accuracy-media-meses';
 
   function tryRegister() {
     try {

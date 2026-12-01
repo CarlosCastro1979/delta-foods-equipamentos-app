@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * Ranking Accuracy de fecho por vendedor: soma canais das duas empresas
- * (DFB + Q Brasil, mesma pessoa), accuracy no agregado, rank.
+ * Ranking Accuracy de fecho por vendedor: DFB + Q Brasil da mesma pessoa.
+ * Em cada mês os canais formam um resultado; o ranking é a média desses meses.
  * Detalhe Accuracy: agrupado por vendedor (sem blocos DELTA / Q BRASIL).
  * Institucional = Balcão (Marcio) + Horeca (Filipe).
  */
@@ -303,18 +303,23 @@ check('vendedor com N canais (Diogo): soma 4 canais, ignora incompleto', () => {
   assert.ok(diogo.hasOk);
 });
 
-check('canais de meses distintos somam no agregado anual', () => {
+check('meses de tamanhos diferentes: ranking é a média dos meses, não a soma anual', () => {
   const list = [
     canal('dfb_lojas', 'LOJAS ONLINE', 'dfb', [
-      { prev: 100, n: 100 },
+      { prev: 1000, n: 1000 },
       { prev: 100, n: 80 },
     ]),
   ];
   const { rows } = pvAccBuildRanking(list);
   const marcio = rows.find(r => r.vendedor === 'Marcio Gorga');
-  assert.equal(marcio.prev, 200);
-  assert.equal(marcio.n, 180);
+  assert.equal(marcio.prev, 1100);
+  assert.equal(marcio.n, 1080);
+  const somaAnual = pvAccuracyPct({ prevFecho: 1100, n: 1080 });
+  assert.equal(somaAnual, 98);
   assert.equal(marcio.acc, 90);
+  assert.notEqual(marcio.acc, somaAnual);
+  const meses = pvAccMesesAgregados([list[0]]);
+  assert.equal(marcio.acc, context.pvAccuracyMedia(meses));
 });
 
 check('canal sem dono no mapa e grupo/total não entram na soma', () => {
@@ -417,15 +422,19 @@ check('DFB + Q Brasil, mesma pessoa: um agregado, não dois rankings nem média 
   assert.notEqual(diogo.acc, soDfb.acc);
 });
 
-check('ranking não usa a coluna Média (média das % por canal/empresa)', () => {
+check('ranking usa a média dos meses com resultado, não a média das % de cada canal', () => {
   const build = extractFn(html, 'pvAccBuildRanking');
-  assert.ok(!build.includes('pvAccuracyMedia'));
+  assert.ok(build.includes('pvAccuracyMedia'));
+  assert.ok(build.includes('pvAccMesesAgregados'));
   assert.ok(build.includes('pvAccAgregarPares'));
   assert.ok(build.includes('pvAccEmpresaDeItem'));
   assert.ok(html.includes('DFB + Q Brasil, mesma pessoa'));
+  assert.ok(html.includes('média aritmética dos meses com resultado'));
+  assert.ok(!html.includes('Não é a média das % das linhas'));
   const rankFn = extractFn(html, 'pvRenderAccuracyRankingHtml');
-  assert.ok(rankFn.includes('DFB + Q Brasil, mesma pessoa'));
-  assert.ok(rankFn.includes('Não é a média das % das linhas'));
+  assert.ok(rankFn.includes('DFB + Q Brasil da mesma pessoa'));
+  assert.ok(rankFn.includes('Não é a média das % de cada canal'));
+  assert.ok(rankFn.includes('Não soma a Previsão e o N de meses diferentes'));
 });
 
 check('detalhe Accuracy: DFB + QB do mesmo vendedor na mesma secção; sem grupos empresa', () => {
@@ -579,9 +588,10 @@ check('UI Accuracy: ranking acima do detalhe, drill-down e fórmula do agregado'
   assert.ok(html.includes('pvAccLimparFiltro()'));
   assert.ok(html.includes('Filtro:'));
   assert.ok(html.includes('✕ Limpar filtro'));
-  assert.ok(html.includes('Não é a média das % das linhas'));
+  assert.ok(html.includes('Não é a média das % de cada canal'));
   assert.ok(html.includes('DFB + Q Brasil, mesma pessoa'));
-  assert.ok(html.includes('|ΣN − ΣPrev|'));
+  assert.ok(html.includes('média aritmética dos meses com resultado'));
+  assert.ok(!html.includes('|ΣN − ΣPrev|'));
   assert.ok(html.includes('pv-acc-click'));
   assert.ok(html.includes('a confirmar'));
   assert.ok(html.includes('function pvAccBuildDetalhePorVendedor('));
@@ -594,7 +604,7 @@ check('UI Accuracy: ranking acima do detalhe, drill-down e fórmula do agregado'
   assert.ok(accFn.includes('pvAccBuildDetalhePorVendedor'));
   assert.ok(accFn.indexOf('pvRenderAccuracyRankingHtml') < accFn.indexOf('pv-acc-detalhe-tbl'));
   assert.ok(rankFn.includes('pv-acc-ranking-tbl'));
-  assert.ok(rankFn.includes('DFB + Q Brasil, mesma pessoa'));
+  assert.ok(rankFn.includes('DFB + Q Brasil da mesma pessoa'));
   assert.ok(!rankFn.includes('pv-acc-misto-box'));
   assert.ok(!accFn.includes('mailto:'));
 });
@@ -610,8 +620,9 @@ check('HTML do ranking: canais confirmados sem caixa laranja; incerto só se sem
   assert.ok(outOk.includes('Marcio Gorga'));
   assert.ok(outOk.includes('Restauração QB'));
   assert.ok(outOk.includes('pvAccFiltrar'));
-  assert.ok(outOk.includes('|ΣN − ΣPrev|'));
-  assert.ok(outOk.includes('DFB + Q Brasil, mesma pessoa'));
+  assert.ok(outOk.includes('média aritmética dos meses com resultado'));
+  assert.ok(outOk.includes('DFB + Q Brasil da mesma pessoa'));
+  assert.ok(!outOk.includes('|ΣN − ΣPrev|'));
   assert.ok(!outOk.includes('por confirmar'));
   assert.ok(!outOk.includes('a confirmar'));
   assert.ok(!outOk.includes('mailto:'));

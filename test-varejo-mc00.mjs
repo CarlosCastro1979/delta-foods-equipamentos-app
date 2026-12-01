@@ -328,9 +328,9 @@ check('switchSubTab redirecciona Novo/Por Registar no Varejo via canalRegistosTa
 });
 
 check('Cache SW / dfb-build alinhados (dist-sem-equip-auto)', () => {
-  assert.ok(html.includes('v2026-11-30-vendas-carga-completa'));
-  assert.ok(sw.includes('v2026-11-30-vendas-carga-completa'));
-  assert.ok(/<!--\s*dfb-build:[^>]*vendas-carga-completa[^>]*-->/.test(html.slice(0, 300)));
+  assert.ok(html.includes('v2026-11-30-accuracy-media-meses'));
+  assert.ok(sw.includes('v2026-11-30-accuracy-media-meses'));
+  assert.ok(/<!--\s*dfb-build:[^>]*accuracy-media-meses[^>]*-->/.test(html.slice(0, 300)));
 });
 
 if (process.exitCode) process.exit(process.exitCode);
