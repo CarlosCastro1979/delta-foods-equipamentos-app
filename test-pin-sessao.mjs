@@ -8,12 +8,13 @@ import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
-const CACHE = 'v2026-11-16-outlook-anexo-eml';
 const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
 const sw = fs.readFileSync(path.join(root, 'sw.js'), 'utf8');
-
-assert.ok(sw.includes(CACHE), 'sw.js tem ' + CACHE);
+const CACHE = (sw.match(/const CACHE = '([^']+)'/) || [])[1] || '';
+assert.ok(CACHE, 'sw.js define CACHE');
 assert.ok(html.includes(CACHE), 'index.html tem ' + CACHE);
+assert.ok(html.includes('id="user-pin-email-wrap"'), 'campo email no PIN');
+assert.ok(html.includes('userPinEmailConfere'), 'confere email RC no PIN');
 assert.ok(html.includes('USER_PIN_SESSAO_KEY'), 'chave sessionStorage PIN');
 assert.ok(html.includes('function isUserPinSessaoOk'), 'isUserPinSessaoOk');
 assert.ok(html.includes('function marcarUserPinSessaoOk'), 'marcarUserPinSessaoOk');
@@ -74,12 +75,14 @@ const els = {
   'canal-pin-overlay': { style: { display: 'none' }, classList: classListFactory() },
   'canal-pin-input': { value: '' },
   'user-pin-confirm': { value: '' },
+  'user-pin-email': { value: '' },
   'canal-pin-erro': { style: { display: 'none' }, textContent: '' },
   'user-pin-btn': { disabled: false, textContent: 'Entrar' },
   'user-pin-forgot-btn': { style: { display: 'none' }, textContent: '' },
   'user-pin-title': { textContent: '' },
   'canal-pin-desc': { textContent: '' },
   'user-pin-confirm-wrap': { style: { display: 'none' } },
+  'user-pin-email-wrap': { style: { display: 'none' } },
   'login-overlay': {
     style: { display: 'none', visibility: '', opacity: '', pointerEvents: '', zIndex: '' },
     classList: classListFactory(),
@@ -134,6 +137,8 @@ const context = {
   _pinGateStoredHash: null,
   _pinGateBusy: false,
   _pinGateOffline: false,
+  _pinGateOpts: {},
+  _portalRcGen: 0,
   USER_PIN_SESSAO_KEY: 'dfb_user_pin_sessao',
   clearSessionDataCaches() {},
   voltarHome() {},

@@ -1,6 +1,6 @@
-// Service Worker v2026-12-02-portal-rc-elim — Portal RC (vendas + NF por RC)
+// Service Worker v2026-12-02-portal-rc-email-pin — Portal RC (vendas + NF por RC)
 // Mantém-se registado (obrigatório para «Instalar aplicação» / PWA standalone).
-const CACHE = 'v2026-12-02-portal-rc-elim';
+const CACHE = 'v2026-12-02-portal-rc-email-pin';
 
 self.addEventListener('install', e => {
   self.skipWaiting();

@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- dfb-build: v2026-12-02-portal-rc-elim Portal RC — comissão + eliminar pedido investimento -->
+<!-- dfb-build: v2026-12-02-portal-rc-email-pin Portal RC — email no PIN dos RC -->
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
@@ -2214,10 +2214,10 @@ var _unused_placeholder = 1;
 </script>
 <script src="simulador-template.js"></script>
 <script src="pdf-lib.min.js"></script>
-<script src="nfe-emitidas.js?v=2026-12-02-portal-rc-elim"></script>
+<script src="nfe-emitidas.js?v=2026-12-02-portal-rc-email-pin"></script>
 <script src="comissao-rc-mapa.js"></script>
-<script src="comissao-rc.js?v=2026-12-02-portal-rc-elim"></script>
-<script src="portal-rc.js?v=2026-12-02-portal-rc-elim"></script>
+<script src="comissao-rc.js?v=2026-12-02-portal-rc-email-pin"></script>
+<script src="portal-rc.js?v=2026-12-02-portal-rc-email-pin"></script>
 <script src="premios-equipa.js?v=2026-11-24-total-pagar"></script>
 <script src="vendas-volume-familias.js"></script>
 <script src="validades-stock.js"></script>
@@ -2314,6 +2314,13 @@ var _unused_placeholder = 1;
   <div class="login-card">
     <h2 class="login-title" id="user-pin-title">PIN</h2>
     <p class="login-desc" id="canal-pin-desc">Introduz o teu PIN para aceder.</p>
+    <div id="user-pin-email-wrap" style="display:none;margin-bottom:10px;">
+      <p class="login-desc" style="margin-bottom:8px;">Confirma o teu email (só o dono da conta consegue criar ou repor o PIN)</p>
+      <input type="email" id="user-pin-email" class="form-input login-select" placeholder="teu@email.com"
+        autocomplete="username"
+        style="text-align:left;font-size:14px;letter-spacing:normal;"
+        onkeydown="onUserPinKeydown(event,'email')">
+    </div>
     <input type="password" id="canal-pin-input" class="form-input login-select" placeholder="PIN (4 dígitos)"
       maxlength="4" inputmode="numeric" autocomplete="off"
       style="text-align:center;font-size:20px;letter-spacing:8px;"
@@ -13301,6 +13308,7 @@ let _pinGateResolve = null;
 let _pinGateMode = 'verify'; // 'verify' | 'create'
 let _pinGateStoredHash = null;
 let _pinGateBusy = false;
+let _pinGateOpts = {};
 // _pinGateOffline declarado junto ao bloco PIN (servidor indisponível → cache local)
 
 /** PIN já validado para este utilizador nesta sessão de browser (até Mudar). */
@@ -39282,15 +39290,39 @@ async function adminResetUtilizadorPin(nome) {
   }
 }
 
+function normEmailPin(s) {
+  return String(s == null ? '' : s).trim().toLowerCase();
+}
+
+/** RC com email na lista: tem de o confirmar para criar/repor PIN. */
+function userPinExigeEmail(nome) {
+  if (!(typeof isRcUser === 'function' && isRcUser(nome))) return false;
+  return !!userPinEmailEsperado(nome);
+}
+
+function userPinEmailEsperado(nome) {
+  if (typeof getEmailUtilizador === 'function') return String(getEmailUtilizador(nome) || '').trim();
+  return '';
+}
+
+function userPinEmailConfere(nome, raw) {
+  const esp = normEmailPin(userPinEmailEsperado(nome));
+  if (!esp) return true;
+  return normEmailPin(raw) === esp;
+}
+
 function showPinGateUi(opts, nome) {
   const titleEl = document.getElementById('user-pin-title');
   const descEl = document.getElementById('canal-pin-desc');
   const confWrap = document.getElementById('user-pin-confirm-wrap');
+  const emailWrap = document.getElementById('user-pin-email-wrap');
+  const emailInp = document.getElementById('user-pin-email');
   const btn = document.getElementById('user-pin-btn');
   const forgot = document.getElementById('user-pin-forgot-btn');
   const offlineNote = _pinGateOffline
     ? ' (modo temporário nesta máquina — ' + pinSqlAdminMsg() + ')'
     : '';
+  const exigeEmail = _pinGateMode === 'create' && userPinExigeEmail(nome);
   if (titleEl) {
     titleEl.textContent = _pinGateMode === 'create'
       ? (opts.tituloCreate || 'Criar PIN')
@@ -39299,13 +39331,17 @@ function showPinGateUi(opts, nome) {
   if (descEl) {
     if (_pinGateMode === 'create') {
       descEl.textContent = (opts.descCreate
-        || `Olá ${nome} — primeiro acesso. Cria o teu PIN pessoal (${PIN_LEN} dígitos) e confirma no 2.º campo. Memoriza-o: o PIN antigo partilhado já não funciona.`)
+        || (exigeEmail
+          ? `Olá ${nome} — confirma o teu email e cria o teu PIN pessoal (${PIN_LEN} dígitos).`
+          : `Olá ${nome} — primeiro acesso. Cria o teu PIN pessoal (${PIN_LEN} dígitos) e confirma no 2.º campo. Memoriza-o: o PIN antigo partilhado já não funciona.`))
         + offlineNote;
     } else {
       descEl.textContent = (opts.desc || `Olá ${nome} — introduz o teu PIN pessoal (${PIN_LEN} dígitos).`)
         + offlineNote;
     }
   }
+  if (emailWrap) emailWrap.style.display = exigeEmail ? '' : 'none';
+  if (emailInp && !exigeEmail) emailInp.value = '';
   if (confWrap) confWrap.style.display = _pinGateMode === 'create' ? '' : 'none';
   if (btn) {
     btn.disabled = false;
@@ -39316,7 +39352,10 @@ function showPinGateUi(opts, nome) {
     forgot.textContent = isAdmin() ? 'Repor PIN (admin)' : 'Esqueci o PIN';
   }
   setTimeout(() => {
-    try { document.getElementById('canal-pin-input')?.focus(); } catch (_) {}
+    try {
+      if (exigeEmail) document.getElementById('user-pin-email')?.focus();
+      else document.getElementById('canal-pin-input')?.focus();
+    } catch (_) {}
   }, 50);
 }
 
@@ -39355,12 +39394,17 @@ function pedirPinUtilizador(opts = {}) {
     if (err) { err.style.display = 'none'; err.textContent = 'PIN incorrecto.'; }
     if (inp) inp.value = '';
     if (confInp) confInp.value = '';
+    const emailInp = document.getElementById('user-pin-email');
+    if (emailInp) emailInp.value = '';
     const confWrap = document.getElementById('user-pin-confirm-wrap');
     if (confWrap) confWrap.style.display = 'none';
+    const emailWrap = document.getElementById('user-pin-email-wrap');
+    if (emailWrap) emailWrap.style.display = 'none';
     if (btn) { btn.disabled = true; btn.textContent = '…'; }
     const forgot = document.getElementById('user-pin-forgot-btn');
     if (forgot) forgot.style.display = 'none';
     if (ov) { ov.style.display = 'flex'; ov.classList.add('open'); }
+    _pinGateOpts = opts || {};
 
     const key = normNomeUtilizador(nome);
     let hash = null;
@@ -39387,7 +39431,7 @@ function pedirPinUtilizador(opts = {}) {
 
     _pinGateStoredHash = hash;
     _pinGateMode = hash ? 'verify' : 'create';
-    showPinGateUi(opts, nome);
+    showPinGateUi(_pinGateOpts, nome);
   });
 }
 
@@ -39396,8 +39440,10 @@ function fecharUserPinOverlay() {
   if (ov) { ov.classList.remove('open'); ov.style.display = 'none'; }
   const inp = document.getElementById('canal-pin-input');
   const confInp = document.getElementById('user-pin-confirm');
+  const emailInp = document.getElementById('user-pin-email');
   if (inp) inp.value = '';
   if (confInp) confInp.value = '';
+  if (emailInp) emailInp.value = '';
 }
 
 function cancelarUserPin() {
@@ -39413,6 +39459,10 @@ function cancelarUserPin() {
 function onUserPinKeydown(ev, which) {
   if (!ev || ev.key !== 'Enter') return;
   ev.preventDefault();
+  if (_pinGateMode === 'create' && which === 'email') {
+    const pin = document.getElementById('canal-pin-input');
+    if (pin) { pin.focus(); return; }
+  }
   if (_pinGateMode === 'create' && which === 'pin') {
     const pin = String(document.getElementById('canal-pin-input')?.value || '').trim();
     if (pinFormatoValido(pin)) {
@@ -39438,12 +39488,37 @@ async function esqueciUserPin() {
     if (err) err.style.display = 'none';
     const inp = document.getElementById('canal-pin-input');
     const confInp = document.getElementById('user-pin-confirm');
+    const emailInp = document.getElementById('user-pin-email');
     if (inp) inp.value = '';
     if (confInp) confInp.value = '';
-    showPinGateUi({
+    if (emailInp) emailInp.value = '';
+    const opts = {
       tituloCreate: 'Criar PIN',
       descCreate: `Olá ${nome} — PIN reposto. Cria um PIN pessoal novo (${PIN_LEN} dígitos) e confirma.`,
-    }, nome);
+    };
+    _pinGateOpts = opts;
+    showPinGateUi(opts, nome);
+    return;
+  }
+  if (userPinExigeEmail(nome)) {
+    if (!confirm('Repor o teu PIN? Tens de confirmar o teu email e criar um PIN novo.')) return;
+    _pinGateStoredHash = null;
+    _pinGateMode = 'create';
+    _pinGateOffline = false;
+    const err = document.getElementById('canal-pin-erro');
+    if (err) err.style.display = 'none';
+    const inp = document.getElementById('canal-pin-input');
+    const confInp = document.getElementById('user-pin-confirm');
+    const emailInp = document.getElementById('user-pin-email');
+    if (inp) inp.value = '';
+    if (confInp) confInp.value = '';
+    if (emailInp) emailInp.value = '';
+    const opts = {
+      tituloCreate: 'Repor PIN',
+      descCreate: `Olá ${nome} — confirma o teu email e cria um PIN novo (${PIN_LEN} dígitos).`,
+    };
+    _pinGateOpts = opts;
+    showPinGateUi(opts, nome);
     return;
   }
   toast(
@@ -39487,6 +39562,20 @@ async function confirmarUserPin() {
 
   try {
     if (_pinGateMode === 'create') {
+      if (userPinExigeEmail(nome)) {
+        const emailRaw = String(document.getElementById('user-pin-email')?.value || '');
+        if (!normEmailPin(emailRaw)) {
+          showErr('Escreve o teu email para criares ou repor o PIN.');
+          document.getElementById('user-pin-email')?.focus();
+          return;
+        }
+        if (!userPinEmailConfere(nome, emailRaw)) {
+          showErr('Email incorrecto para este utilizador. Só o dono da conta consegue criar ou repor o PIN.');
+          const em = document.getElementById('user-pin-email');
+          if (em) { em.value = ''; em.focus(); }
+          return;
+        }
+      }
       if (!pin2) {
         showErr('Confirma o PIN no segundo campo (Enter no 1.º campo avança para a confirmação).');
         if (confInp) confInp.focus();
@@ -39600,6 +39689,14 @@ const UTILIZADOR_EMAILS = {
   'CHRISTIAN SOUZA': 'christian.souza@deltafoodsbrasil.com.br',
   'ANDREA ALBUQUERQUE': 'andrea.albuquerque@deltafoodsbrasil.com.br',
   'DANIELA KUCINSKI': 'daniela.kucinski@deltafoodsbrasil.com.br',
+  // Portal RC — email obrigatório no 1.º PIN / Esqueci o PIN (evita inventar PIN noutro nome)
+  'ALVARO MESQUITA': 'mesquitammc@gmail.com',
+  'EMANUEL VALLE': 'emanuelvalle@outlook.com',
+  'RICARDO MIRANDA': 'vendas@ricardomirandarepresentacoes.com',
+  'JACSON': 'essencerepresentacao@gmail.com',
+  'JOCINEI NEVES': 'representantegourmet@gmail.com',
+  'FABRICIO FERNANDES': 'fabricio.fernandes@hotmail.com.br',
+  'FABRICIO BERTASINI': 'frbrepresentacao@outlook.com',
 };
 
 function normNomeUtilizador(s) {
@@ -50774,12 +50871,12 @@ window.addEventListener('DOMContentLoaded', async () => {
 });
 </script>
 <script>
-// v2026-12-02-portal-rc-elim: Portal RC (vendas + NF por RC)
+// v2026-12-02-portal-rc-email-pin: Portal RC (vendas + NF por RC)
 (function registerSwSafe() {
   if (!('serviceWorker' in navigator)) return;
   var SW_URL = '/delta-foods-equipamentos-app/sw.js';
   var SW_SCOPE = '/delta-foods-equipamentos-app/';
-  var CACHE_KEEP = 'v2026-12-02-portal-rc-elim';
+  var CACHE_KEEP = 'v2026-12-02-portal-rc-email-pin';
 
   function tryRegister() {
     try {

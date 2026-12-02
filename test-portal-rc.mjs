@@ -10,8 +10,8 @@ import { createRequire } from 'node:module';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
-const CACHE = 'v2026-12-02-portal-rc-elim';
-const CACHE_QS = '2026-12-02-portal-rc-elim';
+const CACHE = 'v2026-12-02-portal-rc-email-pin';
+const CACHE_QS = '2026-12-02-portal-rc-email-pin';
 
 const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
 const sw = fs.readFileSync(path.join(root, 'sw.js'), 'utf8');
@@ -50,6 +50,15 @@ const portal = require('./portal-rc.js');
 assert.equal(portal.isRcUser('Jocinei Neves'), true);
 assert.equal(portal.isRcUser('Álvaro Mesquita'), true);
 assert.equal(portal.isRcUser('Carlos Castro'), false);
+assert.ok(html.includes('id="user-pin-email-wrap"'), 'PIN pede email aos RC');
+assert.ok(html.includes("userPinExigeEmail"), 'gate email no PIN');
+assert.ok(html.includes("'JOCINEI NEVES': 'representantegourmet@gmail.com'"), 'email Jocinei');
+assert.ok(html.includes("'ALVARO MESQUITA': 'mesquitammc@gmail.com'"), 'email Álvaro');
+assert.ok(html.includes("'EMANUEL VALLE': 'emanuelvalle@outlook.com'"), 'email Emanuel');
+assert.ok(html.includes("'RICARDO MIRANDA': 'vendas@ricardomirandarepresentacoes.com'"), 'email Ricardo');
+assert.ok(html.includes("'JACSON': 'essencerepresentacao@gmail.com'"), 'email Jacson');
+assert.ok(html.includes("'FABRICIO FERNANDES': 'fabricio.fernandes@hotmail.com.br'"), 'email Fabricio Fernandes');
+assert.ok(html.includes("'FABRICIO BERTASINI': 'frbrepresentacao@outlook.com'"), 'email Fabricio Bertasini');
 assert.equal(portal.rcLoginCanonico('jocinei neves'), 'Jocinei Neves');
 
 const mapa = {
