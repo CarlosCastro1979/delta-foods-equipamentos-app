@@ -1,6 +1,6 @@
-// Service Worker v2026-12-02-lista-sap-tel-cpgt — Lista SAP Telefone 1 + CPgt
+// Service Worker v2026-12-02-dividas-gn52-gn53 — Dívidas GN52+GN53 fundidos
 // Mantém-se registado (obrigatório para «Instalar aplicação» / PWA standalone).
-const CACHE = 'v2026-12-02-lista-sap-tel-cpgt';
+const CACHE = 'v2026-12-02-dividas-gn52-gn53';
 
 self.addEventListener('install', e => {
   self.skipWaiting();

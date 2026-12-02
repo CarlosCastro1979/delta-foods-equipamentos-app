@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- dfb-build: v2026-12-02-lista-sap-tel-cpgt Lista SAP Telefone 1 + CPgt cadastro -->
+<!-- dfb-build: v2026-12-02-dividas-gn52-gn53 Dívidas GN52+GN53 fundidos -->
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
@@ -4654,15 +4654,15 @@ var _unused_placeholder = 1;
           <span style="font-size:22px;">💰</span>
           <div>
             <div style="font-weight:600;font-size:15px;">Carregar Dívidas</div>
-            <div style="font-size:12px;color:var(--muted);line-height:1.5;">Balancete Excel. Coluna <strong>E</strong> = código do cliente, coluna <strong>D</strong> = código do vendedor. Saldos: <strong>Saldo Total</strong> (H), <strong>Total Vencido</strong> (O) e <strong>Venc. Escalão 6</strong> / +120 dias (N). A mesma linha repetida no vendedor 999 não soma outra vez. Cada carga substitui a fotografia das dívidas no Supabase — não mexe nas vendas.</div>
+            <div style="font-size:12px;color:var(--muted);line-height:1.5;">Balancete Excel. Coluna <strong>E</strong> = código do cliente, coluna <strong>D</strong> = código do vendedor. Saldos: <strong>Saldo Total</strong> (H), <strong>Total Vencido</strong> (O) e <strong>Venc. Escalão 6</strong> / +120 dias (N). A mesma linha repetida no vendedor 999 não soma outra vez.<br>Podes carregar <strong>dois ficheiros</strong> — <strong>GN52 (Delta Foods)</strong> e <strong>GN53 (Q Brasil)</strong>. Cada carga actualiza só essa empresa e <strong>mantém a outra</strong>. Podes seleccionar os dois de uma vez.</div>
           </div>
         </div>
-        <input type="file" id="dados-dividas-input" accept=".xlsx,.xls" style="display:none" onchange="handleSCDividasImport(event)">
+        <input type="file" id="dados-dividas-input" accept=".xlsx,.xls" style="display:none" multiple onchange="handleSCDividasImport(event)">
         <div id="dividas-load-status" style="display:none;background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:14px;margin-bottom:12px;">
           <div id="dividas-status-text" style="font-size:13px;"></div>
         </div>
         <div id="dividas-result" style="display:none;font-size:13px;padding:10px 14px;border-radius:8px;margin-bottom:10px;"></div>
-        <button class="btn btn-primary btn-sm" id="dividas-select-btn" onclick="document.getElementById('dados-dividas-input').click()">📂 Selecionar ficheiro</button>
+        <button class="btn btn-primary btn-sm" id="dividas-select-btn" onclick="document.getElementById('dados-dividas-input').click()">📂 Selecionar ficheiro(s)</button>
         <div id="dividas-ultima-carga" style="font-size:12px;color:var(--muted);margin-top:10px;"></div>
       </div>
 
@@ -7986,8 +7986,15 @@ function renderUltimaCargaDividas(meta) {
     const sync = info.supabaseOk === false
       ? '<span style="color:#c62828">⚠ NÃO sincronizou no Supabase</span>'
       : '<span style="color:#2e7d32">Supabase OK</span>';
+    const empBits = [];
+    if (info.empresa) empBits.push(escHtml(info.empresa));
+    if (info.empresas && (info.empresas.GN52 || info.empresas.GN53)) {
+      if (info.empresas.GN52) empBits.push('GN52 ' + Number(info.empresas.GN52).toLocaleString('pt-BR'));
+      if (info.empresas.GN53) empBits.push('GN53 ' + Number(info.empresas.GN53).toLocaleString('pt-BR'));
+    }
     const parts = [
       info.ficheiro ? escHtml(info.ficheiro) : '',
+      empBits.length ? escHtml(empBits.join(' · ')) : '',
       `<span style="color:#2e7d32">${n.toLocaleString('pt-BR')} clientes com dívida</span>`,
       sync,
     ].filter(Boolean);
@@ -8102,6 +8109,142 @@ function assinaturaSaldoBalancete(total, vencido, v120) {
   return round2Divida(total) + '|' + round2Divida(vencido) + '|' + round2Divida(v120);
 }
 
+/** Normaliza Empresa do balancete → GN52 (Delta) ou GN53 (Q Brasil). */
+function normalizarEmpresaDivida(v) {
+  const s = String(v == null ? '' : v)
+    .toUpperCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^A-Z0-9]+/g, '');
+  if (!s) return '';
+  if (s.indexOf('GN53') >= 0 || s.indexOf('QBRASIL') >= 0 || s === 'QB') return 'GN53';
+  if (s.indexOf('GN52') >= 0 || s.indexOf('DELTAFOODS') >= 0 || s.indexOf('DELTA') >= 0 || s === 'DFB' || s === 'DF') return 'GN52';
+  return '';
+}
+
+function empresaDeNPessDivida(np) {
+  const s = String(np == null ? '' : np).replace(/\D/g, '');
+  if (s.indexOf('9953') === 0) return 'GN53';
+  if (s.indexOf('9952') === 0) return 'GN52';
+  return '';
+}
+
+function itemEmpresaBalancete(it) {
+  if (!it) return '';
+  return normalizarEmpresaDivida(it.gn || it.empresa)
+    || empresaDeNPessDivida(it.np || it.npess || it.vendedorCod)
+    || '';
+}
+
+/** Empresa dominante do ficheiro (coluna Empresa ou NPess 9952/9953). */
+function detectarEmpresaBalancete(rows, headerRow, itens) {
+  const counts = { GN52: 0, GN53: 0 };
+  const list = Array.isArray(rows) ? rows : [];
+  const hr = headerRow >= 0 ? headerRow : 0;
+  const headers = (list[hr] || []).map(normHeaderDivida);
+  const iEmp = headers.findIndex(h => h === 'EMPRESA' || /^EMPRESA\b/.test(h));
+  if (iEmp >= 0) {
+    for (let i = hr + 1; i < list.length; i++) {
+      const e = normalizarEmpresaDivida((list[i] || [])[iEmp]);
+      if (e) counts[e]++;
+    }
+  }
+  (itens || []).forEach(it => {
+    const e = itemEmpresaBalancete(it);
+    if (e) counts[e]++;
+  });
+  if (counts.GN53 > counts.GN52) return 'GN53';
+  if (counts.GN52 > 0) return 'GN52';
+  if (counts.GN53 > 0) return 'GN53';
+  return '';
+}
+
+/**
+ * Mantém dívidas das empresas que este ficheiro não traz; substitui as que traz
+ * (GN52 e/ou GN53). Itens sem empresa inferem-se pelo NPess (9952/9953).
+ * Fotografia antiga sem GN52/GN53 → não mantém (evita duplicar após o upgrade).
+ */
+function fundirItensBalanceteEmpresas(anteriores, novos, empresaNova) {
+  const empHint = normalizarEmpresaDivida(empresaNova);
+  const empresasNovas = new Set();
+  if (empHint) empresasNovas.add(empHint);
+  (novos || []).forEach(it => {
+    empresasNovas.add(itemEmpresaBalancete(it) || empHint || 'OUTRO');
+  });
+  if (!empresasNovas.size) empresasNovas.add('OUTRO');
+  const ant = anteriores || [];
+  const temEmpresaAntiga = ant.some(it => {
+    const e = itemEmpresaBalancete(it);
+    return e === 'GN52' || e === 'GN53';
+  });
+  const kept = temEmpresaAntiga
+    ? ant.filter(it => {
+      const e = itemEmpresaBalancete(it) || 'OUTRO';
+      return !empresasNovas.has(e);
+    })
+    : [];
+  const tagged = (novos || []).map(it => {
+    const e = itemEmpresaBalancete(it) || empHint || 'OUTRO';
+    return { ...it, gn: e };
+  });
+  return kept.concat(tagged);
+}
+
+/** Soma saldos do mesmo cliente (GN52 + GN53) para a tabela operacional. */
+function agregarItensBalancetePorCod(itens) {
+  const acc = new Map();
+  for (const raw of itens || []) {
+    const cod = typeof normalizaCodSC === 'function'
+      ? normalizaCodSC(raw.cod != null ? raw.cod : raw.c)
+      : String(raw.cod != null ? raw.cod : raw.c || '').replace(/^0+/, '');
+    if (!cod || cod === '0') continue;
+    const saldoTotal = round2Divida(parseValorDivida(raw.saldoTotal != null ? raw.saldoTotal : raw.t));
+    const saldoVencido = round2Divida(parseValorDivida(raw.saldoVencido != null ? raw.saldoVencido : raw.sv));
+    const vencido120 = round2Divida(parseValorDivida(raw.vencido120 != null ? raw.vencido120 : raw.d120));
+    const nome = raw.nome || raw.n || '';
+    const vendedorCod = raw.vendedorCod || raw.npess || raw.np || '';
+    const vendedor = raw.vendedor || raw.vd || '';
+    const gn = itemEmpresaBalancete(raw) || raw.gn || '';
+    const prev = acc.get(cod);
+    if (!prev) {
+      acc.set(cod, {
+        cod,
+        nome: String(nome || ''),
+        vendedor: String(vendedor || ''),
+        vendedorCod: String(vendedorCod || ''),
+        saldoTotal,
+        saldoVencido,
+        vencido120,
+        gn: gn || '',
+      });
+    } else {
+      prev.saldoTotal = round2Divida(prev.saldoTotal + saldoTotal);
+      prev.saldoVencido = round2Divida(prev.saldoVencido + saldoVencido);
+      prev.vencido120 = round2Divida(prev.vencido120 + vencido120);
+      if (!prev.nome && nome) prev.nome = String(nome);
+      if (!prev.vendedorCod && vendedorCod) prev.vendedorCod = String(vendedorCod);
+      if (!prev.vendedor && vendedor) prev.vendedor = String(vendedor);
+      if (gn && prev.gn && prev.gn !== gn) prev.gn = 'GN52+GN53';
+      else if (gn && !prev.gn) prev.gn = gn;
+    }
+  }
+  return [...acc.values()];
+}
+
+function itensBalanceteDePayloadRemoto(data) {
+  const list = data && Array.isArray(data.itens) ? data.itens : [];
+  return list.map(it => ({
+    cod: it.c != null ? it.c : it.cod,
+    nome: it.n || it.nome || '',
+    saldoTotal: it.t != null ? it.t : it.saldoTotal,
+    saldoVencido: it.sv != null ? it.sv : it.saldoVencido,
+    vencido120: it.d120 != null ? it.d120 : it.vencido120,
+    vendedor: it.vd || it.vendedor || '',
+    vendedorCod: it.np || it.vendedorCod || it.npess || '',
+    gn: it.gn || it.empresa || '',
+  }));
+}
+
 function cabecalhoBalancetePosicional(headers) {
   if (!headers || headers.length <= BAL_COL_VENCIDO) return false;
   const e = headers[BAL_COL_CLIENTE] || '';
@@ -8153,6 +8296,7 @@ function parseBalanceteDividasSheet(rows) {
   if (headerRow < 0) return { ok: false };
   const iCod = BAL_COL_CLIENTE;
   const iVend = BAL_COL_VENDEDOR;
+  const iEmp = headers.findIndex(h => h === 'EMPRESA' || /^EMPRESA\b/.test(h));
   const iNome = headers.findIndex(h => !/VENDEDOR|REPRESENTANTE/.test(h) && (
     h === 'NOME' || h === 'RAZAO SOCIAL' || h === 'RAZAO' || h === 'NOME 1'
     || h === 'NOME CLIENTE' || h === 'CLIENTE NOME' || h === 'NOME DO CLIENTE'
@@ -8172,10 +8316,16 @@ function parseBalanceteDividasSheet(rows) {
     const vendRaw = row[iVend];
     const vendedorCod = celulaCodVendedorDivida(vendRaw);
     const vendedorNome = vendedorCod ? '' : String(vendRaw == null ? '' : vendRaw).trim();
+    // NPess 9952/9953 manda sobre a coluna Empresa quando divergem (mesma folha com as 2 empresas).
+    const gnEmp = iEmp >= 0 ? normalizarEmpresaDivida(row[iEmp]) : '';
+    const gnNp = empresaDeNPessDivida(vendedorCod);
+    const gnLinha = gnNp || gnEmp || '';
     const sig = assinaturaSaldoBalancete(saldoTotal, saldoVencido, vencido120);
-    const prev = acc.get(cod);
+    // Chave por cliente+empresa: GN52 e GN53 do mesmo cliente ficam linhas separadas.
+    const key = cod + '|' + (gnLinha || '_');
+    const prev = acc.get(key);
     if (!prev) {
-      acc.set(cod, {
+      acc.set(key, {
         cod,
         nome,
         vendedor: vendedorNome,
@@ -8183,6 +8333,7 @@ function parseBalanceteDividasSheet(rows) {
         saldoTotal,
         saldoVencido,
         vencido120,
+        gn: gnLinha || '',
         _sigs: new Set([sig]),
       });
     } else if (prev._sigs.has(sig) && (vendedorDividaAnulado(vendedorCod) || vendedorDividaAnulado(prev.vendedorCod))) {
@@ -8191,6 +8342,7 @@ function parseBalanceteDividasSheet(rows) {
         prev.vendedorCod = vendedorCod;
         prev.vendedor = vendedorNome;
       }
+      if (!prev.gn && gnLinha) prev.gn = gnLinha;
     } else {
       prev._sigs.add(sig);
       prev.saldoTotal = round2Divida(prev.saldoTotal + saldoTotal);
@@ -8199,6 +8351,7 @@ function parseBalanceteDividasSheet(rows) {
       if (!prev.nome && nome) prev.nome = nome;
       if (!prev.vendedorCod && vendedorCod) prev.vendedorCod = vendedorCod;
       if (!prev.vendedor && vendedorNome) prev.vendedor = vendedorNome;
+      if (gnLinha && !prev.gn) prev.gn = gnLinha;
     }
   }
   if (!linhasComCodigo && !acc.size) {
@@ -8208,15 +8361,23 @@ function parseBalanceteDividasSheet(rows) {
       error: 'Não encontrei códigos de cliente na coluna E. Confirma que a coluna E é o código do cliente e a coluna D o código do vendedor.',
     };
   }
+  const itens = [...acc.values()].map(it => {
+    const o = { ...it };
+    delete o._sigs;
+    return o;
+  });
+  const empresa = detectarEmpresaBalancete(list, headerRow, itens);
+  if (empresa) {
+    itens.forEach(it => {
+      if (!it.gn) it.gn = empresa;
+    });
+  }
   return {
     ok: true,
     headerRow,
+    empresa: empresa || '',
     cols: { codigo: iCod, vendedor: iVend, saldoTotal: iTotal, saldoVencido: iVenc, vencido120: i120 },
-    itens: [...acc.values()].map(it => {
-      const o = { ...it };
-      delete o._sigs;
-      return o;
-    }),
+    itens,
   };
 }
 
@@ -8303,10 +8464,13 @@ async function publicarDividasBalancete(itens, meta) {
   const body = {
     id: DIVIDAS_BALANCETE_ID,
     data: {
-      v: 1,
+      v: 2,
       ficheiro: meta.ficheiro || '',
+      ficheiros: meta.ficheiros || undefined,
       data: meta.data,
       sheet: meta.sheet || '',
+      empresa: meta.empresa || '',
+      empresas: meta.empresas || undefined,
       itens: (itens || []).map(it => {
         const o = {
           c: it.cod,
@@ -8319,6 +8483,8 @@ async function publicarDividasBalancete(itens, meta) {
         const nomeVend = vendRes.vendedor || (vendRes.npess ? '' : (it.vendedor || ''));
         if (nomeVend) o.vd = String(nomeVend).slice(0, 80);
         if (vendRes.npess || it.vendedorCod) o.np = String(vendRes.npess || it.vendedorCod);
+        const gn = itemEmpresaBalancete(it) || it.gn || meta.empresa || '';
+        if (gn) o.gn = gn;
         return o;
       }),
     },
@@ -8335,9 +8501,9 @@ async function publicarDividasBalancete(itens, meta) {
   }
 }
 
-async function gravarDividasBalancete(file, bal) {
-  const itens = bal.itens || [];
-  if (!itens.length) {
+async function gravarDividasBalancete(file, bal, opts) {
+  const itensNovos = bal.itens || [];
+  if (!itensNovos.length) {
     const msg = 'Nenhum cliente com saldo no balancete (Saldo Total, Saldo Vencido ou Vencido +120 dias).';
     setDividasStatus('', false);
     setDividasResult(false, '❌ ' + msg);
@@ -8345,10 +8511,35 @@ async function gravarDividasBalancete(file, bal) {
     return;
   }
   const sheetName = bal.sheet || '';
+  const empresa = normalizarEmpresaDivida(bal.empresa)
+    || detectarEmpresaBalancete(null, -1, itensNovos)
+    || '';
   setDividasRefDate(new Date());
-  setDividasStatus(`⏳ A actualizar Supabase… (${itens.length.toLocaleString('pt-BR')} clientes, aba ${escHtml(sheetName)})`, true);
+  const empLbl = empresa || 'empresa';
+  setDividasStatus(
+    `⏳ A fundir ${escHtml(empLbl)}… (${itensNovos.length.toLocaleString('pt-BR')} clientes, aba ${escHtml(sheetName)})`,
+    true
+  );
+
+  let anteriores = [];
+  try {
+    const remoto = await fetchDividasBalanceteRemoto();
+    anteriores = itensBalanceteDePayloadRemoto(remoto);
+  } catch (e) {
+    console.warn('fetchDividasBalanceteRemoto', e);
+  }
+  // Permite encadear vários ficheiros na mesma selecção sem reler a cloud a meio.
+  if (opts && Array.isArray(opts.baseItens)) anteriores = opts.baseItens;
+
+  const fundidos = typeof fundirItensBalanceteEmpresas === 'function'
+    ? fundirItensBalanceteEmpresas(anteriores, itensNovos, empresa || 'OUTRO')
+    : itensNovos.map(it => ({ ...it, gn: empresa || it.gn || '' }));
+  const agregados = typeof agregarItensBalancetePorCod === 'function'
+    ? agregarItensBalancetePorCod(fundidos)
+    : fundidos;
+
   const novasDividas = {};
-  aplicarItensBalancete(novasDividas, itens);
+  aplicarItensBalancete(novasDividas, agregados);
   try {
     const delRes = await fetch(`${DIVIDAS_SUPA_URL}?cod_cliente=not.is.null`, {
       method: 'DELETE',
@@ -8364,7 +8555,7 @@ async function gravarDividasBalancete(file, bal) {
         throw new Error('DELETE falhou (HTTP ' + del2.status + ')' + (errText ? ': ' + errText.slice(0, 120) : ''));
       }
     }
-    const rowsIns = itens.map(d => ({
+    const rowsIns = agregados.map(d => ({
       cod_cliente: d.cod,
       vencido: round2Divida(d.saldoTotal),
       aging_0_15: 0,
@@ -8393,29 +8584,37 @@ async function gravarDividasBalancete(file, bal) {
       }
       inserted += slice.length;
     }
+    const nGn52 = fundidos.filter(it => itemEmpresaBalancete(it) === 'GN52').length;
+    const nGn53 = fundidos.filter(it => itemEmpresaBalancete(it) === 'GN53').length;
     const meta = {
       data: new Date().toISOString(),
       ficheiro: file.name,
       total: inserted,
       sheet: sheetName,
+      empresa: empresa || '',
+      empresas: { GN52: nGn52, GN53: nGn53 },
       supabaseOk: true,
       tipo: 'balancete',
     };
-    await publicarDividasBalancete(itens, meta);
+    await publicarDividasBalancete(fundidos, meta);
     scDividasData = novasDividas;
     scDividasLoaded = true;
     sessionCacheTouch('dividas');
     try { localStorage.setItem(DIVIDAS_ULTIMA_LS_KEY, JSON.stringify(meta)); } catch (_) {}
     await publicarDividasMetaSupabase(meta);
     renderUltimaCargaDividas(meta);
-    const somaT = itens.reduce((s, d) => s + (Number(d.saldoTotal) || 0), 0);
-    const somaV = itens.reduce((s, d) => s + (Number(d.saldoVencido) || 0), 0);
-    const soma120 = itens.reduce((s, d) => s + (Number(d.vencido120) || 0), 0);
-    const msg = `✅ Balancete actualizado: ${inserted.toLocaleString('pt-BR')} clientes (aba «${sheetName}»). `
-      + `Saldo total ${formatBrl(somaT)} · Saldo vencido ${formatBrl(somaV)} · +120 dias ${formatBrl(soma120)}.`;
+    const somaT = agregados.reduce((s, d) => s + (Number(d.saldoTotal) || 0), 0);
+    const somaV = agregados.reduce((s, d) => s + (Number(d.saldoVencido) || 0), 0);
+    const soma120 = agregados.reduce((s, d) => s + (Number(d.vencido120) || 0), 0);
+    const outras = empresa === 'GN52' ? nGn53 : (empresa === 'GN53' ? nGn52 : 0);
+    const msg = `✅ Balancete ${escHtml(empLbl)} actualizado (${itensNovos.length.toLocaleString('pt-BR')} neste ficheiro)`
+      + (outras ? ` · mantidos ${outras.toLocaleString('pt-BR')} da outra empresa` : '')
+      + ` · total ${inserted.toLocaleString('pt-BR')} clientes.`
+      + ` Saldo total ${formatBrl(somaT)} · Saldo vencido ${formatBrl(somaV)} · +120 dias ${formatBrl(soma120)}.`;
     setDividasStatus('', false);
     setDividasResult(true, msg);
-    toast('Dívidas do balancete actualizadas.');
+    toast('Dívidas do balancete actualizadas' + (empresa ? ' (' + empresa + ')' : '') + '.');
+    if (opts && typeof opts.onFundidos === 'function') opts.onFundidos(fundidos);
   } catch (e) {
     scDividasData = novasDividas;
     scDividasLoaded = true;
@@ -8423,8 +8622,9 @@ async function gravarDividasBalancete(file, bal) {
     const meta = {
       data: new Date().toISOString(),
       ficheiro: file.name,
-      total: itens.length,
+      total: agregados.length,
       sheet: sheetName,
+      empresa: empresa || '',
       supabaseOk: false,
       tipo: 'balancete',
       erro: String(e && e.message || e),
@@ -8432,7 +8632,7 @@ async function gravarDividasBalancete(file, bal) {
     try { localStorage.setItem(DIVIDAS_ULTIMA_LS_KEY, JSON.stringify(meta)); } catch (_) {}
     renderUltimaCargaDividas(meta);
     const msg = `❌ FALHA ao gravar no Supabase: ${e.message || e}. `
-      + `Neste PC ficaram ${itens.length.toLocaleString('pt-BR')} clientes em memória, mas os outros PCs não vão ver esta carga. Tenta de novo.`;
+      + `Neste PC ficaram ${agregados.length.toLocaleString('pt-BR')} clientes em memória, mas os outros PCs não vão ver esta carga. Tenta de novo.`;
     setDividasStatus('', false);
     setDividasResult(false, msg);
     toast(msg, 'error');
@@ -8450,8 +8650,8 @@ async function gravarDividasBalancete(file, bal) {
 }
 
 async function handleSCDividasImport(event) {
-  const file = event.target.files[0];
-  if (!file) return;
+  const files = Array.from((event.target && event.target.files) || []).filter(Boolean);
+  if (!files.length) return;
   const btn = document.getElementById('dividas-select-btn');
   const resultEl = document.getElementById('dividas-result');
   if (resultEl) resultEl.style.display = 'none';
@@ -8468,32 +8668,60 @@ async function handleSCDividasImport(event) {
       return;
     }
 
-    setDividasStatus(`⏳ A ler ficheiro <b>${escHtml(file.name)}</b>…`, true);
+    // Vários ficheiros (GN52 + GN53): processar em sequência e fundir em memória.
+    const balFiles = [];
+    for (const file of files) {
+      setDividasStatus(`⏳ A ler ficheiro <b>${escHtml(file.name)}</b>…`, true);
+      const buf = await file.arrayBuffer();
+      const diagExcel = typeof diagnosticoExcelListaSap === 'function' ? diagnosticoExcelListaSap(buf) : '';
+      if (diagExcel) {
+        const msg = String(diagExcel).replace(/A lista publicada não foi alterada/g, 'As dívidas já publicadas não foram alteradas');
+        setDividasStatus('', false);
+        setDividasResult(false, '❌ ' + escHtml(file.name) + ': ' + msg);
+        toast(msg, 'error');
+        return;
+      }
+      const wb = window.XLSX.read(buf, { type: 'array' });
+      const balPick = escolherFolhaBalancete(wb);
+      if (balPick && balPick.ok) {
+        balFiles.push({ file, bal: balPick, wb });
+      } else if (balPick && balPick.quase) {
+        setDividasStatus('', false);
+        setDividasResult(false, '❌ ' + escHtml(file.name) + ': ' + (balPick.error || 'Cabeçalho do balancete incompleto.'));
+        toast(balPick.error || 'Cabeçalho do balancete incompleto.', 'error');
+        return;
+      } else {
+        balFiles.push({ file, bal: null, wb });
+      }
+    }
+
+    const soBalancete = balFiles.filter(x => x.bal && x.bal.ok);
+    if (soBalancete.length) {
+      toast(soBalancete.length > 1
+        ? `A processar ${soBalancete.length} balancetes (GN52/GN53)…`
+        : 'A processar dívidas…');
+      let baseItens = null;
+      try {
+        const remoto = await fetchDividasBalanceteRemoto();
+        baseItens = itensBalanceteDePayloadRemoto(remoto);
+      } catch (_) {
+        baseItens = [];
+      }
+      for (let i = 0; i < soBalancete.length; i++) {
+        const { file, bal } = soBalancete[i];
+        await gravarDividasBalancete(file, bal, {
+          baseItens,
+          onFundidos: (fundidos) => { baseItens = fundidos; },
+        });
+      }
+      return;
+    }
+
+    // Legado: um só ficheiro "COLAR PENDENTES" / coluna G (ficheiros antigos)
+    const file = files[0];
+    const wb = balFiles[0] && balFiles[0].wb;
+    if (!wb) return;
     toast('A processar dívidas…');
-    const buf = await file.arrayBuffer();
-    const diagExcel = typeof diagnosticoExcelListaSap === 'function' ? diagnosticoExcelListaSap(buf) : '';
-    if (diagExcel) {
-      const msg = String(diagExcel).replace(/A lista publicada não foi alterada/g, 'As dívidas já publicadas não foram alteradas');
-      setDividasStatus('', false);
-      setDividasResult(false, '❌ ' + msg);
-      toast(msg, 'error');
-      return;
-    }
-    const wb = window.XLSX.read(buf, { type: 'array' });
-
-    const balPick = escolherFolhaBalancete(wb);
-    if (balPick && balPick.ok) {
-      await gravarDividasBalancete(file, balPick);
-      return;
-    }
-    if (balPick && balPick.quase) {
-      setDividasStatus('', false);
-      setDividasResult(false, '❌ ' + (balPick.error || 'Cabeçalho do balancete incompleto.'));
-      toast(balPick.error || 'Cabeçalho do balancete incompleto.', 'error');
-      return;
-    }
-
-    // Legado: aba "COLAR PENDENTES" / coluna G (ficheiros antigos)
     const sheetName = wb.SheetNames.find(n => n.toUpperCase().includes('COLAR') || n.toUpperCase().includes('PENDENTE')) || wb.SheetNames[0];
     const ws = wb.Sheets[sheetName];
     const rows = window.XLSX.utils.sheet_to_json(ws, { header: 1 });
@@ -8669,7 +8897,7 @@ async function handleSCDividasImport(event) {
     toast(msg, 'error');
   } finally {
     event.target.value = '';
-    if (btn) { btn.disabled = false; btn.textContent = '📂 Selecionar ficheiro'; }
+    if (btn) { btn.disabled = false; btn.textContent = '📂 Selecionar ficheiro(s)'; }
   }
 }
 
@@ -51309,12 +51537,12 @@ window.addEventListener('DOMContentLoaded', async () => {
 });
 </script>
 <script>
-// v2026-12-02-lista-sap-tel-cpgt: Portal RC + Auth RLS
+// v2026-12-02-dividas-gn52-gn53: Dívidas GN52+GN53 fundidos
 (function registerSwSafe() {
   if (!('serviceWorker' in navigator)) return;
   var SW_URL = '/delta-foods-equipamentos-app/sw.js';
   var SW_SCOPE = '/delta-foods-equipamentos-app/';
-  var CACHE_KEEP = 'v2026-12-02-lista-sap-tel-cpgt';
+  var CACHE_KEEP = 'v2026-12-02-dividas-gn52-gn53';
 
   function tryRegister() {
     try {
