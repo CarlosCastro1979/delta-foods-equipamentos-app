@@ -1,6 +1,6 @@
-// Service Worker v2026-12-02-auth-rls-fase2 — Portal RC (vendas + NF por RC)
+// Service Worker v2026-12-02-portal-rc-auth-rls — Portal RC + Auth RLS
 // Mantém-se registado (obrigatório para «Instalar aplicação» / PWA standalone).
-const CACHE = 'v2026-12-02-auth-rls-fase2';
+const CACHE = 'v2026-12-02-portal-rc-auth-rls';
 
 self.addEventListener('install', e => {
   self.skipWaiting();
