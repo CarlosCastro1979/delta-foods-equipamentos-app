@@ -5,7 +5,8 @@
 - **Todos** (masters, vendedores Horeca/Ecommerce/Varejo/Dist, financeiros, Área Técnica, RC) entram com **email + código**.
 - O nome da app é escolhido automaticamente a partir do email (`UTILIZADOR_EMAILS`).
 - O **PIN** continua depois (2.º factor de ecrã).
-- As chamadas Supabase passam a enviar o JWT Auth no `Authorization` quando há sessão; a `apikey` continua anon. Sem sessão válida a UI não abre, mas leituras/escritas ainda aceitam anon até à **Fase 2 (RLS)**.
+- As chamadas Supabase passam a enviar o JWT Auth no `Authorization` quando há sessão; a `apikey` continua anon. Sem sessão válida a UI não abre.
+- **Fase 2 (RLS):** ver `supabase-auth-fase2.md` + `supabase-rls-fase2.sql` — depois do SQL, anon deixa de ler/escrever.
 
 ## Checklist Supabase (dashboard)
 1. Authentication → Providers → **Email** ligado (já estava `email: true` no project).
