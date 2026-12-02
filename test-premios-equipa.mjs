@@ -304,8 +304,8 @@ check('scorecard email: só tabela, sem saudação', () => {
 });
 
 check('Cache SW / dfb-build alinhados (dist-sem-equip-auto)', () => {
-  assert.ok(html.includes('v2026-12-02-lista-sap-tel-cpgt'));
-  assert.ok(sw.includes('v2026-12-02-lista-sap-tel-cpgt'));
+  assert.ok(html.includes('v2026-12-02-dividas-gn52-gn53'));
+  assert.ok(sw.includes('v2026-12-02-dividas-gn52-gn53'));
   assert.ok(/<!--\s*dfb-build:[^>]*portal-rc[^>]*-->/.test(html.slice(0, 400)));
 });
 
