@@ -222,13 +222,50 @@
     return { ok: true, email: em, redirect: redirect };
   }
 
-  /** Extrai token/type de um magic link colado (URL completa ou query). */
-  function extrairTokenDeLinkAuth(raw) {
+  /**
+   * Outlook / Defender envolve o link real em safelinks.protection.outlook.com/?url=…
+   * Sem desembrulhar, o cola-link no localhost falha (não encontra token=).
+   */
+  function desembrulharSafeLinks(raw) {
     var txt = String(raw == null ? '' : raw).trim();
+    if (!txt) return '';
+    // Pode vir com espaços / quebras do copy-paste
+    txt = txt.replace(/\s+/g, '');
+    var guard = 0;
+    while (guard < 5) {
+      guard++;
+      var m = txt.match(/https?:\/\/[^/\s]*safelinks\.protection\.outlook\.com\/?\?[^\s]*/i);
+      if (!m) break;
+      try {
+        var su = new URL(m[0]);
+        var inner = su.searchParams.get('url') || '';
+        if (!inner) break;
+        txt = decodeURIComponent(inner);
+      } catch (_) {
+        // Fallback manual: url=… até &data= / &reserved=
+        var idx = txt.toLowerCase().indexOf('url=');
+        if (idx < 0) break;
+        var rest = txt.slice(idx + 4);
+        var end = rest.search(/&(data|sdata|reserved)=/i);
+        var enc = end >= 0 ? rest.slice(0, end) : rest;
+        try { txt = decodeURIComponent(enc); } catch (_) { txt = enc; }
+      }
+    }
+    return txt;
+  }
+
+  /** Extrai token/type de um magic link colado (URL completa, Safe Links ou query). */
+  function extrairTokenDeLinkAuth(raw) {
+    var txt = desembrulharSafeLinks(raw);
     if (!txt) return null;
     var candidate = txt;
     if (!/^https?:\/\//i.test(candidate) && /token=/.test(candidate)) {
       candidate = 'https://local.invalid/?' + candidate.replace(/^[^\?]*\?/, '');
+    }
+    // Às vezes o copy traz texto à volta — isola o URL supabase/verify
+    if (!/token=/.test(candidate) && /https?:\/\//i.test(String(raw || ''))) {
+      var m2 = String(raw).match(/https?:\/\/[^\s"'<>]+/i);
+      if (m2) candidate = desembrulharSafeLinks(m2[0]);
     }
     if (!/^https?:\/\//i.test(candidate)) return null;
     try {
@@ -301,7 +338,7 @@
     } else {
       return {
         ok: false,
-        erro: 'Cola o link completo do email (botão «Log in» / «Confirm») ou um código de 6–8 dígitos.',
+        erro: 'Não li o token nesse texto. Cola o link do botão «Log In» do email (mesmo que venha com safelinks.outlook.com) ou um código de 6–8 dígitos. Se o clique no email já abriu a app noutro separador, podes usar essa sessão — ou pede um email novo e cola o link fresco aqui.',
       };
     }
 
@@ -490,6 +527,7 @@
     accessTokenAuth: accessTokenAuth,
     sessaoAuthValida: sessaoAuthValida,
     authRedirectUrl: authRedirectUrl,
+    desembrulharSafeLinks: desembrulharSafeLinks,
     extrairTokenDeLinkAuth: extrairTokenDeLinkAuth,
     enviarOtpEmailAuth: enviarOtpEmailAuth,
     verificarOtpEmailAuth: verificarOtpEmailAuth,

@@ -51,6 +51,17 @@ assert.equal(parsed.token, 'abcTOKEN123');
 assert.equal(parsed.type, 'magiclink');
 assert.equal(auth.extrairTokenDeLinkAuth('123456'), null);
 
+const safe = 'https://nam12.safelinks.protection.outlook.com/?url='
+  + encodeURIComponent(link)
+  + '&data=05%7C02%7Ccarlos%40x%7Cabc%7C0%7C0%7C0&reserved=0';
+const fromSafe = auth.extrairTokenDeLinkAuth(safe);
+assert.ok(fromSafe, 'desembrulha Safe Links Outlook');
+assert.equal(fromSafe.token, 'abcTOKEN123');
+assert.equal(
+  auth.desembrulharSafeLinks(safe).indexOf('supabase.co/auth/v1/verify') >= 0,
+  true
+);
+
 // RC + fin + vendedores presentes no HTML
 for (const em of [
   'paulo.fontes@deltafoodsbrasil.com.br',
