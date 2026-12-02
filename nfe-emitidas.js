@@ -328,6 +328,55 @@
   }
 
   /**
+   * A marca temPdf na célula leve só vale se o índice da nuvem tiver a chave.
+   * Marca sem bloco engana a carga do ZIP e o clique.
+   */
+  function nfeAplicarIndicePdfNasNotas(notas, map) {
+    var idx = map && typeof map === 'object' ? map : {};
+    var out = [];
+    var limpas = 0;
+    (notas || []).forEach(function (n) {
+      if (!n || !n.chave) {
+        out.push(n);
+        return;
+      }
+      var ch = String(n.chave);
+      if (Object.prototype.hasOwnProperty.call(idx, ch)) {
+        if (!n.temPdf && !n.temPdfJunto && !nfeTemAlgumBinario(n)) {
+          var com = Object.assign({}, n);
+          com.temPdf = true;
+          out.push(com);
+          return;
+        }
+        out.push(n);
+        return;
+      }
+      var tinha = !!(n.temPdf || n.temPdfJunto || n.temBoleto
+        || n.pdfNome || n.pdfJuntoNome || n.boletoNome
+        || (Array.isArray(n.boletos) && n.boletos.length)
+        || nfeTemAlgumBinario(n));
+      if (!tinha) {
+        out.push(n);
+        return;
+      }
+      var o = Object.assign({}, n);
+      delete o.temPdf;
+      delete o.temPdfJunto;
+      delete o.temBoleto;
+      delete o.pdfNome;
+      delete o.pdfJuntoNome;
+      delete o.boletoNome;
+      delete o.boletos;
+      delete o.pdfBase64;
+      delete o.pdfJuntoBase64;
+      delete o.boletoBase64;
+      limpas++;
+      out.push(o);
+    });
+    return { notas: out, limpas: limpas };
+  }
+
+  /**
    * Que blocos de PDF saem da nuvem. Só tira chave com data conhecida fora da janela.
    * Bloco só com essas chaves apaga-se; bloco misto reescreve-se sem elas.
    */
@@ -1619,6 +1668,7 @@
     nfeSomarYm: nfeSomarYm,
     nfeDentroDaJanela: nfeDentroDaJanela,
     nfePlanoArquivoPdf: nfePlanoArquivoPdf,
+    nfeAplicarIndicePdfNasNotas: nfeAplicarIndicePdfNasNotas,
     nfeReadZipEntries: nfeReadZipEntries,
     nfeReadZipXmls: nfeReadZipXmls,
   };
