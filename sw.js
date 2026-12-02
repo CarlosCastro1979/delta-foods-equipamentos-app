@@ -1,6 +1,6 @@
-// Service Worker v2026-12-02-nfe-marcas-pdf — marca sem PDF na nuvem é limpa
+// Service Worker v2026-12-02-nfe-syntax-toast — corrige o JavaScript partido
 // Mantém-se registado (obrigatório para «Instalar aplicação» / PWA standalone).
-const CACHE = 'v2026-12-02-nfe-marcas-pdf';
+const CACHE = 'v2026-12-02-nfe-syntax-toast';
 
 self.addEventListener('install', e => {
   self.skipWaiting();
