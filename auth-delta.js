@@ -1,7 +1,8 @@
 /**
- * Fase 1 — Auth Supabase (email OTP) para toda a equipa.
- * Allowlist = emails conhecidos (vendedores, financeiros, AT, masters, RC).
- * Sem JWT de sessão a UI não abre; a API ainda pode usar anon até a Fase 2 (RLS).
+ * Auth Supabase (email magic link / OTP) para toda a equipa.
+ * Fase 1: UI gated + JWT preferido nos headers.
+ * Fase 2: RLS exige JWT + email em delta_equipa; anon deixa de ler/escrever.
+ * Allowlist UI = UTILIZADOR_EMAILS; allowlist API = tabela delta_equipa (SQL).
  */
 (function (root, factory) {
   var api = factory();
@@ -502,20 +503,32 @@
 
   /**
    * Headers REST/Storage.
-   * Fase 1: se há JWT, usa-o no Authorization (apikey continua anon).
-   * Sem sessão → anon (comportamento antigo), para não partir cargas a meio.
+   * apikey = anon (exigido pelo gateway); Authorization = JWT da sessão.
+   * Sem JWT: Authorization fica anon só se allowAnon !== false (transição).
+   * Após RLS Fase 2, anon não passa nas tabelas — a app deve ter sessão.
    */
   function supaAuthHeaders(extra) {
     var key = anonKey();
-    var token = accessTokenAuth() || key;
+    var opts = extra && typeof extra === 'object' ? extra : null;
+    var allowAnon = !opts || opts.allowAnon !== false;
+    var token = accessTokenAuth();
+    if (!token && allowAnon) token = key;
     var h = {
       apikey: key,
-      Authorization: 'Bearer ' + token,
+      Authorization: 'Bearer ' + (token || key || ''),
     };
-    if (extra && typeof extra === 'object') {
-      Object.keys(extra).forEach(function (k) { h[k] = extra[k]; });
+    if (opts) {
+      Object.keys(opts).forEach(function (k) {
+        if (k === 'allowAnon') return;
+        h[k] = opts[k];
+      });
     }
     return h;
+  }
+
+  /** true se há JWT utilizável para REST/Storage. */
+  function temJwtAuth() {
+    return !!accessTokenAuth();
   }
 
   function loginNomesDoDom(doc) {
@@ -553,6 +566,7 @@
     consumirCallbackAuthUrl: consumirCallbackAuthUrl,
     refrescarSessaoAuth: refrescarSessaoAuth,
     supaAuthHeaders: supaAuthHeaders,
+    temJwtAuth: temJwtAuth,
     loginNomesDoDom: loginNomesDoDom,
   };
 });

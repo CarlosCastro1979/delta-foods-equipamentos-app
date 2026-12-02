@@ -434,9 +434,15 @@
     if (typeof SUPA_KEY !== 'undefined') return SUPA_KEY;
     return '';
   }
-  async function vldFetchJson(url) {
+  function vldAuthHeaders() {
+    if (typeof dataApiHeaders === 'function') return dataApiHeaders();
+    if (typeof registosReadHeaders === 'function') return registosReadHeaders();
     var key = vldSupaKey();
-    var res = await fetch(url, { headers: { apikey: key, Authorization: 'Bearer ' + key } });
+    var token = (typeof authBearerToken === 'function' ? authBearerToken() : key) || key;
+    return { apikey: key, Authorization: 'Bearer ' + token };
+  }
+  async function vldFetchJson(url) {
+    var res = await fetch(url, { headers: vldAuthHeaders() });
     if (!res.ok) throw new Error('HTTP ' + res.status);
     return res.json();
   }
