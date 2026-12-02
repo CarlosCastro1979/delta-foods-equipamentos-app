@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- dfb-build: v2026-12-02-nfe-marcas-pdf tira marca de PDF sem ficheiro na nuvem -->
+<!-- dfb-build: v2026-12-02-nfe-syntax-toast corrige o JavaScript partido na carga do ZIP -->
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
@@ -2207,9 +2207,9 @@ var _unused_placeholder = 1;
 </script>
 <script src="simulador-template.js"></script>
 <script src="pdf-lib.min.js"></script>
-<script src="nfe-emitidas.js?v=2026-12-02-nfe-marcas-pdf"></script>
+<script src="nfe-emitidas.js?v=2026-12-02-nfe-syntax-toast"></script>
 <script src="comissao-rc-mapa.js"></script>
-<script src="comissao-rc.js?v=2026-12-01-nfe-marcas-pdf"></script>
+<script src="comissao-rc.js?v=2026-12-01-nfe-syntax-toast"></script>
 <script src="premios-equipa.js?v=2026-11-24-total-pagar"></script>
 <script src="vendas-volume-familias.js"></script>
 <script src="validades-stock.js"></script>
@@ -16277,24 +16277,26 @@ async function nfeOnFiles(ev) {
           ? 'O PDF não corresponde a nenhuma nota já carregada.'
           : 'Nenhuma nota nova — estas chaves já estavam guardadas.'));
     if (typeof toast === 'function') {
-      toast(primeiro.novas > 0
-        ? ('NF guardadas. ' + primeiro.novas + ' novas'
-          + (junto.juntos ? (', ' + junto.juntos + ' com NF e boleto.') : (comBoleto.ligados ? (', ' + comBoleto.ligados + ' com boleto.') : (associado.ligados ? (', ' + associado.ligados + ' com PDF.') : '.'))))
-        : ((junto.juntos || comBoleto.ligados) > 0
-          ? (junto.juntos
-            ? ('NF e boleto num só PDF em ' + junto.juntos + (junto.juntos === 1 ? ' nota.' : ' notas.'))
-            : ('Boleto gravado em ' + comBoleto.ligados + (comBoleto.ligados === 1 ? ' nota.' : ' notas.')))
-          : (associado.ligados > 0
-            ? ('PDF associado a ' + associado.ligados + (associado.ligados === 1 ? ' nota.' : ' notas.'))
-            : (reap.alteradas > 0
-              ? (reap.transferencias > 0 && reap.transferencias === reap.alteradas
-                ? 'Transferência interna saiu do vendedor.'
-                : 'CPF sem vendedor ficou no Marcio Gorga (Ecommerce).')
-              : (pdfs.length && !parsed.length && semNota
-                ? 'O PDF não corresponde a nenhuma nota já carregada.'
-                : (pdfs.length && !chavesNovas.size
-                  ? 'O ZIP não trouxe PDF novo. Confirma que o ficheiro da TTI leva XML e PDF.'
-                  : 'Nenhuma nota nova — estas chaves já estavam guardadas.')))));
+      let msgToast = 'Nenhuma nota nova — estas chaves já estavam guardadas.';
+      if (primeiro.novas > 0) {
+        msgToast = 'NF guardadas. ' + primeiro.novas + ' novas'
+          + (junto.juntos ? (', ' + junto.juntos + ' com NF e boleto.') : (comBoleto.ligados ? (', ' + comBoleto.ligados + ' com boleto.') : (associado.ligados ? (', ' + associado.ligados + ' com PDF.') : '.')));
+      } else if (junto.juntos > 0) {
+        msgToast = 'NF e boleto num só PDF em ' + junto.juntos + (junto.juntos === 1 ? ' nota.' : ' notas.');
+      } else if (comBoleto.ligados > 0) {
+        msgToast = 'Boleto gravado em ' + comBoleto.ligados + (comBoleto.ligados === 1 ? ' nota.' : ' notas.');
+      } else if (associado.ligados > 0) {
+        msgToast = 'PDF associado a ' + associado.ligados + (associado.ligados === 1 ? ' nota.' : ' notas.');
+      } else if (reap.alteradas > 0) {
+        msgToast = (reap.transferencias > 0 && reap.transferencias === reap.alteradas)
+          ? 'Transferência interna saiu do vendedor.'
+          : 'CPF sem vendedor ficou no Marcio Gorga (Ecommerce).';
+      } else if (pdfs.length && !parsed.length && semNota) {
+        msgToast = 'O PDF não corresponde a nenhuma nota já carregada.';
+      } else if (pdfs.length && !chavesNovas.size) {
+        msgToast = 'O ZIP não trouxe PDF novo. Confirma que o ficheiro da TTI leva XML e PDF.';
+      }
+      toast(msgToast);
     }
   } catch (e) {
     console.error(e);
@@ -49184,12 +49186,12 @@ window.addEventListener('DOMContentLoaded', async () => {
 });
 </script>
 <script>
-// v2026-12-02-nfe-marcas-pdf: marca sem ficheiro na nuvem é limpa
+// v2026-12-02-nfe-syntax-toast: corrige o toast da carga do ZIP
 (function registerSwSafe() {
   if (!('serviceWorker' in navigator)) return;
   var SW_URL = '/delta-foods-equipamentos-app/sw.js';
   var SW_SCOPE = '/delta-foods-equipamentos-app/';
-  var CACHE_KEEP = 'v2026-12-02-nfe-marcas-pdf';
+  var CACHE_KEEP = 'v2026-12-02-nfe-syntax-toast';
 
   function tryRegister() {
     try {
