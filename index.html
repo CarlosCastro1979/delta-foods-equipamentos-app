@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- dfb-build: v2026-12-01-nfe-6-meses NF e PDF ficam 6 meses; o clique lê um bloco -->
+<!-- dfb-build: v2026-12-02-nfe-pdf-recarga a carga volta a gravar o PDF que falta na nuvem -->
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
@@ -2207,9 +2207,9 @@ var _unused_placeholder = 1;
 </script>
 <script src="simulador-template.js"></script>
 <script src="pdf-lib.min.js"></script>
-<script src="nfe-emitidas.js"></script>
+<script src="nfe-emitidas.js?v=2026-12-02-nfe-pdf-recarga"></script>
 <script src="comissao-rc-mapa.js"></script>
-<script src="comissao-rc.js?v=2026-12-01-nfe-6-meses"></script>
+<script src="comissao-rc.js?v=2026-12-01-nfe-pdf-recarga"></script>
 <script src="premios-equipa.js?v=2026-11-24-total-pagar"></script>
 <script src="vendas-volume-familias.js"></script>
 <script src="validades-stock.js"></script>
@@ -16194,9 +16194,13 @@ async function nfeOnFiles(ev) {
     }
     /* Junta ao arquivo completo — `_nfeNotas` pode ser só os meses quentes. */
     const primeiro = nfeMergeNotas(nfeArquivoNotas(), atrib);
-    const indicePdf = (typeof _nfeIndicePdfMem !== 'undefined' && _nfeIndicePdfMem && _nfeIndicePdfMem.map) ? _nfeIndicePdfMem.map : null;
+    if (!(typeof _nfeIndicePdfMem !== 'undefined' && _nfeIndicePdfMem && _nfeIndicePdfMem.map)) {
+      try { await nfeLerIndicePdfNuvem(); } catch (_) {}
+    }
+    /* Sem índice confirmado, {} faz entrar outra vez o PDF que só tem marca. */
+    const indicePdf = (typeof _nfeIndicePdfMem !== 'undefined' && _nfeIndicePdfMem && _nfeIndicePdfMem.map) ? _nfeIndicePdfMem.map : {};
     const filtro = typeof nfePdfsPorTratar === 'function'
-      ? nfePdfsPorTratar(primeiro.notas, pdfs, indicePdf ? { naNuvem: indicePdf } : undefined)
+      ? nfePdfsPorTratar(primeiro.notas, pdfs, { naNuvem: indicePdf })
       : { pdfs: [], chaves: [], soltosPdf: 0, soltosBoleto: 0 };
     const chavesNovas = new Set(filtro.chaves || []);
     let associado = { notas: [], ligados: 0, soltos: 0 };
@@ -49162,12 +49166,12 @@ window.addEventListener('DOMContentLoaded', async () => {
 });
 </script>
 <script>
-// v2026-12-01-nfe-6-meses: NF e PDF ficam 6 meses; depois arquivam-se
+// v2026-12-02-nfe-pdf-recarga: a carga grava o PDF que ainda não está na nuvem
 (function registerSwSafe() {
   if (!('serviceWorker' in navigator)) return;
   var SW_URL = '/delta-foods-equipamentos-app/sw.js';
   var SW_SCOPE = '/delta-foods-equipamentos-app/';
-  var CACHE_KEEP = 'v2026-12-01-nfe-6-meses';
+  var CACHE_KEEP = 'v2026-12-02-nfe-pdf-recarga';
 
   function tryRegister() {
     try {
