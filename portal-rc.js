@@ -114,26 +114,161 @@
     return out;
   }
 
+  function temVendaRc(valor) {
+    var n = Number(valor);
+    return Number.isFinite(n) && n !== 0;
+  }
+
   /**
    * Linhas de vendas do mês para um RC (reusa calcularComissaoRc).
    * Devolve { clientes, faturacao, nClientes, comissao } ou vazio.
+   * Por omissão só clientes com faturação ≠ 0.
    */
-  function linhasVendasRcMes(mapa, mes, nome) {
+  function linhasVendasRcMes(mapa, mes, nome, opts) {
     var vazio = { clientes: [], faturacao: 0, nClientes: 0, comissao: 0 };
     if (typeof root.calcularComissaoRc !== 'function') return vazio;
     var calc = root.calcularComissaoRc(mapa, mes);
     var linhas = (calc && calc.linhas) || [];
+    var soComVenda = !(opts && opts.incluirZeros);
     for (var i = 0; i < linhas.length; i++) {
       if (_nomesIguais(linhas[i].nome, nome)) {
+        var clientes = (linhas[i].clientes || []).slice();
+        if (soComVenda) {
+          clientes = clientes.filter(function (c) { return temVendaRc(c && c.faturacao); });
+        }
+        var fatCents = 0;
+        for (var j = 0; j < clientes.length; j++) {
+          fatCents += Math.round((Number(clientes[j].faturacao) || 0) * 100);
+        }
         return {
-          clientes: linhas[i].clientes || [],
-          faturacao: Number(linhas[i].faturacao) || 0,
-          nClientes: Number(linhas[i].nClientes) || 0,
+          clientes: clientes,
+          faturacao: fatCents / 100,
+          nClientes: clientes.length,
           comissao: Number(linhas[i].comissao) || 0,
         };
       }
     }
     return vazio;
+  }
+
+  var MESES_CURTO_RC = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
+
+  /**
+   * Quadro anual: clientes (linhas) × meses (colunas).
+   * Só entra cliente com alguma venda ≠ 0 no ano; só entram meses com alguma venda do RC.
+   */
+  function quadroVendasRcAno(mapa, store, nome, ano) {
+    var y = parseInt(ano, 10);
+    if (!Number.isFinite(y)) y = new Date().getFullYear();
+    var rc = rcDoMapa(mapa, nome);
+    var clientesMapa = rc && Array.isArray(rc.clientes) ? rc.clientes : [];
+    var mesesStore = (store && store.meses) || {};
+    var ymsAll = [];
+    var m;
+    for (m = 1; m <= 12; m++) {
+      ymsAll.push(y + '-' + (m < 10 ? '0' : '') + m);
+    }
+    var porCod = {};
+    var totaisMes = {};
+    var i;
+    var j;
+    for (i = 0; i < clientesMapa.length; i++) {
+      var cli = clientesMapa[i];
+      var cod = _normCod(cli && cli.cod);
+      if (!cod) continue;
+      porCod[cod] = {
+        cod: cod,
+        nome: (cli && cli.nome) || '',
+        porMes: {},
+        totalCents: 0,
+      };
+    }
+    for (i = 0; i < ymsAll.length; i++) {
+      var ym = ymsAll[i];
+      var mes = mesesStore[ym] || { clientes: {} };
+      var linhas = linhasVendasRcMes(mapa, mes, nome, { incluirZeros: true });
+      var lista = linhas.clientes || [];
+      for (j = 0; j < lista.length; j++) {
+        var c = lista[j];
+        var k = _normCod(c && c.cod);
+        if (!k) continue;
+        if (!porCod[k]) {
+          porCod[k] = { cod: k, nome: (c && c.nome) || '', porMes: {}, totalCents: 0 };
+        }
+        var fat = Number(c.faturacao) || 0;
+        if (!temVendaRc(fat)) continue;
+        porCod[k].porMes[ym] = fat;
+        if (c.nome) porCod[k].nome = c.nome;
+        porCod[k].totalCents += Math.round(fat * 100);
+        totaisMes[ym] = (totaisMes[ym] || 0) + Math.round(fat * 100);
+      }
+    }
+    var meses = ymsAll.filter(function (ym) { return temVendaRc((totaisMes[ym] || 0) / 100); });
+    var clientes = Object.keys(porCod).map(function (k) { return porCod[k]; })
+      .filter(function (c) { return c.totalCents !== 0; })
+      .map(function (c) {
+        return {
+          cod: c.cod,
+          nome: c.nome,
+          porMes: c.porMes,
+          total: c.totalCents / 100,
+        };
+      })
+      .sort(function (a, b) {
+        if (b.total !== a.total) return b.total - a.total;
+        return String(a.nome || '').localeCompare(String(b.nome || ''), 'pt') || String(a.cod).localeCompare(String(b.cod));
+      });
+    var totalGeralCents = 0;
+    for (i = 0; i < meses.length; i++) totalGeralCents += (totaisMes[meses[i]] || 0);
+    var totais = {};
+    for (i = 0; i < meses.length; i++) totais[meses[i]] = (totaisMes[meses[i]] || 0) / 100;
+    return {
+      ano: y,
+      meses: meses,
+      rotulos: meses.map(function (ym) {
+        var mm = parseInt(String(ym).slice(5, 7), 10);
+        return MESES_CURTO_RC[mm - 1] || ym;
+      }),
+      clientes: clientes,
+      totaisMes: totais,
+      total: totalGeralCents / 100,
+    };
+  }
+
+  /** Filtra dívidas (scDividasData) pelos códigos do RC. */
+  function filtrarDividasDoRc(dividasData, codSet, opts) {
+    var data = dividasData && typeof dividasData === 'object' ? dividasData : {};
+    var out = [];
+    var byCod = (opts && opts.byCod) || null;
+    var keys = Object.keys(data);
+    for (var i = 0; i < keys.length; i++) {
+      var codRaw = keys[i];
+      var k = _normCod(codRaw);
+      if (!k || !codSet || !codSet[k]) continue;
+      var div = data[codRaw];
+      var saldoTotal = opts && typeof opts.saldoTotal === 'function' ? opts.saldoTotal(div) : Number(div && div.saldoTotal) || 0;
+      var saldoVencido = opts && typeof opts.saldoVencido === 'function' ? opts.saldoVencido(div) : Number(div && div.saldoVencido) || 0;
+      var vencido120 = opts && typeof opts.vencido120 === 'function' ? opts.vencido120(div) : Number(div && div.vencido120) || 0;
+      if (opts && typeof opts.valorNaoZero === 'function') {
+        if (!opts.valorNaoZero(saldoTotal) && !opts.valorNaoZero(saldoVencido) && !opts.valorNaoZero(vencido120)) continue;
+      } else if (!temVendaRc(saldoTotal) && !temVendaRc(saldoVencido) && !temVendaRc(vencido120)) {
+        continue;
+      }
+      var cli = byCod && (byCod.get ? byCod.get(k) : byCod[k]);
+      out.push({
+        cod: (cli && cli.cod) || k,
+        nome: (cli && cli.nome) || (div && div.nome) || '—',
+        vendedor: (div && div.vendedor) || (cli && cli.vendedor) || '—',
+        saldoTotal: saldoTotal,
+        saldoVencido: saldoVencido,
+        vencido120: vencido120,
+      });
+    }
+    out.sort(function (a, b) {
+      return (b.saldoVencido - a.saldoVencido) || (b.saldoTotal - a.saldoTotal)
+        || String(a.nome).localeCompare(String(b.nome), 'pt');
+    });
+    return out;
   }
 
   function podeAcederPortalRc(nome, isAdminFn) {
@@ -157,9 +292,13 @@
     notaPertenceAoRc: notaPertenceAoRc,
     filtrarNotasDoRc: filtrarNotasDoRc,
     linhasVendasRcMes: linhasVendasRcMes,
+    temVendaRc: temVendaRc,
+    quadroVendasRcAno: quadroVendasRcAno,
+    filtrarDividasDoRc: filtrarDividasDoRc,
     podeAcederPortalRc: podeAcederPortalRc,
     podeVerRc: podeVerRc,
     normNomeLoginRc: normNomeLogin,
+    MESES_CURTO_RC: MESES_CURTO_RC,
   };
 
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
@@ -170,6 +309,9 @@
   root.codigosClientesDoRc = codigosClientesDoRc;
   root.filtrarNotasDoRc = filtrarNotasDoRc;
   root.linhasVendasRcMes = linhasVendasRcMes;
+  root.quadroVendasRcAno = quadroVendasRcAno;
+  root.filtrarDividasDoRc = filtrarDividasDoRc;
+  root.temVendaRc = temVendaRc;
   root.notaPertenceAoRc = notaPertenceAoRc;
   root.podeVerRc = podeVerRc;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

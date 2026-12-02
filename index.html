@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- dfb-build: v2026-12-02-portal-rc Portal RC — vendas e NF dos clientes de cada RC -->
+<!-- dfb-build: v2026-12-02-portal-rc-div Portal RC — vendas mês/ano, NF e dívida -->
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
@@ -2214,10 +2214,10 @@ var _unused_placeholder = 1;
 </script>
 <script src="simulador-template.js"></script>
 <script src="pdf-lib.min.js"></script>
-<script src="nfe-emitidas.js?v=2026-12-02-portal-rc"></script>
+<script src="nfe-emitidas.js?v=2026-12-02-portal-rc-div"></script>
 <script src="comissao-rc-mapa.js"></script>
-<script src="comissao-rc.js?v=2026-12-02-portal-rc"></script>
-<script src="portal-rc.js?v=2026-12-02-portal-rc"></script>
+<script src="comissao-rc.js?v=2026-12-02-portal-rc-div"></script>
+<script src="portal-rc.js?v=2026-12-02-portal-rc-div"></script>
 <script src="premios-equipa.js?v=2026-11-24-total-pagar"></script>
 <script src="vendas-volume-familias.js"></script>
 <script src="validades-stock.js"></script>
@@ -2426,7 +2426,7 @@ var _unused_placeholder = 1;
       <button type="button" class="home-at-card" id="home-portal-rc-card" onclick="abrirPortalRcHome()" style="display:none;">
         <span class="hd-icon">📋</span>
         <span>
-          <div class="hd-title">Portal RC</div>
+          <div class="hd-title" id="home-portal-rc-title">Portal RC</div>
           <div class="hd-desc" id="home-portal-rc-desc">Vendas e notas fiscais dos clientes de cada RC. Acesso privado por PIN — só o próprio RC e masters.</div>
         </span>
       </button>
@@ -2437,29 +2437,47 @@ var _unused_placeholder = 1;
   <div class="panel" id="panel-portal-rc">
     <div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:10px;margin-bottom:12px;">
       <div>
-        <h2 style="font-size:18px;font-weight:600;margin:0;">Portal RC</h2>
-        <p id="portal-rc-subtitulo" style="font-size:12px;color:var(--muted);margin:4px 0 0;">Vendas e NF só dos teus clientes.</p>
+        <h2 id="portal-rc-titulo" style="font-size:18px;font-weight:600;margin:0;">Portal RC</h2>
+        <p id="portal-rc-subtitulo" style="font-size:12px;color:var(--muted);margin:4px 0 0;display:none;"></p>
       </div>
       <label id="portal-rc-picker-wrap" style="font-size:12px;color:var(--muted);display:none;">RC
         <select id="portal-rc-picker" class="form-input" style="margin-left:4px;padding:6px 8px;font-size:13px;" onchange="portalRcEscolher(this.value)"></select>
       </label>
     </div>
     <div class="sub-nav" style="margin-bottom:12px;">
-      <button type="button" class="sub-tab active" id="portal-rc-sub-vendas" onclick="portalRcShowSub('vendas')">Vendas</button>
+      <button type="button" class="sub-tab active" id="portal-rc-sub-vendas-mes" onclick="portalRcShowSub('vendas-mes')">Vendas mês</button>
+      <button type="button" class="sub-tab" id="portal-rc-sub-vendas-ano" onclick="portalRcShowSub('vendas-ano')">Vendas ano</button>
       <button type="button" class="sub-tab" id="portal-rc-sub-notas" onclick="portalRcShowSub('notas')">Notas fiscais</button>
+      <button type="button" class="sub-tab" id="portal-rc-sub-divida" onclick="portalRcShowSub('divida')">Dívida</button>
     </div>
-    <div id="portal-rc-pane-vendas">
+    <div id="portal-rc-pane-vendas-mes">
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px;">
         <label style="font-size:12px;color:var(--muted);">Mês
           <input type="month" id="portal-rc-vendas-mes" class="form-input" style="margin-left:4px;padding:6px 8px;font-size:13px;" onchange="portalRcVendasMesMudou()">
         </label>
-        <button type="button" class="btn btn-secondary btn-sm" onclick="portalRcExportarVendas()">Exportar Excel</button>
+        <button type="button" class="btn btn-secondary btn-sm" onclick="portalRcExportarVendasMes()">Exportar Excel</button>
       </div>
-      <div id="portal-rc-vendas-host"><div style="color:var(--muted);font-size:13px;">A carregar…</div></div>
+      <div id="portal-rc-vendas-mes-host"><div style="color:var(--muted);font-size:13px;">A carregar…</div></div>
+    </div>
+    <div id="portal-rc-pane-vendas-ano" style="display:none;">
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px;">
+        <label style="font-size:12px;color:var(--muted);">Ano
+          <select id="portal-rc-vendas-ano" class="form-input" style="margin-left:4px;padding:6px 8px;font-size:13px;" onchange="portalRcVendasAnoMudou()"></select>
+        </label>
+        <button type="button" class="btn btn-secondary btn-sm" onclick="portalRcExportarVendasAno()">Exportar Excel</button>
+      </div>
+      <div id="portal-rc-vendas-ano-host"><div style="color:var(--muted);font-size:13px;">A carregar…</div></div>
     </div>
     <div id="portal-rc-pane-notas" style="display:none;">
       <div style="margin-bottom:10px;font-size:12px;color:var(--muted);">Só NF dos teus clientes. Clique no número para abrir o PDF · ícone WhatsApp para partilhar (igual ao resto da app).</div>
       <div id="portal-rc-nfe-host"><div style="color:var(--muted);font-size:13px;">A carregar notas…</div></div>
+    </div>
+    <div id="portal-rc-pane-divida" style="display:none;">
+      <div style="margin-bottom:10px;">
+        <div style="font-size:16px;font-weight:700;">Dívida</div>
+        <div id="portal-rc-divida-info" style="font-size:12px;color:var(--muted);margin-top:2px;">Só clientes do teu mapa com saldo.</div>
+      </div>
+      <div id="portal-rc-divida-host"><div style="color:var(--muted);font-size:13px;">A carregar…</div></div>
     </div>
   </div>
 
@@ -24071,7 +24089,10 @@ window.abrirPortalRcHome = abrirPortalRcHome;
 window.portalRcShowSub = portalRcShowSub;
 window.portalRcEscolher = portalRcEscolher;
 window.portalRcVendasMesMudou = portalRcVendasMesMudou;
-window.portalRcExportarVendas = portalRcExportarVendas;
+window.portalRcVendasAnoMudou = portalRcVendasAnoMudou;
+window.portalRcExportarVendasMes = portalRcExportarVendasMes;
+window.portalRcExportarVendasAno = portalRcExportarVendasAno;
+window.portalRcExportarVendas = portalRcExportarVendasMes;
 window.portalRcNfeSetFiltro = portalRcNfeSetFiltro;
 window.portalRcNfeLimpar = portalRcNfeLimpar;
 window.portalRcNfeFiltrar = portalRcNfeFiltrar;
@@ -24084,13 +24105,15 @@ window.cancelarCanalPin = cancelarCanalPin;
 
 // ─── PORTAL RC (vendas + NF só dos clientes do RC) ───
 let _portalRcActivo = '';
-let _portalRcSub = 'vendas';
+let _portalRcSub = 'vendas-mes';
 let _portalRcMapa = null;
 let _portalRcCodSet = null;
 let _portalRcVendasYm = '';
+let _portalRcVendasAno = 0;
 let _portalRcListaMais = 40;
 let _portalRcNfeF = { mes: '', dia: '', cliente: '', numero: '', vendedor: '' };
 let _portalRcGen = 0;
+let _portalRcDividas = [];
 
 function portalRcMesDefault() {
   if (typeof nfeMesCorrente === 'function') return nfeMesCorrente();
@@ -24149,10 +24172,14 @@ async function portalRcAbrirConfirmado(rcNome) {
   if (panel) panel.classList.add('active');
   atualizarCanalBar('Portal RC');
 
-  const vendasHost = document.getElementById('portal-rc-vendas-host');
+  const mesHost = document.getElementById('portal-rc-vendas-mes-host');
+  const anoHost = document.getElementById('portal-rc-vendas-ano-host');
   const nfeHost = document.getElementById('portal-rc-nfe-host');
-  if (vendasHost) vendasHost.innerHTML = '<div style="color:var(--muted);font-size:13px;">A carregar…</div>';
+  const divHost = document.getElementById('portal-rc-divida-host');
+  if (mesHost) mesHost.innerHTML = '<div style="color:var(--muted);font-size:13px;">A carregar…</div>';
+  if (anoHost) anoHost.innerHTML = '<div style="color:var(--muted);font-size:13px;">A carregar…</div>';
   if (nfeHost) nfeHost.innerHTML = '<div style="color:var(--muted);font-size:13px;">A carregar notas…</div>';
+  if (divHost) divHost.innerHTML = '<div style="color:var(--muted);font-size:13px;">A carregar…</div>';
 
   let mapa = null;
   try {
@@ -24192,18 +24219,21 @@ async function portalRcAbrirConfirmado(rcNome) {
   _portalRcCodSet = typeof codigosClientesDoRc === 'function'
     ? codigosClientesDoRc(_portalRcMapa, _portalRcActivo)
     : {};
-  const nCli = Object.keys(_portalRcCodSet || {}).length;
+  const titulo = document.getElementById('portal-rc-titulo');
+  if (titulo) titulo.textContent = 'Portal RC — ' + (_portalRcActivo || '');
+  atualizarCanalBar('Portal RC — ' + (_portalRcActivo || ''));
   const sub = document.getElementById('portal-rc-subtitulo');
   if (sub) {
-    sub.textContent = admin
-      ? (`A ver como ${ _portalRcActivo } · ${nCli} cliente${nCli === 1 ? '' : 's'} no mapa.`)
-      : (`${_portalRcActivo} · ${nCli} cliente${nCli === 1 ? '' : 's'} no mapa.`);
+    sub.textContent = '';
+    sub.style.display = 'none';
   }
 
   if (!_portalRcVendasYm) _portalRcVendasYm = portalRcMesDefault();
+  if (!_portalRcVendasAno) _portalRcVendasAno = parseInt(String(_portalRcVendasYm).slice(0, 4), 10) || new Date().getFullYear();
   if (!_portalRcNfeF.mes) _portalRcNfeF.mes = portalRcMesDefault();
   const mesInput = document.getElementById('portal-rc-vendas-mes');
   if (mesInput) mesInput.value = _portalRcVendasYm;
+  portalRcPopularAnos();
 
   try {
     if (typeof lerVendasClientePersistida === 'function') await lerVendasClientePersistida();
@@ -24213,9 +24243,8 @@ async function portalRcAbrirConfirmado(rcNome) {
   } catch (_) {}
   if (gen !== _portalRcGen) return;
 
-  portalRcShowSub(_portalRcSub || 'vendas');
-  portalRcPaintVendas();
-  if (_portalRcSub === 'notas') await portalRcMontarNfe();
+  const subInit = (_portalRcSub === 'vendas') ? 'vendas-mes' : (_portalRcSub || 'vendas-mes');
+  portalRcShowSub(subInit);
 }
 
 async function portalRcEscolher(nome) {
@@ -24230,33 +24259,77 @@ async function portalRcEscolher(nome) {
   _portalRcCodSet = typeof codigosClientesDoRc === 'function'
     ? codigosClientesDoRc(_portalRcMapa, _portalRcActivo)
     : {};
-  const nCli = Object.keys(_portalRcCodSet || {}).length;
-  const sub = document.getElementById('portal-rc-subtitulo');
-  if (sub) sub.textContent = `A ver como ${_portalRcActivo} · ${nCli} cliente${nCli === 1 ? '' : 's'} no mapa.`;
-  portalRcPaintVendas();
-  if (_portalRcSub === 'notas') await portalRcMontarNfe();
+  const titulo = document.getElementById('portal-rc-titulo');
+  if (titulo) titulo.textContent = 'Portal RC — ' + (_portalRcActivo || '');
+  atualizarCanalBar('Portal RC — ' + (_portalRcActivo || ''));
+  portalRcRefreshSubActivo();
+}
+
+function portalRcRefreshSubActivo() {
+  if (_portalRcSub === 'notas') portalRcMontarNfe();
+  else if (_portalRcSub === 'divida') portalRcMontarDivida();
+  else if (_portalRcSub === 'vendas-ano') portalRcPaintVendasAno();
+  else portalRcPaintVendasMes();
 }
 
 function portalRcShowSub(sub) {
-  const id = sub === 'notas' ? 'notas' : 'vendas';
+  let id = 'vendas-mes';
+  if (sub === 'vendas-ano' || sub === 'ano') id = 'vendas-ano';
+  else if (sub === 'notas') id = 'notas';
+  else if (sub === 'divida' || sub === 'dividas') id = 'divida';
+  else if (sub === 'vendas' || sub === 'vendas-mes' || sub === 'mes') id = 'vendas-mes';
   _portalRcSub = id;
-  const panes = { vendas: 'portal-rc-pane-vendas', notas: 'portal-rc-pane-notas' };
-  const tabs = { vendas: 'portal-rc-sub-vendas', notas: 'portal-rc-sub-notas' };
+  const panes = {
+    'vendas-mes': 'portal-rc-pane-vendas-mes',
+    'vendas-ano': 'portal-rc-pane-vendas-ano',
+    notas: 'portal-rc-pane-notas',
+    divida: 'portal-rc-pane-divida',
+  };
+  const tabs = {
+    'vendas-mes': 'portal-rc-sub-vendas-mes',
+    'vendas-ano': 'portal-rc-sub-vendas-ano',
+    notas: 'portal-rc-sub-notas',
+    divida: 'portal-rc-sub-divida',
+  };
   Object.keys(panes).forEach(k => {
     const el = document.getElementById(panes[k]);
     if (el) el.style.display = k === id ? '' : 'none';
     const tab = document.getElementById(tabs[k]);
     if (tab) tab.classList.toggle('active', k === id);
   });
-  if (id === 'notas') portalRcMontarNfe();
-  else portalRcPaintVendas();
+  portalRcRefreshSubActivo();
 }
 
 function portalRcVendasMesMudou() {
   const el = document.getElementById('portal-rc-vendas-mes');
   const v = el && el.value;
   _portalRcVendasYm = /^\d{4}-\d{2}$/.test(v || '') ? v : portalRcMesDefault();
-  portalRcPaintVendas();
+  portalRcPaintVendasMes();
+}
+
+function portalRcVendasAnoMudou() {
+  const el = document.getElementById('portal-rc-vendas-ano');
+  const y = parseInt(el && el.value, 10);
+  _portalRcVendasAno = Number.isFinite(y) ? y : new Date().getFullYear();
+  portalRcPaintVendasAno();
+}
+
+function portalRcPopularAnos() {
+  const sel = document.getElementById('portal-rc-vendas-ano');
+  if (!sel) return;
+  const store = (typeof window !== 'undefined' && window._vendasCliente) || null;
+  const meses = store && store.meses ? store.meses : {};
+  const anos = new Set();
+  Object.keys(meses).forEach(ym => {
+    if (/^\d{4}-\d{2}$/.test(ym)) anos.add(parseInt(ym.slice(0, 4), 10));
+  });
+  const yNow = new Date().getFullYear();
+  anos.add(yNow);
+  anos.add(_portalRcVendasAno || yNow);
+  const lista = [...anos].filter(Number.isFinite).sort((a, b) => b - a);
+  sel.innerHTML = lista.map(y => `<option value="${y}">${y}</option>`).join('');
+  if (!_portalRcVendasAno) _portalRcVendasAno = lista[0] || yNow;
+  sel.value = String(_portalRcVendasAno);
 }
 
 function portalRcMesStore(ym) {
@@ -24265,8 +24338,8 @@ function portalRcMesStore(ym) {
   return meses[ym] || { clientes: {} };
 }
 
-function portalRcPaintVendas() {
-  const host = document.getElementById('portal-rc-vendas-host');
+function portalRcPaintVendasMes() {
+  const host = document.getElementById('portal-rc-vendas-mes-host');
   if (!host) return;
   const ym = _portalRcVendasYm || portalRcMesDefault();
   const mes = portalRcMesStore(ym);
@@ -24275,18 +24348,15 @@ function portalRcPaintVendas() {
     : { clientes: [], faturacao: 0, nClientes: 0 };
   const clientes = linhas.clientes || [];
   if (!clientes.length) {
-    host.innerHTML = '<p style="color:var(--muted);font-size:13px;">Sem clientes no mapa deste RC, ou ainda sem vendas carregadas para este mês.</p>';
+    host.innerHTML = '<p style="color:var(--muted);font-size:13px;">Sem vendas neste mês para os teus clientes.</p>';
     return;
   }
   const rot = typeof nfeRotuloMes === 'function' ? nfeRotuloMes(ym) : ym;
-  const rows = clientes.map(c => {
-    const clicavel = Number(c.faturacao) !== 0;
-    return `<tr>
+  const rows = clientes.map(c => `<tr>
       <td style="padding:6px 10px;border-bottom:1px solid var(--border);">${escHtml(c.cod || '')}</td>
       <td style="padding:6px 10px;border-bottom:1px solid var(--border);">${escHtml(c.nome || '—')}</td>
-      <td style="padding:6px 10px;border-bottom:1px solid var(--border);text-align:right;white-space:nowrap;${clicavel ? 'font-weight:600;' : 'color:var(--muted);'}">${portalRcFmtMoney(c.faturacao)}</td>
-    </tr>`;
-  }).join('');
+      <td style="padding:6px 10px;border-bottom:1px solid var(--border);text-align:right;white-space:nowrap;font-weight:600;">${portalRcFmtMoney(c.faturacao)}</td>
+    </tr>`).join('');
   host.innerHTML = `<div style="font-size:14px;font-weight:700;margin:0 0 8px;">${escHtml(rot)} · Total ${portalRcFmtMoney(linhas.faturacao)} · ${linhas.nClientes} cliente${linhas.nClientes === 1 ? '' : 's'}</div>
     <div class="quadro-freeze">
       <table style="border-collapse:collapse;font-size:13px;width:100%;min-width:420px;">
@@ -24300,7 +24370,61 @@ function portalRcPaintVendas() {
     </div>`;
 }
 
-function portalRcExportarVendas() {
+function portalRcPaintVendasAno() {
+  const host = document.getElementById('portal-rc-vendas-ano-host');
+  if (!host) return;
+  portalRcPopularAnos();
+  const ano = _portalRcVendasAno || new Date().getFullYear();
+  const store = (typeof window !== 'undefined' && window._vendasCliente) || { meses: {} };
+  const quadro = typeof quadroVendasRcAno === 'function'
+    ? quadroVendasRcAno(_portalRcMapa, store, _portalRcActivo, ano)
+    : { meses: [], clientes: [], rotulos: [], totaisMes: {}, total: 0 };
+  if (!quadro.clientes.length || !quadro.meses.length) {
+    host.innerHTML = `<p style="color:var(--muted);font-size:13px;">Sem vendas em ${escHtml(String(ano))} para os teus clientes.</p>`;
+    return;
+  }
+  const headMeses = quadro.meses.map((ym, i) =>
+    `<th style="text-align:right;padding:6px 8px;border-bottom:1px solid var(--border);white-space:nowrap;">${escHtml(quadro.rotulos[i] || ym)}</th>`
+  ).join('');
+  const rows = quadro.clientes.map(c => {
+    const cells = quadro.meses.map(ym => {
+      const v = c.porMes && c.porMes[ym];
+      if (!(typeof temVendaRc === 'function' ? temVendaRc(v) : Number(v))) {
+        return '<td style="padding:6px 8px;border-bottom:1px solid var(--border);text-align:right;color:var(--muted);">—</td>';
+      }
+      return `<td style="padding:6px 8px;border-bottom:1px solid var(--border);text-align:right;white-space:nowrap;font-weight:600;">${portalRcFmtMoney(v)}</td>`;
+    }).join('');
+    return `<tr>
+      <td style="padding:6px 8px;border-bottom:1px solid var(--border);position:sticky;left:0;background:#fff;">${escHtml(c.cod || '')}</td>
+      <td style="padding:6px 8px;border-bottom:1px solid var(--border);position:sticky;left:72px;background:#fff;min-width:160px;">${escHtml(c.nome || '—')}</td>
+      ${cells}
+      <td style="padding:6px 8px;border-bottom:1px solid var(--border);text-align:right;white-space:nowrap;font-weight:700;">${portalRcFmtMoney(c.total)}</td>
+    </tr>`;
+  }).join('');
+  const totCells = quadro.meses.map(ym =>
+    `<td style="padding:6px 8px;border-top:2px solid var(--border);text-align:right;white-space:nowrap;font-weight:700;">${portalRcFmtMoney(quadro.totaisMes[ym])}</td>`
+  ).join('');
+  host.innerHTML = `<div style="font-size:14px;font-weight:700;margin:0 0 8px;">${escHtml(String(ano))} · Total ${portalRcFmtMoney(quadro.total)} · ${quadro.clientes.length} cliente${quadro.clientes.length === 1 ? '' : 's'}</div>
+    <div class="quadro-freeze" style="overflow:auto;">
+      <table style="border-collapse:collapse;font-size:12px;width:max-content;min-width:100%;">
+        <thead><tr>
+          <th style="text-align:left;padding:6px 8px;border-bottom:1px solid var(--border);position:sticky;left:0;background:#fff;">Cód.</th>
+          <th style="text-align:left;padding:6px 8px;border-bottom:1px solid var(--border);position:sticky;left:72px;background:#fff;">Cliente</th>
+          ${headMeses}
+          <th style="text-align:right;padding:6px 8px;border-bottom:1px solid var(--border);">Total</th>
+        </tr></thead>
+        <tbody>${rows}
+          <tr style="background:#f9fafb;">
+            <td style="padding:6px 8px;border-top:2px solid var(--border);font-weight:700;position:sticky;left:0;background:#f9fafb;" colspan="2">Total</td>
+            ${totCells}
+            <td style="padding:6px 8px;border-top:2px solid var(--border);text-align:right;font-weight:700;">${portalRcFmtMoney(quadro.total)}</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>`;
+}
+
+function portalRcExportarVendasMes() {
   const ym = _portalRcVendasYm || portalRcMesDefault();
   const mes = portalRcMesStore(ym);
   const linhas = typeof linhasVendasRcMes === 'function'
@@ -24319,9 +24443,113 @@ function portalRcExportarVendas() {
   aoa.push(['Total', ym, '', '', Number(linhas.faturacao) || 0]);
   const safe = String(_portalRcActivo || 'RC').replace(/[^\wÀ-ÿ]+/g, '_').slice(0, 40);
   if (typeof writeXlsxDownload === 'function') {
-    writeXlsxDownload(aoa, 'Vendas RC', `portal_rc_vendas_${safe}_${ym}.xlsx`,
+    writeXlsxDownload(aoa, 'Vendas mês', `portal_rc_vendas_mes_${safe}_${ym}.xlsx`,
       [{ wch: 22 }, { wch: 10 }, { wch: 12 }, { wch: 40 }, { wch: 14 }]);
     if (typeof toast === 'function') toast('Excel descarregado.');
+  }
+}
+
+function portalRcExportarVendasAno() {
+  const ano = _portalRcVendasAno || new Date().getFullYear();
+  const store = (typeof window !== 'undefined' && window._vendasCliente) || { meses: {} };
+  const quadro = typeof quadroVendasRcAno === 'function'
+    ? quadroVendasRcAno(_portalRcMapa, store, _portalRcActivo, ano)
+    : { meses: [], clientes: [], rotulos: [], totaisMes: {}, total: 0 };
+  if (!quadro.clientes.length) {
+    if (typeof toast === 'function') toast('Nada para exportar neste ano.', 'warn');
+    return;
+  }
+  const header = ['RC', 'Cód.', 'Cliente'].concat(quadro.rotulos).concat(['Total']);
+  const aoa = [header];
+  quadro.clientes.forEach(c => {
+    const row = [_portalRcActivo, c.cod || '', c.nome || ''];
+    quadro.meses.forEach(ym => {
+      const v = c.porMes && c.porMes[ym];
+      row.push(Number(v) || 0);
+    });
+    row.push(Number(c.total) || 0);
+    aoa.push(row);
+  });
+  const tot = ['Total', '', ''].concat(quadro.meses.map(ym => Number(quadro.totaisMes[ym]) || 0)).concat([Number(quadro.total) || 0]);
+  aoa.push(tot);
+  const safe = String(_portalRcActivo || 'RC').replace(/[^\wÀ-ÿ]+/g, '_').slice(0, 40);
+  const widths = [{ wch: 22 }, { wch: 12 }, { wch: 36 }].concat(quadro.meses.map(() => ({ wch: 12 }))).concat([{ wch: 14 }]);
+  if (typeof writeXlsxDownload === 'function') {
+    writeXlsxDownload(aoa, 'Vendas ano', `portal_rc_vendas_ano_${safe}_${ano}.xlsx`, widths);
+    if (typeof toast === 'function') toast('Excel descarregado.');
+  }
+}
+
+async function portalRcMontarDivida() {
+  const gen = _portalRcGen;
+  const host = document.getElementById('portal-rc-divida-host');
+  const info = document.getElementById('portal-rc-divida-info');
+  if (host) host.innerHTML = '<p style="color:var(--muted);font-size:13px;">A carregar dívidas…</p>';
+  try {
+    if (typeof scLoadDividasFromSupabase === 'function') await scLoadDividasFromSupabase();
+  } catch (e) {
+    console.warn('portalRc dividas', e);
+  }
+  if (gen !== _portalRcGen) return;
+  const byCod = new Map();
+  try {
+    const lista = typeof getListaClientesCompleta === 'function' ? getListaClientesCompleta() : [];
+    for (const cli of lista || []) {
+      const k = typeof normalizaCodSC === 'function' ? normalizaCodSC(cli && cli.cod) : String((cli && cli.cod) || '').replace(/^0+/, '');
+      if (k && k !== '0' && !byCod.has(k)) byCod.set(k, cli);
+    }
+  } catch (_) {}
+  const data = (typeof scDividasData === 'object' && scDividasData) ? scDividasData : {};
+  _portalRcDividas = typeof filtrarDividasDoRc === 'function'
+    ? filtrarDividasDoRc(data, _portalRcCodSet || {}, {
+        byCod,
+        saldoTotal: typeof saldoTotalDivida === 'function' ? saldoTotalDivida : undefined,
+        saldoVencido: typeof saldoVencidoDivida === 'function' ? saldoVencidoDivida : undefined,
+        vencido120: typeof vencido120Divida === 'function' ? vencido120Divida : undefined,
+        valorNaoZero: typeof valorDividaNaoZero === 'function' ? valorDividaNaoZero : undefined,
+      })
+    : [];
+  portalRcPaintDivida();
+}
+
+function portalRcPaintDivida() {
+  const host = document.getElementById('portal-rc-divida-host');
+  const info = document.getElementById('portal-rc-divida-info');
+  if (!host) return;
+  const all = Array.isArray(_portalRcDividas) ? _portalRcDividas : [];
+  const soma = (rows, key) => rows.reduce((s, c) => s + (Number(c[key]) || 0), 0);
+  const fmt = (typeof formatBrl === 'function') ? formatBrl : portalRcFmtMoney;
+  if (info) {
+    if (!all.length) {
+      info.textContent = 'Nenhum cliente teu com dívida. A carga do balancete faz-se em Dados.';
+    } else {
+      info.innerHTML = `<b>${all.length}</b> cliente(s) com dívida`
+        + ` · Saldo total <b>${fmt(soma(all, 'saldoTotal'))}</b>`
+        + ` · Saldo vencido <b>${fmt(soma(all, 'saldoVencido'))}</b>`
+        + ` · +120 dias <b>${fmt(soma(all, 'vencido120'))}</b>`;
+    }
+  }
+  if (!all.length) {
+    host.innerHTML = '<div style="color:var(--muted);font-size:13px;padding:24px 0;text-align:center;">Sem clientes com saldo no teu mapa.</div>';
+    return;
+  }
+  const rows = all.map(c => `<tr style="border-bottom:1px solid var(--border);">
+      <td style="padding:8px 10px;font-size:12px;font-family:var(--font-mono);">${escHtml(c.cod || '—')}</td>
+      <td style="padding:8px 10px;font-size:12px;font-weight:500;">${escHtml(c.nome || '—')}</td>
+      <td style="padding:8px 10px;font-size:12px;text-align:right;">${fmt(c.saldoTotal)}</td>
+      <td style="padding:8px 10px;font-size:12px;text-align:right;font-weight:600;color:#7f1d1d;">${fmt(c.saldoVencido)}</td>
+      <td style="padding:8px 10px;font-size:12px;text-align:right;font-weight:600;color:#7f1d1d;">${fmt(c.vencido120)}</td>
+    </tr>`).join('');
+  host.innerHTML = `<div class="table-wrap"><table class="data-table" id="portal-rc-dividas-table" style="width:100%;">
+      <thead><tr style="background:var(--surface2);">
+        <th>Cód.</th><th>Nome</th><th>Saldo Total</th><th>Saldo Vencido</th><th>Vencido +120 dias</th>
+      </tr></thead>
+      <tbody>${rows}</tbody>
+    </table></div>`;
+  const tbl = document.getElementById('portal-rc-dividas-table');
+  if (tbl && all.length && typeof enableTableColFilters === 'function') {
+    enableTableColFilters(tbl, { infoId: 'portal-rc-divida-info', total: all.length, infoBase: info ? info.innerHTML : '' });
+    if (typeof enableTableSort === 'function') enableTableSort(tbl);
   }
 }
 
@@ -39936,11 +40164,22 @@ function atualizarHomeCanais() {
   try { document.body.classList.toggle('home-rc-only', rcOnly); } catch (_) {}
   const hubTitle = document.querySelector('.home-hub-title');
   const hubSub = document.querySelector('.home-hub-sub');
-  if (hubTitle) hubTitle.textContent = rcOnly ? 'Portal RC' : 'Canais de negócio';
+  const rcNomeHome = (rcOnly && typeof rcLoginCanonico === 'function')
+    ? (rcLoginCanonico(nome) || nome)
+    : (rcOnly ? nome : '');
+  if (hubTitle) {
+    hubTitle.textContent = rcOnly
+      ? ('Portal RC — ' + (rcNomeHome || ''))
+      : 'Canais de negócio';
+  }
   if (hubSub) {
-    hubSub.innerHTML = rcOnly
-      ? 'Consulta as <strong>vendas</strong> e as <strong>NF</strong> só dos teus clientes. PIN privado por RC.'
-      : 'Escolhe o canal para trabalhar. Os dados completos carregam-se em <strong>Dados</strong> e alimentam todos os canais.';
+    if (rcOnly) {
+      hubSub.textContent = '';
+      hubSub.style.display = 'none';
+    } else {
+      hubSub.style.display = '';
+      hubSub.innerHTML = 'Escolhe o canal para trabalhar. Os dados completos carregam-se em <strong>Dados</strong> e alimentam todos os canais.';
+    }
   }
   document.querySelectorAll('.home-canal-card[data-canal]').forEach(btn => {
     const id = btn.getAttribute('data-canal');
@@ -39996,11 +40235,21 @@ function atualizarHomeCanais() {
     portalCard.title = okPortal
       ? 'Portal RC — PIN do utilizador'
       : 'Só RC e masters';
+    const cardTitle = document.getElementById('home-portal-rc-title');
+    if (cardTitle) {
+      cardTitle.textContent = rcOnly
+        ? ('Portal RC — ' + (rcNomeHome || nome || ''))
+        : 'Portal RC';
+    }
     const desc = document.getElementById('home-portal-rc-desc');
     if (desc) {
-      desc.textContent = rcOnly
-        ? 'As tuas vendas e NF. PIN privado — só tu e os masters.'
-        : 'Vendas e notas fiscais dos clientes de cada RC. Acesso privado por PIN — só o próprio RC e masters.';
+      if (rcOnly) {
+        desc.textContent = '';
+        desc.style.display = 'none';
+      } else {
+        desc.style.display = '';
+        desc.textContent = 'Vendas, NF e dívida dos clientes de cada RC. Acesso privado por PIN — só o próprio RC e masters.';
+      }
     }
   }
 }
@@ -49677,12 +49926,12 @@ window.addEventListener('DOMContentLoaded', async () => {
 });
 </script>
 <script>
-// v2026-12-02-portal-rc: Portal RC (vendas + NF por RC)
+// v2026-12-02-portal-rc-div: Portal RC (vendas + NF por RC)
 (function registerSwSafe() {
   if (!('serviceWorker' in navigator)) return;
   var SW_URL = '/delta-foods-equipamentos-app/sw.js';
   var SW_SCOPE = '/delta-foods-equipamentos-app/';
-  var CACHE_KEEP = 'v2026-12-02-portal-rc';
+  var CACHE_KEEP = 'v2026-12-02-portal-rc-div';
 
   function tryRegister() {
     try {

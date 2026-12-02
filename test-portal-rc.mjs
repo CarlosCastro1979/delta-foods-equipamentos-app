@@ -1,5 +1,5 @@
 /**
- * Portal RC — login privado, só vendas/NF dos clientes do mapa, masters veem todos.
+ * Portal RC — login privado, vendas mês/ano (só ≠0), NF e dívida dos clientes do mapa.
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -10,19 +10,27 @@ import { createRequire } from 'node:module';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
-const CACHE = 'v2026-12-02-portal-rc';
+const CACHE = 'v2026-12-02-portal-rc-div';
+const CACHE_QS = '2026-12-02-portal-rc-div';
 
 const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
 const sw = fs.readFileSync(path.join(root, 'sw.js'), 'utf8');
 
 assert.ok(html.includes(CACHE), 'index cache bump portal-rc');
 assert.ok(sw.includes(CACHE), 'sw cache bump portal-rc');
-assert.ok(html.includes('portal-rc.js?v=' + CACHE) || html.includes('portal-rc.js?v=2026-12-02-portal-rc'), 'script portal-rc');
+assert.ok(html.includes('portal-rc.js?v=' + CACHE_QS), 'script portal-rc');
 assert.ok(html.includes('optgroup label="RC"') || html.includes('label="RC"'), 'login tem grupo RC');
 assert.ok(html.includes('id="home-portal-rc-card"'), 'cartão Portal RC na home');
 assert.ok(html.includes('id="panel-portal-rc"'), 'painel Portal RC');
 assert.ok(html.includes('abrirPortalRcHome'), 'entrada Portal RC');
-assert.ok(html.includes('portalRcShowSub'), '2 menus vendas/NF');
+assert.ok(html.includes("portalRcShowSub('vendas-mes')"), 'submenu Vendas mês');
+assert.ok(html.includes("portalRcShowSub('vendas-ano')"), 'submenu Vendas ano');
+assert.ok(html.includes("portalRcShowSub('notas')"), 'menu Notas fiscais');
+assert.ok(html.includes("portalRcShowSub('divida')"), 'menu Dívida');
+assert.ok(html.includes('id="portal-rc-pane-divida"'), 'painel dívida');
+assert.ok(html.includes('id="home-portal-rc-title"'), 'título do cartão Portal RC');
+assert.ok(html.includes('id="portal-rc-titulo"'), 'título do painel Portal RC');
+assert.ok(html.includes("Portal RC — '"), 'nome do RC no título');
 assert.ok(/view-portal-rc/.test(html), 'view portal-rc');
 
 const portal = require('./portal-rc.js');
@@ -81,19 +89,27 @@ const ctx = {
     return s.replace(/^0+/, '') || s;
   },
   calcularComissaoRc(mapaIn, mes) {
-    const clientes = (mapaIn.rcs[0].clientes || []).map(c => ({
-      cod: c.cod,
-      nome: c.nome,
-      faturacao: c.cod === '123' ? 100 : 0,
-      comissao: c.cod === '123' ? 4 : 0,
-      tem: c.cod === '123',
-    }));
+    const ym = mes && mes.__ym;
+    const clientes = (mapaIn.rcs[0].clientes || []).map(c => {
+      let fat = 0;
+      if (c.cod === '123' && ym === '2026-01') fat = 100;
+      if (c.cod === '123' && ym === '2026-03') fat = 50;
+      if (c.cod === '00456' && ym === '2026-03') fat = 20;
+      return {
+        cod: c.cod,
+        nome: c.nome,
+        faturacao: fat,
+        comissao: fat * 0.04,
+        tem: fat !== 0,
+      };
+    });
+    const fatTotal = clientes.reduce((s, c) => s + c.faturacao, 0);
     return {
       linhas: [{
         nome: 'JOCINEI NEVES',
         nClientes: clientes.length,
-        faturacao: 100,
-        comissao: 4,
+        faturacao: fatTotal,
+        comissao: fatTotal * 0.04,
         clientes,
       }],
     };
@@ -101,8 +117,34 @@ const ctx = {
 };
 vm.createContext(ctx);
 vm.runInContext(fs.readFileSync(path.join(root, 'portal-rc.js'), 'utf8'), ctx);
-const linhas = ctx.linhasVendasRcMes(mapa, { clientes: {} }, 'Jocinei Neves');
-assert.equal(linhas.faturacao, 100);
-assert.equal(linhas.clientes.length, 2);
+
+const linhasMes = ctx.linhasVendasRcMes(mapa, { __ym: '2026-01', clientes: {} }, 'Jocinei Neves');
+assert.equal(linhasMes.clientes.length, 1, 'mês esconde zeros');
+assert.equal(linhasMes.faturacao, 100);
+
+const linhasComZero = ctx.linhasVendasRcMes(mapa, { __ym: '2026-01', clientes: {} }, 'Jocinei Neves', { incluirZeros: true });
+assert.equal(linhasComZero.clientes.length, 2);
+
+const store = {
+  meses: {
+    '2026-01': { __ym: '2026-01', clientes: {} },
+    '2026-02': { __ym: '2026-02', clientes: {} },
+    '2026-03': { __ym: '2026-03', clientes: {} },
+  },
+};
+const quadro = ctx.quadroVendasRcAno(mapa, store, 'Jocinei Neves', 2026);
+assert.equal(Array.from(quadro.meses).join(','), '2026-01,2026-03', 'só meses com venda');
+assert.equal(quadro.clientes.length, 2);
+assert.equal(quadro.clientes[0].cod, '123');
+assert.equal(quadro.clientes[0].total, 150);
+assert.equal(quadro.total, 170);
+
+const dividas = ctx.filtrarDividasDoRc({
+  '123': { nome: 'A', saldoTotal: 10, saldoVencido: 5, vencido120: 1 },
+  '999': { nome: 'X', saldoTotal: 99, saldoVencido: 99, vencido120: 0 },
+  '456': { nome: 'B', saldoTotal: 0, saldoVencido: 0, vencido120: 0 },
+}, cods);
+assert.equal(dividas.length, 1);
+assert.equal(dividas[0].cod, '123');
 
 console.log('test-portal-rc: ok');
