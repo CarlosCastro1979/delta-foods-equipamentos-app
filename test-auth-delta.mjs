@@ -20,6 +20,7 @@ assert.ok(html.includes('id="login-otp"'), 'campo OTP/link');
 assert.ok(html.includes('consumirCallbackAuthUrl'), 'consome magic link na URL');
 assert.ok(html.includes('authBearerToken'), 'bearer dinâmico');
 assert.ok(html.includes('Cola aqui o link'), 'placeholder cola link');
+assert.ok(html.includes('sincronizarDadosPosAuth') || html.includes('auth-rls-fase2') || html.includes('auth-ratelimit'), 'build auth');
 
 const emails = {
   'CARLOS CASTRO': 'carlos.castro@deltafoodsbrasil.com.br',
