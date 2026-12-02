@@ -1,6 +1,6 @@
-// Service Worker v2026-12-02-nfe-syntax-toast — corrige o JavaScript partido
+// Service Worker v2026-12-02-portal-rc — Portal RC (vendas + NF por RC)
 // Mantém-se registado (obrigatório para «Instalar aplicação» / PWA standalone).
-const CACHE = 'v2026-12-02-nfe-syntax-toast';
+const CACHE = 'v2026-12-02-portal-rc';
 
 self.addEventListener('install', e => {
   self.skipWaiting();
