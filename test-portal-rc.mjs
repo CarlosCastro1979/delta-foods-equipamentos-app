@@ -10,8 +10,8 @@ import { createRequire } from 'node:module';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
-const CACHE = 'v2026-12-02-portal-rc-conta';
-const CACHE_QS = '2026-12-02-portal-rc-conta';
+const CACHE = 'v2026-12-02-portal-rc-elim';
+const CACHE_QS = '2026-12-02-portal-rc-elim';
 
 const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
 const sw = fs.readFileSync(path.join(root, 'sw.js'), 'utf8');
@@ -27,13 +27,18 @@ assert.ok(html.includes("portalRcShowSub('vendas-mes')"), 'submenu Vendas mês')
 assert.ok(html.includes("portalRcShowSub('vendas-ano')"), 'submenu Vendas ano');
 assert.ok(html.includes("portalRcShowSub('notas')"), 'menu Notas fiscais');
 assert.ok(html.includes("portalRcShowSub('divida')"), 'menu Dívida');
+assert.ok(html.includes("portalRcShowSub('comissao')"), 'menu Comissão');
 assert.ok(html.includes("portalRcShowSub('clientes')"), 'menu Lista de clientes');
 assert.ok(html.includes("portalRcShowSub('investimento')"), 'menu Aprovação de investimento');
 assert.ok(html.includes('id="portal-rc-pane-divida"'), 'painel dívida');
+assert.ok(html.includes('id="portal-rc-pane-comissao"'), 'painel comissão');
 assert.ok(html.includes('id="portal-rc-pane-clientes"'), 'painel clientes');
 assert.ok(html.includes('id="portal-rc-pane-investimento"'), 'painel investimento');
+assert.ok(html.includes('portalRcPaintComissao'), 'pintura comissão portal');
+assert.ok(html.includes("portalRcComissaoShowSub('anual')"), 'submenu anual comissão');
 assert.ok(html.includes('portalRcInvestEnviarEmail'), 'envio email investimento');
 assert.ok(html.includes("portalRcInvestShowSub('conta')"), 'submenu conta corrente');
+assert.ok(html.includes('portalRcInvestEliminarPedido'), 'eliminar pedido na conta corrente');
 assert.ok(html.includes('id="portal-rc-invest-tipo-novo-wrap"'), 'novo tipo só masters');
 assert.ok(html.includes('portal-rc-invest-tipo-novo-wrap" style="display:none'), 'novo tipo escondido por omissão');
 assert.ok(html.includes('id="home-portal-rc-title"'), 'título do cartão Portal RC');

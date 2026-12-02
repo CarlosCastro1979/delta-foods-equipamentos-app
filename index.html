@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- dfb-build: v2026-12-02-portal-rc-conta Portal RC — conta corrente de investimentos -->
+<!-- dfb-build: v2026-12-02-portal-rc-elim Portal RC — comissão + eliminar pedido investimento -->
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
@@ -2214,10 +2214,10 @@ var _unused_placeholder = 1;
 </script>
 <script src="simulador-template.js"></script>
 <script src="pdf-lib.min.js"></script>
-<script src="nfe-emitidas.js?v=2026-12-02-portal-rc-conta"></script>
+<script src="nfe-emitidas.js?v=2026-12-02-portal-rc-elim"></script>
 <script src="comissao-rc-mapa.js"></script>
-<script src="comissao-rc.js?v=2026-12-02-portal-rc-conta"></script>
-<script src="portal-rc.js?v=2026-12-02-portal-rc-conta"></script>
+<script src="comissao-rc.js?v=2026-12-02-portal-rc-elim"></script>
+<script src="portal-rc.js?v=2026-12-02-portal-rc-elim"></script>
 <script src="premios-equipa.js?v=2026-11-24-total-pagar"></script>
 <script src="vendas-volume-familias.js"></script>
 <script src="validades-stock.js"></script>
@@ -2449,6 +2449,7 @@ var _unused_placeholder = 1;
       <button type="button" class="sub-tab" id="portal-rc-sub-vendas-ano" onclick="portalRcShowSub('vendas-ano')">Vendas ano</button>
       <button type="button" class="sub-tab" id="portal-rc-sub-notas" onclick="portalRcShowSub('notas')">Notas fiscais</button>
       <button type="button" class="sub-tab" id="portal-rc-sub-divida" onclick="portalRcShowSub('divida')">Dívida</button>
+      <button type="button" class="sub-tab" id="portal-rc-sub-comissao" onclick="portalRcShowSub('comissao')">Comissão</button>
       <button type="button" class="sub-tab" id="portal-rc-sub-clientes" onclick="portalRcShowSub('clientes')">Lista de clientes</button>
       <button type="button" class="sub-tab" id="portal-rc-sub-investimento" onclick="portalRcShowSub('investimento')">Aprovação de investimento</button>
     </div>
@@ -2480,6 +2481,25 @@ var _unused_placeholder = 1;
         <div id="portal-rc-divida-info" style="font-size:12px;color:var(--muted);margin-top:2px;">Só clientes do teu mapa com saldo.</div>
       </div>
       <div id="portal-rc-divida-host"><div style="color:var(--muted);font-size:13px;">A carregar…</div></div>
+    </div>
+    <div id="portal-rc-pane-comissao" style="display:none;">
+      <div style="margin-bottom:10px;">
+        <div style="font-size:16px;font-weight:700;">Comissão</div>
+        <div style="font-size:12px;color:var(--muted);margin-top:2px;">A tua linha, com os mesmos valores do Financeiro (4%, abatimentos e saldo a transportar).</div>
+      </div>
+      <div class="sub-nav" style="margin-bottom:12px;">
+        <button type="button" class="sub-tab active" id="portal-rc-comissao-sub-mensal" onclick="portalRcComissaoShowSub('mensal')">Comissão Mensal</button>
+        <button type="button" class="sub-tab" id="portal-rc-comissao-sub-anual" onclick="portalRcComissaoShowSub('anual')">Resumo anual</button>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px;">
+        <label id="portal-rc-comissao-mes-wrap" style="font-size:12px;color:var(--muted);">Mês
+          <select id="portal-rc-comissao-mes" class="form-input" style="margin-left:4px;padding:6px 8px;font-size:13px;min-width:120px;" onchange="portalRcPaintComissao()"></select>
+        </label>
+        <label style="font-size:12px;color:var(--muted);">Ano
+          <select id="portal-rc-comissao-ano" class="form-input" style="margin-left:4px;padding:6px 8px;font-size:13px;min-width:90px;" onchange="portalRcPaintComissao()"></select>
+        </label>
+      </div>
+      <div id="portal-rc-comissao-host"><div style="color:var(--muted);font-size:13px;">A carregar…</div></div>
     </div>
     <div id="portal-rc-pane-clientes" style="display:none;">
       <div style="margin-bottom:10px;">
@@ -24160,6 +24180,9 @@ window.portalRcInvestLimpar = portalRcInvestLimpar;
 window.portalRcInvestShowSub = portalRcInvestShowSub;
 window.portalRcInvestSetValor = portalRcInvestSetValor;
 window.portalRcInvestSetPago = portalRcInvestSetPago;
+window.portalRcInvestEliminarPedido = portalRcInvestEliminarPedido;
+window.portalRcComissaoShowSub = portalRcComissaoShowSub;
+window.portalRcPaintComissao = portalRcPaintComissao;
 window.pvDebugLocalMaps = pvDebugLocalMaps;
 window.voltarHome = voltarHome;
 window.irHomeCanais = irHomeCanais;
@@ -24177,6 +24200,8 @@ let _portalRcListaMais = 40;
 let _portalRcNfeF = { mes: '', dia: '', cliente: '', numero: '', vendedor: '' };
 let _portalRcGen = 0;
 let _portalRcDividas = [];
+let _portalRcComissaoVista = 'mensal';
+let _portalRcComissaoGen = 0;
 
 function portalRcMesDefault() {
   if (typeof nfeMesCorrente === 'function') return nfeMesCorrente();
@@ -24330,6 +24355,7 @@ async function portalRcEscolher(nome) {
 function portalRcRefreshSubActivo() {
   if (_portalRcSub === 'notas') portalRcMontarNfe();
   else if (_portalRcSub === 'divida') portalRcMontarDivida();
+  else if (_portalRcSub === 'comissao') portalRcMontarComissao();
   else if (_portalRcSub === 'clientes') portalRcPaintClientes();
   else if (_portalRcSub === 'investimento') portalRcMontarInvestimento();
   else if (_portalRcSub === 'vendas-ano') portalRcPaintVendasAno();
@@ -24341,6 +24367,7 @@ function portalRcShowSub(sub) {
   if (sub === 'vendas-ano' || sub === 'ano') id = 'vendas-ano';
   else if (sub === 'notas') id = 'notas';
   else if (sub === 'divida' || sub === 'dividas') id = 'divida';
+  else if (sub === 'comissao' || sub === 'comissao-rc') id = 'comissao';
   else if (sub === 'clientes' || sub === 'lista') id = 'clientes';
   else if (sub === 'investimento' || sub === 'invest') id = 'investimento';
   else if (sub === 'vendas' || sub === 'vendas-mes' || sub === 'mes') id = 'vendas-mes';
@@ -24350,6 +24377,7 @@ function portalRcShowSub(sub) {
     'vendas-ano': 'portal-rc-pane-vendas-ano',
     notas: 'portal-rc-pane-notas',
     divida: 'portal-rc-pane-divida',
+    comissao: 'portal-rc-pane-comissao',
     clientes: 'portal-rc-pane-clientes',
     investimento: 'portal-rc-pane-investimento',
   };
@@ -24358,6 +24386,7 @@ function portalRcShowSub(sub) {
     'vendas-ano': 'portal-rc-sub-vendas-ano',
     notas: 'portal-rc-sub-notas',
     divida: 'portal-rc-sub-divida',
+    comissao: 'portal-rc-sub-comissao',
     clientes: 'portal-rc-sub-clientes',
     investimento: 'portal-rc-sub-investimento',
   };
@@ -24620,6 +24649,234 @@ function portalRcPaintDivida() {
   if (tbl && all.length && typeof enableTableColFilters === 'function') {
     enableTableColFilters(tbl, { infoId: 'portal-rc-divida-info', total: all.length, infoBase: info ? info.innerHTML : '' });
     if (typeof enableTableSort === 'function') enableTableSort(tbl);
+  }
+}
+
+function portalRcComissaoFmt(n) {
+  if (typeof formatValorQuadroRs === 'function') return formatValorQuadroRs(n, true);
+  return portalRcFmtMoney(n);
+}
+
+function portalRcComissaoTd(n, title) {
+  const cls = Number(n) < 0 ? ' vq-var-neg' : '';
+  const t = title ? ` title="${escHtml(title)}"` : '';
+  return `<td class="vq-num${cls}"${t}>${escHtml(portalRcComissaoFmt(n))}</td>`;
+}
+
+function portalRcComissaoTdSaldo(n) {
+  if (Number(n) < 0) {
+    return `<td class="vq-num vq-var-neg" title="Dívida a abater nos meses seguintes">${escHtml(portalRcComissaoFmt(n))} em dívida</td>`;
+  }
+  return `<td class="vq-num">${escHtml(portalRcComissaoFmt(0))}</td>`;
+}
+
+function portalRcComissaoTdAbatimento(row) {
+  const nota = (row && (row.comentario || row.ajusteMotivo)) || '';
+  if (row && nota && row.abatimento) {
+    let title = nota;
+    if (row.ajuste) {
+      title = portalRcComissaoFmt(Math.abs(row.ajuste)) + ' a descontar. ' + nota
+        + '. A comissão do mês mantém-se. O que o abatimento não cobre fica no saldo a transportar.';
+    }
+    return `<td class="vq-num" title="${escHtml(title)}">${escHtml(portalRcComissaoFmt(row.abatimento))}</td>`;
+  }
+  return portalRcComissaoTd(row && row.abatimento);
+}
+
+function portalRcComissaoMatchLinha(linhas, nome) {
+  const lista = Array.isArray(linhas) ? linhas : [];
+  const igual = typeof nomesRcIguais === 'function'
+    ? (a, b) => nomesRcIguais(a, b)
+    : (a, b) => String(a || '').trim().toUpperCase() === String(b || '').trim().toUpperCase();
+  for (let i = 0; i < lista.length; i++) {
+    if (lista[i] && igual(lista[i].nome, nome)) return lista[i];
+  }
+  return null;
+}
+
+function portalRcComissaoPopularSelects() {
+  const mesEl = document.getElementById('portal-rc-comissao-mes');
+  const anoEl = document.getElementById('portal-rc-comissao-ano');
+  if (!mesEl || !anoEl) return;
+  const abrev = (typeof VENDAS_MES_ABREV !== 'undefined' && VENDAS_MES_ABREV)
+    || ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
+  if (!mesEl.options.length) {
+    const mesHoje = new Date().getMonth() + 1;
+    mesEl.innerHTML = abrev.map((nome, i) => {
+      const marca = (i + 1) === mesHoje ? ' · actual' : '';
+      return `<option value="${i + 1}">${nome}${marca}</option>`;
+    }).join('');
+  }
+  if (!anoEl.options.length) {
+    const ini = (typeof VENDAS_COBERTURA_INICIO !== 'undefined' && VENDAS_COBERTURA_INICIO && VENDAS_COBERTURA_INICIO.y) || 2019;
+    const nowY = new Date().getFullYear();
+    let anos = '';
+    for (let y = ini; y <= nowY; y++) anos += `<option value="${y}">${y}</option>`;
+    anoEl.innerHTML = anos;
+  }
+  if (!mesEl.dataset.ready) {
+    const now = new Date();
+    mesEl.value = String(now.getMonth() + 1);
+    anoEl.value = String(now.getFullYear());
+    mesEl.dataset.ready = '1';
+  }
+}
+
+function portalRcComissaoPeriodo() {
+  const mesEl = document.getElementById('portal-rc-comissao-mes');
+  const anoEl = document.getElementById('portal-rc-comissao-ano');
+  const now = new Date();
+  const mes = parseInt(mesEl && mesEl.value, 10) || (now.getMonth() + 1);
+  const ano = parseInt(anoEl && anoEl.value, 10) || now.getFullYear();
+  return { mes, ano, ym: ano + '-' + String(mes).padStart(2, '0') };
+}
+
+function portalRcComissaoShowSub(vista) {
+  _portalRcComissaoVista = vista === 'anual' ? 'anual' : 'mensal';
+  const mensal = document.getElementById('portal-rc-comissao-sub-mensal');
+  const anual = document.getElementById('portal-rc-comissao-sub-anual');
+  if (mensal) mensal.classList.toggle('active', _portalRcComissaoVista !== 'anual');
+  if (anual) anual.classList.toggle('active', _portalRcComissaoVista === 'anual');
+  const mesWrap = document.getElementById('portal-rc-comissao-mes-wrap');
+  if (mesWrap) mesWrap.style.display = _portalRcComissaoVista === 'anual' ? 'none' : '';
+  portalRcPaintComissao();
+}
+
+async function portalRcMontarComissao() {
+  portalRcComissaoPopularSelects();
+  portalRcComissaoShowSub(_portalRcComissaoVista || 'mensal');
+}
+
+async function portalRcPaintComissao() {
+  const host = document.getElementById('portal-rc-comissao-host');
+  if (!host) return;
+  const gen = ++_portalRcComissaoGen;
+  const rcNome = _portalRcActivo || '';
+  if (!rcNome) {
+    host.innerHTML = '<div style="color:var(--muted);font-size:13px;padding:24px 0;text-align:center;">Selecciona um RC.</div>';
+    return;
+  }
+  host.innerHTML = '<div style="color:var(--muted);font-size:13px;">A calcular a tua comissão…</div>';
+  try {
+    if (!_portalRcMapa && typeof lerMapaComissaoRc === 'function') {
+      _portalRcMapa = await lerMapaComissaoRc();
+    }
+    let store = null;
+    if (typeof lerVendasClientePersistida === 'function') store = await lerVendasClientePersistida();
+    if (gen !== _portalRcComissaoGen) return;
+    store = store || { meses: {} };
+    const mapa = _portalRcMapa || (typeof seedMapaComissaoRc === 'function' ? seedMapaComissaoRc() : { rcs: [] });
+
+    if (_portalRcComissaoVista === 'anual') {
+      const anoEl = document.getElementById('portal-rc-comissao-ano');
+      const ano = parseInt(anoEl && anoEl.value, 10) || new Date().getFullYear();
+      if (typeof resumoAnualComissaoRc !== 'function' || typeof htmlResumoAnualComissaoRc !== 'function') {
+        host.innerHTML = '<div style="color:var(--danger);font-size:13px;">Cálculo anual de comissão indisponível.</div>';
+        return;
+      }
+      const modelo = resumoAnualComissaoRc(mapa, store, ano);
+      const igual = typeof nomesRcIguais === 'function'
+        ? (a, b) => nomesRcIguais(a, b)
+        : (a, b) => String(a || '').trim().toUpperCase() === String(b || '').trim().toUpperCase();
+      const rcs = (modelo.rcs || []).filter(n => igual(n, rcNome));
+      if (!rcs.length) {
+        host.innerHTML = '<div style="color:var(--muted);font-size:13px;padding:24px 0;text-align:center;">Não há linha de comissão para ' + escHtml(rcNome) + '.</div>';
+        return;
+      }
+      const nomeRc = rcs[0];
+      const meses = {};
+      Object.keys(modelo.meses || {}).forEach(ym => {
+        const mes = modelo.meses[ym] || {};
+        const val = mes.aPagar && mes.aPagar[nomeRc] != null ? Number(mes.aPagar[nomeRc]) || 0 : 0;
+        const aPagar = {};
+        aPagar[nomeRc] = val;
+        const passos = {};
+        if (mes.passos && mes.passos[nomeRc]) passos[nomeRc] = mes.passos[nomeRc];
+        meses[ym] = Object.assign({}, mes, { aPagar, passos, total: val });
+      });
+      const porRcSrc = (modelo.total && modelo.total.porRc) || {};
+      const porRc = {};
+      porRc[nomeRc] = Number(porRcSrc[nomeRc]) || 0;
+      const saldosDezembro = ((modelo.total && modelo.total.saldosDezembro) || [])
+        .filter(s => s && igual(s.nome, nomeRc))
+        .map(s => ({ nome: s.nome, saldo: s.saldo }));
+      const filtrado = {
+        ano: modelo.ano,
+        rcs,
+        meses,
+        total: Object.assign({}, modelo.total || {}, {
+          aPagar: porRc[nomeRc],
+          porRc,
+          saldoDezembro: saldosDezembro.reduce((s, x) => s + (Number(x.saldo) || 0), 0),
+          saldosDezembro,
+        }),
+      };
+      host.innerHTML = htmlResumoAnualComissaoRc(filtrado);
+      return;
+    }
+
+    if (typeof estadoMensalComissaoRc !== 'function') {
+      host.innerHTML = '<div style="color:var(--danger);font-size:13px;">Cálculo mensal de comissão indisponível.</div>';
+      return;
+    }
+    const periodo = portalRcComissaoPeriodo();
+    const modelo = estadoMensalComissaoRc(mapa, store, periodo.ym);
+    const linha = portalRcComissaoMatchLinha(modelo.linhas, rcNome);
+    if (!linha) {
+      host.innerHTML = '<div style="color:var(--muted);font-size:13px;padding:24px 0;text-align:center;">Não há linha de comissão para ' + escHtml(rcNome) + ' neste mês.</div>';
+      return;
+    }
+    let aviso = '';
+    if (linha.faturacao === 0 && typeof ultimoYmComFaturCliente === 'function') {
+      const ultimo = ultimoYmComFaturCliente(store);
+      if (ultimo && ultimo !== periodo.ym) {
+        const parts = String(ultimo).split('-');
+        const mNum = parseInt(parts[1], 10);
+        const abrev = (typeof VENDAS_MES_ABREV !== 'undefined' && VENDAS_MES_ABREV) || [];
+        const rot = (abrev[mNum - 1] || parts[1] || '') + (parts[0] ? '/' + parts[0] : '');
+        aviso = `<div class="vcob-note">Este mês não tem Fatur. nos teus clientes. Último mês com movimento na base: <strong>${escHtml(rot || ultimo)}</strong>.</div>`;
+      }
+    }
+    const body = `<tr class="vq-emp">
+      <td>${escHtml(linha.nome)}</td>
+      <td class="vq-num">${linha.nClientes || 0}</td>
+      ${portalRcComissaoTd(linha.faturacao)}
+      ${portalRcComissaoTd(linha.comissao)}
+      ${portalRcComissaoTdAbatimento(linha)}
+      ${portalRcComissaoTd(linha.aPagar)}
+      ${portalRcComissaoTdSaldo(linha.saldo)}
+    </tr>`;
+    const clientes = Array.isArray(linha.clientes) ? linha.clientes : [];
+    let detBody = clientes.map(c => `<tr>
+      <td>${escHtml(c.cod || '—')}</td>
+      <td>${escHtml(c.nome || '—')}</td>
+      <td class="vq-num${Number(c.faturacao) < 0 ? ' vq-var-neg' : ''}">${escHtml(portalRcComissaoFmt(c.faturacao))}</td>
+      <td class="vq-num${Number(c.comissao) < 0 ? ' vq-var-neg' : ''}">${escHtml(portalRcComissaoFmt(c.comissao))}</td>
+    </tr>`).join('');
+    if (!detBody) {
+      detBody = '<tr><td colspan="4" class="vq-muted" style="padding:16px;">Sem clientes neste RC.</td></tr>';
+    }
+    const nota = 'Se a comissão do mês for negativa, o RC não devolve o dinheiro: a pagar fica a zero e o valor fica em dívida no saldo a transportar (a vermelho); nos meses seguintes esse saldo é abatido até zerar, e a dívida não se apaga em Janeiro.';
+    let notaAbat = '';
+    if (linha.comentario && linha.abatimento > 0) {
+      notaAbat = `<div class="vcob-note">Abatimento: ${escHtml(linha.comentario)}</div>`;
+    }
+    host.innerHTML = aviso
+      + `<div class="vq-scroll vq-scroll-main"><table class="vq-table" style="min-width:960px"><thead><tr>`
+      + `<th>RC</th><th class="vq-num">Clientes</th><th class="vq-num">Faturação</th>`
+      + `<th class="vq-num">Comissão do mês</th><th class="vq-num">Abatimento</th>`
+      + `<th class="vq-num">A pagar</th><th class="vq-num">Saldo a transportar</th>`
+      + `</tr></thead><tbody>${body}</tbody></table></div>`
+      + `<div class="vcob-note">${escHtml(nota)}</div>${notaAbat}`
+      + `<h3 style="font-size:14px;font-weight:600;margin:16px 0 8px;">Clientes · ${escHtml(linha.nome)}</h3>`
+      + `<div class="vq-scroll vq-scroll-det"><table class="vq-table"><thead><tr>`
+      + `<th>Código</th><th>Cliente</th><th class="vq-num">Faturação</th><th class="vq-num">Comissão 4%</th>`
+      + `</tr></thead><tbody>${detBody}</tbody></table></div>`;
+  } catch (e) {
+    if (gen !== _portalRcComissaoGen) return;
+    console.error('portalRcPaintComissao', e);
+    host.innerHTML = '<div style="color:var(--danger);font-size:13px;">Erro ao calcular a comissão: '
+      + escHtml(e && e.message ? e.message : e) + '</div>';
   }
 }
 
@@ -24948,6 +25205,7 @@ function portalRcInvestPaintConta() {
           <option value="pago"${p.pago ? ' selected' : ''}>Pago</option>
         </select>`
       : (p.pago ? '<span style="color:#166534;font-weight:600;">Pago</span>' : '<span style="color:#9a3412;font-weight:600;">Não pago</span>');
+    const delCell = `<button type="button" class="btn btn-secondary btn-sm" style="padding:4px 8px;font-size:12px;color:#9a3412;border-color:#fdba74;" onclick="portalRcInvestEliminarPedido('${escHtml(p.id)}')" title="Eliminar este pedido">Eliminar</button>`;
     return `<tr style="border-bottom:1px solid var(--border);">
       <td style="padding:8px 8px;font-size:12px;white-space:nowrap;">${escHtml(dataTxt)}</td>
       <td style="padding:8px 8px;font-size:12px;font-family:var(--font-mono);">${escHtml(p.cod || '—')}</td>
@@ -24957,11 +25215,12 @@ function portalRcInvestPaintConta() {
       <td style="padding:8px 8px;font-size:12px;">${escHtml(p.pagamento || '—')}</td>
       <td style="padding:8px 8px;font-size:12px;text-align:right;">${valorCell}</td>
       <td style="padding:8px 8px;font-size:12px;">${pagoCell}</td>
+      <td style="padding:8px 8px;font-size:12px;white-space:nowrap;">${delCell}</td>
     </tr>`;
   }).join('');
-  host.innerHTML = `<div class="table-wrap" style="overflow:auto;"><table class="data-table" style="width:100%;min-width:860px;">
+  host.innerHTML = `<div class="table-wrap" style="overflow:auto;"><table class="data-table" style="width:100%;min-width:940px;">
     <thead><tr style="background:var(--surface2);">
-      <th>Data</th><th>Cód.</th><th>Cliente</th><th>Tipo</th><th>Pedido</th><th>Pagamento</th><th>Valor</th><th>Estado</th>
+      <th>Data</th><th>Cód.</th><th>Cliente</th><th>Tipo</th><th>Pedido</th><th>Pagamento</th><th>Valor</th><th>Estado</th><th></th>
     </tr></thead>
     <tbody>${rows}</tbody>
   </table></div>`;
@@ -25007,6 +25266,35 @@ async function portalRcInvestSetPago(id, raw) {
     portalRcInvestPaintConta();
   } catch (e) {
     if (typeof toast === 'function') toast('Erro ao guardar: ' + (e && e.message ? e.message : e), 'error');
+  }
+}
+
+async function portalRcInvestEliminarPedido(id) {
+  const pedido = (_portalRcInvestPedidos || []).find(p => p && p.id === id);
+  if (!pedido) {
+    if (typeof toast === 'function') toast('Pedido já não existe.', 'warn');
+    return;
+  }
+  const master = typeof isAdmin === 'function' && isAdmin();
+  const mesmoRc = typeof nomesRcIguais === 'function'
+    ? nomesRcIguais(pedido.rcNome, _portalRcActivo)
+    : String(pedido.rcNome || '').trim().toUpperCase() === String(_portalRcActivo || '').trim().toUpperCase();
+  if (!master && !mesmoRc) {
+    if (typeof toast === 'function') toast('Sem permissão para eliminar este pedido.', 'error');
+    return;
+  }
+  const rotulo = [pedido.clienteNome || pedido.cod, pedido.tipo].filter(Boolean).join(' · ') || 'este pedido';
+  const ok = typeof window !== 'undefined' && window.confirm
+    ? window.confirm('Eliminar ' + rotulo + ' da conta corrente? Esta acção não se desfaz.')
+    : true;
+  if (!ok) return;
+  _portalRcInvestPedidos = (_portalRcInvestPedidos || []).filter(p => p && p.id !== id);
+  try {
+    await portalRcInvestGuardarPedidos();
+    if (typeof toast === 'function') toast('Pedido eliminado.');
+    portalRcInvestPaintConta();
+  } catch (e) {
+    if (typeof toast === 'function') toast('Erro ao eliminar: ' + (e && e.message ? e.message : e), 'error');
   }
 }
 
@@ -50486,12 +50774,12 @@ window.addEventListener('DOMContentLoaded', async () => {
 });
 </script>
 <script>
-// v2026-12-02-portal-rc-conta: Portal RC (vendas + NF por RC)
+// v2026-12-02-portal-rc-elim: Portal RC (vendas + NF por RC)
 (function registerSwSafe() {
   if (!('serviceWorker' in navigator)) return;
   var SW_URL = '/delta-foods-equipamentos-app/sw.js';
   var SW_SCOPE = '/delta-foods-equipamentos-app/';
-  var CACHE_KEEP = 'v2026-12-02-portal-rc-conta';
+  var CACHE_KEEP = 'v2026-12-02-portal-rc-elim';
 
   function tryRegister() {
     try {
