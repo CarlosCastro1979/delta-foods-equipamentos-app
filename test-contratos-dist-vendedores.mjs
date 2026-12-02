@@ -64,7 +64,7 @@ check('CANAIS_APP Dist = Massimo + Eduardo Madeira', () => {
 });
 
 check('cache IndexedDB v3 por canal (não reutiliza Horeca no Dist)', () => {
-  assert.ok(html.includes("delta_contratos_tab_v3"));
+  assert.ok(html.includes("delta_contratos_tab_v4"));
   assert.ok(html.includes('contratosRowsDoCanalActivo'));
   assert.ok(html.includes('contratosMemoriaDoCanalActivo'));
   assert.ok(html.includes('contratosCanalCacheKey'));

@@ -57,8 +57,10 @@ check('pinta cache em memória/IndexedDB sem spinner', () => {
   assert.ok(loadFn.includes('contratosMemoriaDoCanalActivo') || loadFn.includes('_contratosAllRows.length'));
 });
 
-check('cache IndexedDB de contratos usa v3 (por canal) e limpa v2 legado', () => {
-  assert.ok(html.includes("delta_contratos_tab_v3"));
+check('cache IndexedDB de contratos usa v4 (algo REAL) e limpa v3/v2 legado', () => {
+  assert.ok(html.includes("delta_contratos_tab_v4"));
+  assert.ok(html.includes('CONTRATOS_CONSUMO_ALGO'));
+  assert.ok(html.includes("delta_contratos_tab_v3")); // limpeza explícita do legado
   assert.ok(html.includes("delta_contratos_tab_v2")); // limpeza explícita do legado
   assert.ok(!html.includes("delta_contratos_tab_v1"));
   const apply = extractFn(html, 'contratosTabApplyPacked');
@@ -139,11 +141,12 @@ check('contratosSigFromRegistos muda ao juntar códigos PDV Multi', () => {
 });
 
 check('contratosFpIgual: mesmo mês e mesmas vendas = cache válido', () => {
-  const fp = { ym: '2026-08', vendasN: 10, nRegs: 4, sig: 'x', vendasCarga: 't' };
+  const fp = { ym: '2026-08', vendasN: 10, nRegs: 4, sig: 'x', vendasCarga: 't', algo: 'dedup-v1' };
   assert.ok(ctx.contratosFpIgual(fp, { ...fp }));
   assert.ok(!ctx.contratosFpIgual(fp, { ...fp, ym: '2026-09' }));
   assert.ok(!ctx.contratosFpIgual(fp, { ...fp, vendasN: 11 }));
   assert.ok(!ctx.contratosFpIgual(fp, { ...fp, vendasCarga: 'outro' }));
+  assert.ok(!ctx.contratosFpIgual(fp, { ...fp, algo: 'old' }), 'algo diferente invalida cache');
 });
 
 check('filterVendasPorCods só devolve os códigos pedidos', () => {
