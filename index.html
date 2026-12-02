@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- dfb-build: v2026-12-02-portal-rc-auth-rls Portal RC + Auth RLS merge -->
+<!-- dfb-build: v2026-12-02-contratos-consumo-dedup consumo REAL dedup + chávenas OUTRO -->
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
@@ -2214,11 +2214,11 @@ var _unused_placeholder = 1;
 </script>
 <script src="simulador-template.js"></script>
 <script src="pdf-lib.min.js"></script>
-<script src="nfe-emitidas.js?v=2026-12-02-portal-rc-auth-rls"></script>
+<script src="nfe-emitidas.js?v=2026-12-02-contratos-consumo-dedup"></script>
 <script src="comissao-rc-mapa.js"></script>
-<script src="comissao-rc.js?v=2026-12-02-portal-rc-auth-rls"></script>
-<script src="portal-rc.js?v=2026-12-02-portal-rc-auth-rls"></script>
-<script src="auth-delta.js?v=2026-12-02-portal-rc-auth-rls"></script>
+<script src="comissao-rc.js?v=2026-12-02-contratos-consumo-dedup"></script>
+<script src="portal-rc.js?v=2026-12-02-contratos-consumo-dedup"></script>
+<script src="auth-delta.js?v=2026-12-02-contratos-consumo-dedup"></script>
 <script src="premios-equipa.js?v=2026-11-24-total-pagar"></script>
 <script src="vendas-volume-familias.js"></script>
 <script src="validades-stock.js"></script>
@@ -7173,6 +7173,78 @@ function vendaDedupKey(cod, data, tipo) {
   const dataNorm = dt ? formatDateISOLocal(dt) : String(data || '').trim();
   const t = String(tipo || '').trim() || 'OUTRO';
   return c + '|' + dataNorm + '|' + t;
+}
+
+/** Chávenas / loiça / acessórios: nunca contam como GRÃO nem CÁPSULAS no consumo. */
+function vendaLinhaAcessorioNaoCafe(texto) {
+  const raw = String(texto == null ? '' : texto)
+    .toUpperCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, ' ');
+  return /\b(CHAVENAS?|XICARAS?|COPOS?|COLHER(?:ES)?|PRATOS?|ACESSORIOS?|PORTA[\s-]?FILTRO|TAMPA|GARRAFAS?)\b/.test(raw);
+}
+
+/**
+ * Tipo + qty a partir da linha SAP.
+ * - Acessórios (chávena, etc.) → OUTRO mesmo que a hierarquia traga GRAO no caminho.
+ * - Tokens (não substring) para GRAO/CAPSULA — evita falsos positivos.
+ */
+function classificarTipoQtyVenda(hierarq, material, descricao, peso) {
+  const h = String(hierarq == null ? '' : hierarq);
+  const m = String(material == null ? '' : material);
+  const d = String(descricao == null ? '' : descricao);
+  if (vendaLinhaAcessorioNaoCafe(h + ' ' + m + ' ' + d)) {
+    return { tipo: 'OUTRO', qty: 0 };
+  }
+  let familia = '';
+  if (typeof vol27FamiliaDeCampos === 'function') {
+    familia = vol27FamiliaDeCampos(h, m, d, '') || '';
+  } else if (typeof vol27TemToken === 'function') {
+    if (vol27TemToken(h, ['CAPSULA', 'CAPSULAS']) || vol27TemToken(m, ['CAPSULA', 'CAPSULAS']) || vol27TemToken(d, ['CAPSULA', 'CAPSULAS'])) {
+      familia = 'capsulas';
+    } else if (vol27TemToken(h, ['GRAO', 'GRAOS']) || vol27TemToken(m, ['GRAO', 'GRAOS']) || vol27TemToken(d, ['GRAO', 'GRAOS'])) {
+      familia = 'grao';
+    }
+  } else {
+    const up = (h + ' ' + m + ' ' + d).toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    if (/\bCAPSULAS?\b/.test(up)) familia = 'capsulas';
+    else if (/\bGRAOS?\b/.test(up)) familia = 'grao';
+  }
+  let tipo = 'OUTRO';
+  if (familia === 'capsulas') tipo = 'CAPSULAS';
+  else if (familia === 'grao') tipo = 'GRÃO';
+  const p = typeof peso === 'number' ? peso : parseFloat(peso);
+  const qty = (tipo !== 'OUTRO' && !isNaN(p))
+    ? (tipo === 'GRÃO' ? p : Math.round(p / 0.0055))
+    : 0;
+  return { tipo, qty };
+}
+
+/**
+ * Soma o consumo real de um contrato.
+ * Dedup por vendaDedupKey (cod|yyyy-mm-dd|tipo): a mesma entrega em ISO e dd.mm.aaaa
+ * não conta duas vezes; se houver duas qty no mesmo dia, fica a maior (carga parcial + completa).
+ */
+function somarConsumoRealContrato(vendas, tipo, dataInicio) {
+  const byKey = new Map();
+  const list = Array.isArray(vendas) ? vendas : [];
+  const tipoAlvo = String(tipo || '');
+  for (let i = 0; i < list.length; i++) {
+    const v = list[i];
+    if (!v || String(v.tipo || '') !== tipoAlvo) continue;
+    const vData = typeof parseDateSC === 'function' ? parseDateSC(v.data) : null;
+    if (!vData || !dataInicio || vData < dataInicio) continue;
+    const key = typeof vendaDedupKey === 'function'
+      ? vendaDedupKey(v.cod, v.data, v.tipo)
+      : String(v.cod || '') + '|' + String(v.data || '') + '|' + String(v.tipo || '');
+    const q = parseFloat(v.qty);
+    const qty = isNaN(q) ? 0 : q;
+    const prev = byKey.get(key);
+    if (prev == null || qty > prev) byKey.set(key, qty);
+  }
+  let sum = 0;
+  byKey.forEach(q => { sum += q; });
+  return sum;
 }
 
 /**
@@ -36149,12 +36221,20 @@ async function processVendasFile(event) {
         }
 
         const pesoRaw = row[iPeso];
-        const peso = parseFloat(pesoRaw);
+        let peso = typeof pesoRaw === 'number' ? pesoRaw : NaN;
+        if (isNaN(peso) && typeof parseValorVendaSap === 'function') {
+          const pParsed = parseValorVendaSap(pesoRaw);
+          peso = pParsed == null ? NaN : pParsed;
+        }
+        if (isNaN(peso)) peso = parseFloat(pesoRaw);
         const hierarq = String(row[iHierarq] || '');
-        const hierarqUp = hierarq.toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-        const isGraoCaps = hierarqUp.includes('GRAO') || hierarqUp.includes('CAPSULAS') || hierarqUp.includes('CAPSULA');
-        const tipo = isGraoCaps ? (hierarqUp.includes('GRAO') ? 'GRÃO' : 'CAPSULAS') : 'OUTRO';
-        const qty = isGraoCaps && !isNaN(peso) ? (tipo === 'GRÃO' ? peso : Math.round(peso / 0.0055)) : 0;
+        const materialTxt = iMaterial >= 0 ? String(row[iMaterial] || '') : '';
+        const descTxt = iDescProd >= 0 ? String(row[iDescProd] || '') : '';
+        const classif = typeof classificarTipoQtyVenda === 'function'
+          ? classificarTipoQtyVenda(hierarq, materialTxt, descTxt, peso)
+          : { tipo: 'OUTRO', qty: 0 };
+        const tipo = classif.tipo;
+        const qty = classif.qty;
 
         if (!dataMin || dataStr < dataMin) dataMin = dataStr;
         if (!dataMax || dataStr > dataMax) dataMax = dataStr;
@@ -37869,16 +37949,15 @@ async function loadContratosTab(forceRefresh = false) {
           fam.forEach(x => familia.add(String(x)));
         });
         const vendasFamilia = [...familia].flatMap(codFam => vendasPorCod[codFam] || []);
-        // Deduplica por id para evitar contar a mesma venda duas vezes (cod original + normalizado)
-        const vendasUnicas = Object.values(
-          Object.fromEntries(vendasFamilia.map(v => [v.cod + '|' + v.data + '|' + v.tipo + '|' + v.qty, v]))
-        );
-        const consumoReal = vendasUnicas
-          .filter(v => {
-            const vData = parseDateSC(v.data);
-            return vData && v.tipo === tipo && vData >= dataInicio;
-          })
-          .reduce((sum, v) => sum + (parseFloat(v.qty) || 0), 0);
+        // Dedup estável (ISO vs dd.mm.aaaa) + max por dia — ver somarConsumoRealContrato
+        const consumoReal = typeof somarConsumoRealContrato === 'function'
+          ? somarConsumoRealContrato(vendasFamilia, tipo, dataInicio)
+          : vendasFamilia
+            .filter(v => {
+              const vData = parseDateSC(v.data);
+              return vData && v.tipo === tipo && vData >= dataInicio;
+            })
+            .reduce((sum, v) => sum + (parseFloat(v.qty) || 0), 0);
         const pct = consumoEsperado > 0 ? Math.round((consumoReal / consumoEsperado) * 100) : null;
         const pctTotal = totalContratado > 0 ? Math.round((consumoReal / totalContratado) * 100) : null;
 
@@ -51171,12 +51250,12 @@ window.addEventListener('DOMContentLoaded', async () => {
 });
 </script>
 <script>
-// v2026-12-02-portal-rc-auth-rls: Portal RC + Auth RLS
+// v2026-12-02-contratos-consumo-dedup: Portal RC + Auth RLS
 (function registerSwSafe() {
   if (!('serviceWorker' in navigator)) return;
   var SW_URL = '/delta-foods-equipamentos-app/sw.js';
   var SW_SCOPE = '/delta-foods-equipamentos-app/';
-  var CACHE_KEEP = 'v2026-12-02-portal-rc-auth-rls';
+  var CACHE_KEEP = 'v2026-12-02-contratos-consumo-dedup';
 
   function tryRegister() {
     try {

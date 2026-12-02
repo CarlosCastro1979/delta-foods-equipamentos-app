@@ -1,6 +1,6 @@
-// Service Worker v2026-12-02-portal-rc-auth-rls — Portal RC + Auth RLS
+// Service Worker v2026-12-02-contratos-consumo-dedup — consumo REAL dedup
 // Mantém-se registado (obrigatório para «Instalar aplicação» / PWA standalone).
-const CACHE = 'v2026-12-02-portal-rc-auth-rls';
+const CACHE = 'v2026-12-02-contratos-consumo-dedup';
 
 self.addEventListener('install', e => {
   self.skipWaiting();
