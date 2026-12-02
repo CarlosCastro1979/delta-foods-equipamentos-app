@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- dfb-build: v2026-12-02-portal-rc-email-pin Portal RC — email no PIN dos RC -->
+<!-- dfb-build: v2026-12-02-portal-rc-auth-rls Portal RC + Auth RLS merge -->
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
@@ -2214,10 +2214,11 @@ var _unused_placeholder = 1;
 </script>
 <script src="simulador-template.js"></script>
 <script src="pdf-lib.min.js"></script>
-<script src="nfe-emitidas.js?v=2026-12-02-portal-rc-email-pin"></script>
+<script src="nfe-emitidas.js?v=2026-12-02-portal-rc-auth-rls"></script>
 <script src="comissao-rc-mapa.js"></script>
-<script src="comissao-rc.js?v=2026-12-02-portal-rc-email-pin"></script>
-<script src="portal-rc.js?v=2026-12-02-portal-rc-email-pin"></script>
+<script src="comissao-rc.js?v=2026-12-02-portal-rc-auth-rls"></script>
+<script src="portal-rc.js?v=2026-12-02-portal-rc-auth-rls"></script>
+<script src="auth-delta.js?v=2026-12-02-portal-rc-auth-rls"></script>
 <script src="premios-equipa.js?v=2026-11-24-total-pagar"></script>
 <script src="vendas-volume-familias.js"></script>
 <script src="validades-stock.js"></script>
@@ -2256,9 +2257,27 @@ var _unused_placeholder = 1;
 <div id="login-overlay" class="login-overlay" style="display:none">
   <div class="login-card">
     <div class="login-icon">👤</div>
-    <h2 class="login-title">Quem és tu?</h2>
-    <p class="login-desc">Seleciona o teu nome para continuar.</p>
-    <select id="login-select" class="form-input login-select">
+    <h2 class="login-title" id="login-title">Entrar</h2>
+    <p class="login-desc" id="login-desc">Usa o teu email da equipa. Enviamos um link de confirmação (vendedores, financeiros, AT, RC e direcção).</p>
+    <div id="login-step-email">
+      <label class="login-desc" style="display:block;margin-bottom:8px;">Email
+        <input type="email" id="login-email" class="form-input login-select" placeholder="teu@email.com" autocomplete="username"
+          style="margin-top:6px;text-align:left;font-size:14px;letter-spacing:normal;"
+          onkeydown="if(event.key==='Enter'){event.preventDefault();loginEnviarCodigo();}">
+      </label>
+      <button type="button" class="btn btn-primary login-btn" id="login-btn-enviar" onclick="loginEnviarCodigo()">Enviar link</button>
+    </div>
+    <div id="login-step-otp" style="display:none;">
+      <p class="login-desc" id="login-otp-hint" style="margin-bottom:8px;">Email enviado. Abre o link no email <b>nesta app</b> (ou cola o link abaixo se o clique der erro).</p>
+      <textarea id="login-otp" class="form-input login-select" rows="3" placeholder="Cola aqui o link do email (ou o código, se vier)"
+        style="text-align:left;font-size:13px;letter-spacing:normal;resize:vertical;"
+        onkeydown="if(event.key==='Enter' && !event.shiftKey){event.preventDefault();loginVerificarCodigo();}"></textarea>
+      <button type="button" class="btn btn-primary login-btn" id="login-btn-verificar" onclick="loginVerificarCodigo()">Confirmar e entrar</button>
+      <button type="button" class="btn btn-secondary login-btn" style="margin-top:8px;" onclick="loginVoltarEmail()">Voltar / outro email</button>
+      <button type="button" class="btn btn-secondary login-btn" style="margin-top:8px;font-size:12px;" onclick="loginEnviarCodigo()">Reenviar email</button>
+    </div>
+    <!-- Lista de nomes mantida (mapeamento email→nome); já não se escolhe à mão. -->
+    <select id="login-select" class="form-input login-select" style="display:none;" aria-hidden="true" tabindex="-1">
       <option value="">— Selecionar —</option>
       <optgroup label="Admin">
         <option value="Carlos Castro">Carlos Castro</option>
@@ -2297,7 +2316,6 @@ var _unused_placeholder = 1;
         <option value="Álvaro Mesquita">Álvaro Mesquita</option>
       </optgroup>
     </select>
-    <button class="btn btn-primary login-btn" onclick="if(typeof confirmarLogin==='function')confirmarLogin()">Entrar</button>
     <div id="login-erro" class="login-erro">Seleciona um nome para continuar.</div>
     <div id="pwa-install-login" class="pwa-install" aria-live="polite">
       <p class="pwa-install-title">Instalar como aplicação</p>
@@ -5046,19 +5064,45 @@ var _unused_placeholder = 1;
 <script>
 const SUPA_URL = 'https://qnscwppgljobelplgbkp.supabase.co/rest/v1/registos';
 const SUPA_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InFuc2N3cHBnbGpvYmVscGxnYmtwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzYxMDc3NzgsImV4cCI6MjA5MTY4Mzc3OH0.9ysq0ibsn3qDPHe5WYF-yyq9-vEKjc_hIn9BNKZccYY';
+/** Bearer: JWT Auth se a sessão existir; senão anon (só até aplicar SQL RLS Fase 2). */
+function authBearerToken() {
+  try {
+    if (typeof accessTokenAuth === 'function') {
+      const t = accessTokenAuth();
+      if (t) return t;
+    }
+  } catch (_) {}
+  return SUPA_KEY;
+}
+/** Headers API/Storage com JWT quando disponível. */
+function dataApiHeaders(extra) {
+  if (typeof registosReadHeaders === 'function') {
+    return Object.assign({}, registosReadHeaders(), extra || {});
+  }
+  return Object.assign(
+    { apikey: SUPA_KEY, Authorization: 'Bearer ' + authBearerToken() },
+    extra || {}
+  );
+}
+function buildSupaHeaders(extra) {
+  const base = (typeof supaAuthHeaders === 'function')
+    ? supaAuthHeaders({ 'Content-Type': 'application/json', Prefer: 'return=minimal' })
+    : { apikey: SUPA_KEY, Authorization: 'Bearer ' + authBearerToken(), 'Content-Type': 'application/json', Prefer: 'return=minimal' };
+  return Object.assign({}, base, extra || {});
+}
+/** Compat: getters para o token actual (spread e HEADERS.Authorization actualizam-se). */
 const HEADERS = {
-  'apikey': SUPA_KEY,
-  'Authorization': 'Bearer ' + SUPA_KEY,
+  get apikey() { return SUPA_KEY; },
+  get Authorization() { return 'Bearer ' + authBearerToken(); },
   'Content-Type': 'application/json',
-  'Prefer': 'return=minimal'
+  Prefer: 'return=minimal',
 };
 /** GET limpos — Prefer:return=minimal no HEADERS global corrompe leituras/paginação. */
 function registosReadHeaders(extra) {
-  return {
-    apikey: SUPA_KEY,
-    Authorization: 'Bearer ' + SUPA_KEY,
-    ...(extra || {}),
-  };
+  const base = (typeof supaAuthHeaders === 'function')
+    ? supaAuthHeaders()
+    : { apikey: SUPA_KEY, Authorization: 'Bearer ' + authBearerToken() };
+  return Object.assign({}, base, extra || {});
 }
 
 /** Evita ecrãs eternamente em «A ligar…» / «A ler…» quando fetch/IDB não resolve. */
@@ -7897,7 +7941,7 @@ async function carregarDividasMetaRemoto() {
   try {
     const res = await fetch(
       `${LISTA_CLIENTES_SUPA_URL}?id=eq.${DIVIDAS_META_SUPA_ID}&select=data,atualizado_em`,
-      { headers: { apikey: SUPA_KEY, Authorization: 'Bearer ' + SUPA_KEY } }
+      { headers: { apikey: SUPA_KEY, Authorization: 'Bearer ' + authBearerToken() } }
     );
     if (!res.ok) return null;
     const rows = await res.json();
@@ -8174,7 +8218,7 @@ function aplicarItensBalancete(novo, itens) {
 async function fetchDividasBalanceteRemoto() {
   const res = await fetch(
     `${LISTA_CLIENTES_SUPA_URL}?id=eq.${DIVIDAS_BALANCETE_ID}&select=data`,
-    { headers: { apikey: SUPA_KEY, Authorization: 'Bearer ' + SUPA_KEY } }
+    { headers: { apikey: SUPA_KEY, Authorization: 'Bearer ' + authBearerToken() } }
   );
   if (!res.ok) return null;
   const rows = await res.json();
@@ -9948,10 +9992,10 @@ async function guardarEditarContratoRegistado() {
   try {
     const hdr = typeof registosReadHeaders === 'function'
       ? registosReadHeaders()
-      : { apikey: SUPA_KEY, Authorization: 'Bearer ' + SUPA_KEY };
+      : { apikey: SUPA_KEY, Authorization: 'Bearer ' + authBearerToken() };
     const patchHdr = {
       apikey: SUPA_KEY,
-      Authorization: 'Bearer ' + SUPA_KEY,
+      Authorization: 'Bearer ' + authBearerToken(),
       'Content-Type': 'application/json',
       Prefer: 'return=minimal',
     };
@@ -10080,10 +10124,10 @@ async function guardarRegistarContrato() {
   if (statusEl) { statusEl.textContent = 'A guardar...'; statusEl.style.color = 'var(--muted)'; }
   if (btn) { btn.disabled = true; btn.textContent = 'A guardar...'; }
   try {
-    const hdr = typeof registosReadHeaders === 'function' ? registosReadHeaders() : { apikey: SUPA_KEY, Authorization: 'Bearer ' + SUPA_KEY };
+    const hdr = typeof registosReadHeaders === 'function' ? registosReadHeaders() : { apikey: SUPA_KEY, Authorization: 'Bearer ' + authBearerToken() };
     const patchHdr = {
       apikey: SUPA_KEY,
-      Authorization: 'Bearer ' + SUPA_KEY,
+      Authorization: 'Bearer ' + authBearerToken(),
       'Content-Type': 'application/json',
       Prefer: 'return=minimal',
     };
@@ -11426,7 +11470,7 @@ async function renderUltimaCargaRc() {
     if (typeof LISTA_CLIENTES_SUPA_URL !== 'undefined' && typeof SUPA_KEY !== 'undefined') {
       const res = await fetch(
         `${LISTA_CLIENTES_SUPA_URL}?id=eq.comissao_rc&select=data,atualizado_em`,
-        { headers: { apikey: SUPA_KEY, Authorization: 'Bearer ' + SUPA_KEY }, cache: 'no-store' }
+        { headers: { apikey: SUPA_KEY, Authorization: 'Bearer ' + authBearerToken() }, cache: 'no-store' }
       );
       if (res.ok) {
         const rows = await res.json();
@@ -12119,7 +12163,7 @@ async function renderUltimaCargaSAP() {
     if (typeof LISTA_CLIENTES_SUPA_URL !== 'undefined' && typeof LISTA_CLIENTES_META_ID !== 'undefined' && typeof SUPA_KEY !== 'undefined') {
       const res = await fetch(
         `${LISTA_CLIENTES_SUPA_URL}?id=eq.${LISTA_CLIENTES_META_ID}&select=data,atualizado_em`,
-        { headers: { apikey: SUPA_KEY, Authorization: 'Bearer ' + SUPA_KEY }, cache: 'no-store' }
+        { headers: { apikey: SUPA_KEY, Authorization: 'Bearer ' + authBearerToken() }, cache: 'no-store' }
       );
       if (res.ok) {
         const rows = await res.json();
@@ -12245,7 +12289,7 @@ function isListaClientesChunkedMeta(data) {
 async function fetchListaClientesRemota() {
   const res = await fetchWithTimeout(
     `${LISTA_CLIENTES_SUPA_URL}?id=eq.${LISTA_CLIENTES_META_ID}&select=data,atualizado_em`,
-    { headers: { 'apikey': SUPA_KEY, 'Authorization': 'Bearer ' + SUPA_KEY } },
+    { headers: { 'apikey': SUPA_KEY, 'Authorization': 'Bearer ' + authBearerToken() } },
     20000
   );
   if (!res.ok) throw new Error('HTTP ' + res.status);
@@ -12274,7 +12318,7 @@ async function fetchListaClientesRemota() {
   // ~8MB / 29k clientes — timeout generoso, mas nunca infinito
   const cres = await fetchWithTimeout(
     `${LISTA_CLIENTES_SUPA_URL}?id=in.(${inList})&select=id,data,atualizado_em`,
-    { headers: { 'apikey': SUPA_KEY, 'Authorization': 'Bearer ' + SUPA_KEY } },
+    { headers: { 'apikey': SUPA_KEY, 'Authorization': 'Bearer ' + authBearerToken() } },
     60000
   );
   if (!cres.ok) throw new Error('Chunks HTTP ' + cres.status);
@@ -12297,7 +12341,7 @@ async function limparChunksListaClientesAntigos(keepCount) {
   // Buscar ids com prefixo (limit alto — nº de chunks é pequeno)
   const res = await fetch(
     `${LISTA_CLIENTES_SUPA_URL}?id=like.${LISTA_CLIENTES_CHUNK_PREFIX}*&select=id`,
-    { headers: { 'apikey': SUPA_KEY, 'Authorization': 'Bearer ' + SUPA_KEY } }
+    { headers: { 'apikey': SUPA_KEY, 'Authorization': 'Bearer ' + authBearerToken() } }
   );
   if (!res.ok) return;
   const rows = await res.json();
@@ -12312,7 +12356,7 @@ async function limparChunksListaClientesAntigos(keepCount) {
   const inList = toDelete.map(id => `"${id}"`).join(',');
   await fetch(`${LISTA_CLIENTES_SUPA_URL}?id=in.(${inList})`, {
     method: 'DELETE',
-    headers: { 'apikey': SUPA_KEY, 'Authorization': 'Bearer ' + SUPA_KEY },
+    headers: { 'apikey': SUPA_KEY, 'Authorization': 'Bearer ' + authBearerToken() },
   });
 }
 
@@ -12811,7 +12855,7 @@ async function loadResumoCont() {
   if (!cont) return;
   try {
     const res = await fetch(SUPA_URL + '?select=cod,vendedor,equipamentos,contratos', {
-      headers: { 'apikey': SUPA_KEY, 'Authorization': 'Bearer ' + SUPA_KEY }
+      headers: { 'apikey': SUPA_KEY, 'Authorization': 'Bearer ' + authBearerToken() }
     });
     const registosRaw = await res.json();
     if (!Array.isArray(registosRaw)) return;
@@ -14286,9 +14330,9 @@ function pvStoreKeyV2(ano, mes) {
   return 'dfb_previsao_mapa_v2_' + String(ano || 2026) + '_' + String(mes ?? 7);
 }
 
-/** JSON partilhado em produção (Supabase Storage). */
+/** JSON partilhado em produção (Supabase Storage — autenticado na Fase 2). */
 const PV_CLOUD_PATH = 'previsao/mapas_v3.json';
-const PV_CLOUD_URL = 'https://qnscwppgljobelplgbkp.supabase.co/storage/v1/object/public/contratos/' + PV_CLOUD_PATH;
+const PV_CLOUD_URL = 'https://qnscwppgljobelplgbkp.supabase.co/storage/v1/object/contratos/' + PV_CLOUD_PATH;
 let _pvCloudCache = null;
 let _pvCloudFetchedAt = 0;
 let _pvCloudSyncTimer = null;
@@ -14513,7 +14557,10 @@ async function pvFetchCloudMaps(force) {
   const now = Date.now();
   if (!force && _pvCloudCache && !_pvCloudCache.fetchFailed && (now - _pvCloudFetchedAt) < 30000) return _pvCloudCache;
   try {
-    const res = await fetch(PV_CLOUD_URL + '?t=' + now, { cache: 'no-store' });
+    const res = await fetch(PV_CLOUD_URL + '?t=' + now, {
+      cache: 'no-store',
+      headers: typeof dataApiHeaders === 'function' ? dataApiHeaders() : { apikey: SUPA_KEY, Authorization: 'Bearer ' + authBearerToken() },
+    });
     if (!res.ok) {
       console.warn('pvFetchCloudMaps HTTP', res.status);
       if (_pvCloudCache && _pvCloudCache.maps) {
@@ -14549,12 +14596,10 @@ async function pvUploadMapsPayload(payload, keepalive) {
   const STORAGE_BASE_UP = 'https://qnscwppgljobelplgbkp.supabase.co/storage/v1/object';
   const res = await fetch(STORAGE_BASE_UP + '/contratos/' + PV_CLOUD_PATH, {
     method: 'POST',
-    headers: {
-      'apikey': SUPA_KEY,
-      'Authorization': 'Bearer ' + SUPA_KEY,
-      'Content-Type': 'application/json',
-      'x-upsert': 'true',
-    },
+    headers: Object.assign(
+      typeof dataApiHeaders === 'function' ? dataApiHeaders() : { apikey: SUPA_KEY, Authorization: 'Bearer ' + authBearerToken() },
+      { 'Content-Type': 'application/json', 'x-upsert': 'true' }
+    ),
     body: JSON.stringify(payload),
     keepalive: !!keepalive,
   });
@@ -15751,7 +15796,7 @@ async function nfeLerPdfsNuvem(nChunks) {
     try {
       const res = await fetch(
         `${LISTA_CLIENTES_SUPA_URL}?id=eq.${NFE_PDF_CHUNK_PREFIX}${i}&select=data`,
-        { headers: { apikey: SUPA_KEY, Authorization: 'Bearer ' + SUPA_KEY, Accept: 'application/json' }, cache: 'no-store' }
+        { headers: { apikey: SUPA_KEY, Authorization: 'Bearer ' + authBearerToken(), Accept: 'application/json' }, cache: 'no-store' }
       );
       if (!res.ok) throw new Error('HTTP ' + res.status);
       const rows = await res.json();
@@ -15772,7 +15817,7 @@ async function nfeLerPdfsNuvem(nChunks) {
 async function nfeLimparChunksPdf(keep) {
   const res = await fetch(
     `${LISTA_CLIENTES_SUPA_URL}?id=like.${NFE_PDF_CHUNK_PREFIX}*&select=id`,
-    { headers: { apikey: SUPA_KEY, Authorization: 'Bearer ' + SUPA_KEY } }
+    { headers: { apikey: SUPA_KEY, Authorization: 'Bearer ' + authBearerToken() } }
   );
   if (!res.ok) return;
   const rows = await res.json();
@@ -15784,14 +15829,14 @@ async function nfeLimparChunksPdf(keep) {
   const inList = toDelete.map(id => `"${id}"`).join(',');
   await fetch(`${LISTA_CLIENTES_SUPA_URL}?id=in.(${inList})`, {
     method: 'DELETE',
-    headers: { apikey: SUPA_KEY, Authorization: 'Bearer ' + SUPA_KEY },
+    headers: { apikey: SUPA_KEY, Authorization: 'Bearer ' + authBearerToken() },
   });
 }
 
 async function nfeLoadRemote(opts) {
   const res = await fetch(
     `${LISTA_CLIENTES_SUPA_URL}?id=eq.${NFE_STORE_ID}&select=data,atualizado_em`,
-    { headers: { apikey: SUPA_KEY, Authorization: 'Bearer ' + SUPA_KEY } }
+    { headers: { apikey: SUPA_KEY, Authorization: 'Bearer ' + authBearerToken() } }
   );
   if (!res.ok) throw new Error('HTTP ' + res.status);
   const rows = await res.json();
@@ -17472,7 +17517,7 @@ async function nfeRefreshAtualizadoEm() {
   try {
     const res = await fetch(
       `${LISTA_CLIENTES_SUPA_URL}?id=eq.${NFE_STORE_ID}&select=atualizado_em`,
-      { headers: { apikey: SUPA_KEY, Authorization: 'Bearer ' + SUPA_KEY }, cache: 'no-store' }
+      { headers: { apikey: SUPA_KEY, Authorization: 'Bearer ' + authBearerToken() }, cache: 'no-store' }
     );
     if (!res.ok) return;
     const rows = await res.json();
@@ -17748,9 +17793,11 @@ function nfeGuardarHitNoIdb(ch, hit) {
 }
 
 async function nfeFetchJsonPdf(url) {
-  const key = (typeof SUPA_KEY === 'string') ? SUPA_KEY : '';
+  const headers = typeof dataApiHeaders === 'function'
+    ? dataApiHeaders({ Accept: 'application/json' })
+    : { apikey: SUPA_KEY, Authorization: 'Bearer ' + authBearerToken(), Accept: 'application/json' };
   const res = await fetch(url, {
-    headers: { apikey: key, Authorization: 'Bearer ' + key, Accept: 'application/json' },
+    headers,
     cache: 'no-store',
   });
   if (!res.ok) {
@@ -17799,17 +17846,9 @@ function nfeMapaIndiceDeChunks(chunks, baseIdx) {
 async function nfeGravarIndicePdf(map, ate) {
   const base = nfeListaUrlPdf();
   if (!base || typeof fetch !== 'function') return false;
-  const key = (typeof SUPA_KEY === 'string') ? SUPA_KEY : '';
-  const headers = {
-    apikey: key,
-    Authorization: 'Bearer ' + key,
-    Accept: 'application/json',
-    'Content-Type': 'application/json',
-    Prefer: 'resolution=merge-duplicates',
-  };
-  if (typeof HEADERS === 'object' && HEADERS) {
-    Object.assign(headers, HEADERS, { Prefer: 'resolution=merge-duplicates' });
-  }
+  const headers = typeof dataApiHeaders === 'function'
+    ? dataApiHeaders({ Accept: 'application/json', 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates' })
+    : { apikey: SUPA_KEY, Authorization: 'Bearer ' + authBearerToken(), Accept: 'application/json', 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates' };
   const indice = { ate: Number.isFinite(Number(ate)) ? Number(ate) : -1, map: map || {} };
   const res = await fetch(base, {
     method: 'POST',
@@ -17834,8 +17873,9 @@ async function nfeArquivarPdfsForaDaJanela(notas) {
   if (!plano || !plano.tirar || !plano.tirar.length) return;
   const base = nfeListaUrlPdf();
   const prefix = nfePrefixPdfNuvem();
-  const key = (typeof SUPA_KEY === 'string') ? SUPA_KEY : '';
-  const headers = { apikey: key, Authorization: 'Bearer ' + key, Accept: 'application/json', 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates' };
+  const headers = typeof dataApiHeaders === 'function'
+    ? dataApiHeaders({ Accept: 'application/json', 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates' })
+    : { apikey: SUPA_KEY, Authorization: 'Bearer ' + authBearerToken(), Accept: 'application/json', 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates' };
   const tirar = new Set(plano.tirar.map(String));
   for (let i = 0; i < (plano.mistos || []).length; i++) {
     const id = prefix + plano.mistos[i];
@@ -17857,7 +17897,7 @@ async function nfeArquivarPdfsForaDaJanela(notas) {
     const inList = apagarIds.map(id => '"' + id + '"').join(',');
     await fetch(base + '?id=in.(' + inList + ')', {
       method: 'DELETE',
-      headers: { apikey: key, Authorization: 'Bearer ' + key },
+      headers: typeof dataApiHeaders === 'function' ? dataApiHeaders() : { apikey: SUPA_KEY, Authorization: 'Bearer ' + authBearerToken() },
     });
   }
   await nfeGravarIndicePdf(plano.manter, indice.ate);
@@ -19073,7 +19113,7 @@ let _orc27Fila = Promise.resolve();
 let _orc27Sub = 'valor';
 
 function orc27CloudUrl() {
-  return 'https://qnscwppgljobelplgbkp.supabase.co/storage/v1/object/public/contratos/' + ORC27_CLOUD_PATH;
+  return 'https://qnscwppgljobelplgbkp.supabase.co/storage/v1/object/contratos/' + ORC27_CLOUD_PATH;
 }
 
 function orc27Yms(ano, mesDe, mesAte) {
@@ -19506,7 +19546,7 @@ async function orc27FetchCloud(force) {
     return _orc27CloudCache;
   }
   try {
-    const res = await fetch(orc27CloudUrl() + '?t=' + now, { cache: 'no-store' });
+    const res = await fetch(orc27CloudUrl() + '?t=' + now, { cache: 'no-store', headers: typeof dataApiHeaders === 'function' ? dataApiHeaders() : { apikey: SUPA_KEY, Authorization: 'Bearer ' + authBearerToken() } });
     if (res.status === 404) {
       _orc27CloudCache = { canais: {}, fetchFailed: false, actualizadoEm: null };
       _orc27CloudFetchedAt = now;
@@ -19548,7 +19588,7 @@ async function orc27Upload(payload) {
     method: 'POST',
     headers: {
       apikey: SUPA_KEY,
-      Authorization: 'Bearer ' + SUPA_KEY,
+      Authorization: 'Bearer ' + authBearerToken(),
       'Content-Type': 'application/json',
       'x-upsert': 'true',
     },
@@ -20755,7 +20795,7 @@ function saz27RenderHtml(edit, linhas) {
 }
 
 function saz27CloudUrl() {
-  return 'https://qnscwppgljobelplgbkp.supabase.co/storage/v1/object/public/contratos/' + SAZ27_CLOUD_PATH;
+  return 'https://qnscwppgljobelplgbkp.supabase.co/storage/v1/object/contratos/' + SAZ27_CLOUD_PATH;
 }
 
 function saz27LerLocal() {
@@ -20776,7 +20816,7 @@ async function saz27FetchCloud(force) {
     return _saz27CloudCache;
   }
   try {
-    const res = await fetch(saz27CloudUrl() + '?t=' + now, { cache: 'no-store' });
+    const res = await fetch(saz27CloudUrl() + '?t=' + now, { cache: 'no-store', headers: typeof dataApiHeaders === 'function' ? dataApiHeaders() : { apikey: SUPA_KEY, Authorization: 'Bearer ' + authBearerToken() } });
     if (res.status === 404) {
       _saz27CloudCache = { canais: {}, fetchFailed: false, actualizadoEm: null };
       _saz27CloudFetchedAt = now;
@@ -20818,7 +20858,7 @@ async function saz27Upload(payload) {
     method: 'POST',
     headers: {
       apikey: SUPA_KEY,
-      Authorization: 'Bearer ' + SUPA_KEY,
+      Authorization: 'Bearer ' + authBearerToken(),
       'Content-Type': 'application/json',
       'x-upsert': 'true',
     },
@@ -22808,7 +22848,7 @@ function vol27AplicarEdicao(doc, canal, familia, campo, valor, agoraIso) {
 }
 
 function vol27CloudUrl() {
-  return 'https://qnscwppgljobelplgbkp.supabase.co/storage/v1/object/public/contratos/' + VOL27_CLOUD_PATH;
+  return 'https://qnscwppgljobelplgbkp.supabase.co/storage/v1/object/contratos/' + VOL27_CLOUD_PATH;
 }
 
 function vol27LerLocal() {
@@ -22835,7 +22875,7 @@ async function vol27FetchCloud(force) {
     return _vol27CloudCache;
   }
   try {
-    const res = await fetch(vol27CloudUrl() + '?t=' + now, { cache: 'no-store' });
+    const res = await fetch(vol27CloudUrl() + '?t=' + now, { cache: 'no-store', headers: typeof dataApiHeaders === 'function' ? dataApiHeaders() : { apikey: SUPA_KEY, Authorization: 'Bearer ' + authBearerToken() } });
     if (res.status === 404) {
       _vol27CloudCache = { celulas: {}, fetchFailed: false, actualizadoEm: null };
       _vol27CloudFetchedAt = now;
@@ -22877,7 +22917,7 @@ async function vol27Upload(payload) {
     method: 'POST',
     headers: {
       apikey: SUPA_KEY,
-      Authorization: 'Bearer ' + SUPA_KEY,
+      Authorization: 'Bearer ' + authBearerToken(),
       'Content-Type': 'application/json',
       'x-upsert': 'true',
     },
@@ -22982,7 +23022,7 @@ async function vol27LerAgregado() {
   try {
     const res = await fetch(
       LISTA_CLIENTES_SUPA_URL + '?id=eq.' + VOL27_AGREGADO_ID + '&select=data,atualizado_em',
-      { headers: typeof registosReadHeaders === 'function' ? registosReadHeaders() : { apikey: SUPA_KEY, Authorization: 'Bearer ' + SUPA_KEY } }
+      { headers: typeof registosReadHeaders === 'function' ? registosReadHeaders() : { apikey: SUPA_KEY, Authorization: 'Bearer ' + authBearerToken() } }
     );
     if (res.ok) {
       const rows = await res.json();
@@ -23188,7 +23228,7 @@ async function vol27FetchVendasFiltro(filtro, rotulo) {
   let from = 0;
   const headersBase = typeof registosReadHeaders === 'function'
     ? registosReadHeaders()
-    : { apikey: SUPA_KEY, Authorization: 'Bearer ' + SUPA_KEY };
+    : { apikey: SUPA_KEY, Authorization: 'Bearer ' + authBearerToken() };
   while (true) {
     const to = from + pageSize - 1;
     const url = SUPA_VENDAS + '?select=id,cod,data,tipo,peso,qty&' + filtro + '&order=id.asc';
@@ -25113,7 +25153,12 @@ async function portalRcInvestCarregarPedidos() {
     if (typeof LISTA_CLIENTES_SUPA_URL !== 'undefined' && typeof SUPA_KEY !== 'undefined') {
       const res = await fetch(
         LISTA_CLIENTES_SUPA_URL + '?id=eq.' + PORTAL_RC_INVEST_PEDIDOS_SUPA_ID + '&select=data,atualizado_em',
-        { headers: { apikey: SUPA_KEY, Authorization: 'Bearer ' + SUPA_KEY }, cache: 'no-store' }
+        {
+          headers: typeof dataApiHeaders === 'function'
+            ? dataApiHeaders()
+            : { apikey: SUPA_KEY, Authorization: 'Bearer ' + authBearerToken() },
+          cache: 'no-store',
+        }
       );
       if (res && res.ok) {
         const rows = await res.json();
@@ -25151,12 +25196,17 @@ async function portalRcInvestGuardarPedidos() {
     if (typeof LISTA_CLIENTES_SUPA_URL === 'undefined' || typeof SUPA_KEY === 'undefined') return;
     const res = await fetch(LISTA_CLIENTES_SUPA_URL, {
       method: 'POST',
-      headers: {
-        apikey: SUPA_KEY,
-        Authorization: 'Bearer ' + SUPA_KEY,
-        'Content-Type': 'application/json',
-        Prefer: 'resolution=merge-duplicates,return=minimal',
-      },
+      headers: typeof dataApiHeaders === 'function'
+        ? dataApiHeaders({
+            'Content-Type': 'application/json',
+            Prefer: 'resolution=merge-duplicates,return=minimal',
+          })
+        : {
+            apikey: SUPA_KEY,
+            Authorization: 'Bearer ' + authBearerToken(),
+            'Content-Type': 'application/json',
+            Prefer: 'resolution=merge-duplicates,return=minimal',
+          },
       body: JSON.stringify({
         id: PORTAL_RC_INVEST_PEDIDOS_SUPA_ID,
         data: body,
@@ -27919,7 +27969,7 @@ Enviado via Delta Foods App — Distribuidores`;
     numeroChamado = await alocarNumeroChamadoAT();
     const resAt = await fetch('https://qnscwppgljobelplgbkp.supabase.co/rest/v1/chamados_at', {
       method: 'POST',
-      headers: { 'apikey': SUPA_KEY, 'Authorization': 'Bearer ' + SUPA_KEY, 'Content-Type': 'application/json', 'Prefer': 'return=representation' },
+      headers: { 'apikey': SUPA_KEY, 'Authorization': 'Bearer ' + authBearerToken(), 'Content-Type': 'application/json', 'Prefer': 'return=representation' },
       body: JSON.stringify({
         data, hora, vendedor,
         cliente_cod: cli.cod, cliente_nome: cli.nome,
@@ -28056,7 +28106,7 @@ Enviado via Delta Foods App — Distribuidores`;
     numeroChamado = await alocarNumeroChamadoAT();
     const resAt = await fetch('https://qnscwppgljobelplgbkp.supabase.co/rest/v1/chamados_at', {
       method: 'POST',
-      headers: { 'apikey': SUPA_KEY, 'Authorization': 'Bearer ' + SUPA_KEY, 'Content-Type': 'application/json', 'Prefer': 'return=representation' },
+      headers: { 'apikey': SUPA_KEY, 'Authorization': 'Bearer ' + authBearerToken(), 'Content-Type': 'application/json', 'Prefer': 'return=representation' },
       body: JSON.stringify({
         data, hora, vendedor,
         cliente_cod: cli.cod, cliente_nome: cli.nome,
@@ -28423,7 +28473,7 @@ Enviado via Delta Foods App`;
   try {
     await fetch('https://qnscwppgljobelplgbkp.supabase.co/rest/v1/chamados_at', {
       method: 'POST',
-      headers: { 'apikey': SUPA_KEY, 'Authorization': 'Bearer ' + SUPA_KEY, 'Content-Type': 'application/json', 'Prefer': 'return=minimal' },
+      headers: { 'apikey': SUPA_KEY, 'Authorization': 'Bearer ' + authBearerToken(), 'Content-Type': 'application/json', 'Prefer': 'return=minimal' },
       body: JSON.stringify({ data, hora, vendedor, cliente_cod: clienteCod, cliente_nome: clienteNome,
         equip_tipo: equipTipoStr, equip_tag: equipTagStr, avaria, descricao, urgencia, tipo_equip: atTipoEquip, modelo_dom: modeloDom,
         equipamentos_selecionados: selectedEquips })
@@ -28908,7 +28958,7 @@ async function fundirCoberturaRemotaSemApagar(map) {
   try {
     const res = await fetch(
       `${LISTA_CLIENTES_SUPA_URL}?id=eq.${VENDAS_COBERTURA_SUPA_ID}&select=data`,
-      { headers: { apikey: SUPA_KEY, Authorization: 'Bearer ' + SUPA_KEY } }
+      { headers: { apikey: SUPA_KEY, Authorization: 'Bearer ' + authBearerToken() } }
     );
     if (!res || !res.ok) return map;
     const rows = await res.json();
@@ -29041,7 +29091,7 @@ async function lerVendasCoberturaPersistida() {
     try {
       const res = await fetchWithTimeout(
         `${LISTA_CLIENTES_SUPA_URL}?id=eq.${VENDAS_COBERTURA_SUPA_ID}&select=data,atualizado_em`,
-        { headers: { apikey: SUPA_KEY, Authorization: 'Bearer ' + SUPA_KEY } },
+        { headers: { apikey: SUPA_KEY, Authorization: 'Bearer ' + authBearerToken() } },
         15000
       );
       if (res.ok) {
@@ -30807,7 +30857,7 @@ async function lerVendasQuadroPersistida() {
   try {
     const res = await fetchWithTimeout(
       `${LISTA_CLIENTES_SUPA_URL}?id=eq.${VENDAS_QUADRO_SUPA_ID}&select=data,atualizado_em`,
-      { headers: { apikey: SUPA_KEY, Authorization: 'Bearer ' + SUPA_KEY } },
+      { headers: { apikey: SUPA_KEY, Authorization: 'Bearer ' + authBearerToken() } },
       20000
     );
     if (res.ok) {
@@ -34193,7 +34243,7 @@ async function lerSapAnulados999() {
   try {
     const res = await fetch(
       LISTA_CLIENTES_SUPA_URL + '?id=eq.' + SAP_ANULADOS_999_ID + '&select=data',
-      { headers: { apikey: SUPA_KEY, Authorization: 'Bearer ' + SUPA_KEY } }
+      { headers: { apikey: SUPA_KEY, Authorization: 'Bearer ' + authBearerToken() } }
     );
     if (res && res.ok) {
       const rows = await res.json();
@@ -34522,7 +34572,7 @@ async function lerVendasClientePersistida() {
   try {
     const res = await fetch(
       LISTA_CLIENTES_SUPA_URL + '?id=eq.' + VENDAS_CLIENTE_SUPA_ID + '&select=data,atualizado_em',
-      { headers: { apikey: SUPA_KEY, Authorization: 'Bearer ' + SUPA_KEY } }
+      { headers: { apikey: SUPA_KEY, Authorization: 'Bearer ' + authBearerToken() } }
     );
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const rows = await res.json();
@@ -35589,11 +35639,13 @@ async function getVendasDedupKeySet(opts) {
 
   // GET limpo: Prefer:return=minimal do HEADERS global corrompe a paginação.
   function readHeaders(extra) {
+    if (typeof dataApiHeaders === 'function') return dataApiHeaders(extra || {});
+    if (typeof registosReadHeaders === 'function') return registosReadHeaders(extra || {});
     const base = {};
     const key = (typeof SUPA_KEY === 'string' && SUPA_KEY) ? SUPA_KEY : ((HEADERS && HEADERS.apikey) || '');
     if (key) {
       base.apikey = key;
-      base.Authorization = 'Bearer ' + key;
+      base.Authorization = 'Bearer ' + ((typeof authBearerToken === 'function') ? authBearerToken() : key);
     }
     if (extra) {
       const ks = Object.keys(extra);
@@ -36289,7 +36341,7 @@ async function processVendasFile(event) {
           method: 'POST',
           headers: {
             'apikey': SUPA_KEY,
-            'Authorization': 'Bearer ' + SUPA_KEY,
+            'Authorization': 'Bearer ' + authBearerToken(),
             'Content-Type': 'application/json',
             'Prefer': 'return=minimal'
           },
@@ -36699,10 +36751,10 @@ async function propagarContratosPdvMulti(ownCod, contratos) {
   const ownK = typeof normCod === 'function' ? String(normCod(own)) : own;
   const hdr = typeof registosReadHeaders === 'function'
     ? registosReadHeaders()
-    : { apikey: SUPA_KEY, Authorization: 'Bearer ' + SUPA_KEY };
+    : { apikey: SUPA_KEY, Authorization: 'Bearer ' + authBearerToken() };
   const patchHdr = {
     apikey: SUPA_KEY,
-    Authorization: 'Bearer ' + SUPA_KEY,
+    Authorization: 'Bearer ' + authBearerToken(),
     'Content-Type': 'application/json',
     Prefer: 'return=minimal',
   };
@@ -36943,7 +36995,7 @@ async function carregarRegistosUnicidadeContrato(force) {
   try {
     const hdr = typeof registosReadHeaders === 'function'
       ? registosReadHeaders()
-      : { apikey: SUPA_KEY, Authorization: 'Bearer ' + SUPA_KEY };
+      : { apikey: SUPA_KEY, Authorization: 'Bearer ' + authBearerToken() };
     const res = await fetch(SUPA_URL + '?select=id,cod,nome,vendedor,contrato,contratos,dist_contratos', { headers: hdr });
     if (res.ok) {
       const rows = await res.json();
@@ -37219,7 +37271,7 @@ async function contratosLimparDuplicadosMesmoCliente(registos) {
         method: 'PATCH',
         headers: {
           apikey: SUPA_KEY,
-          Authorization: 'Bearer ' + SUPA_KEY,
+          Authorization: 'Bearer ' + authBearerToken(),
           'Content-Type': 'application/json',
           Prefer: 'return=minimal',
         },
@@ -37523,7 +37575,7 @@ async function countSupabaseRows(baseUrl) {
   const res = await fetch(`${baseUrl}${sep}select=id&limit=1`, {
     headers: {
       apikey: SUPA_KEY,
-      Authorization: 'Bearer ' + SUPA_KEY,
+      Authorization: 'Bearer ' + authBearerToken(),
       Prefer: 'count=exact',
       Range: '0-0',
     },
@@ -37537,7 +37589,7 @@ async function fetchVendasPorCods(codSet) {
   if (!list.length) return [];
   const CHUNK = 60;
   const all = [];
-  const headers = { apikey: SUPA_KEY, Authorization: 'Bearer ' + SUPA_KEY };
+  const headers = { apikey: SUPA_KEY, Authorization: 'Bearer ' + authBearerToken() };
   for (let i = 0; i < list.length; i += CHUNK) {
     const inList = list.slice(i, i + CHUNK).join(',');
     let from = 0;
@@ -38228,7 +38280,7 @@ function filtrarContratosVendedor() {
 // ─── SUPABASE STORAGE — ficheiros de Contratos (qualquer tipo; não se lê o conteúdo) ────────────
 const STORAGE_BUCKET = 'contratos';
 const STORAGE_BASE = 'https://qnscwppgljobelplgbkp.supabase.co/storage/v1/object';
-const STORAGE_PUBLIC = STORAGE_BASE + '/public/' + STORAGE_BUCKET;
+const STORAGE_PUBLIC = STORAGE_BASE + '/' + STORAGE_BUCKET; // Fase 2: object autenticado (já não /public/)
 const STORAGE_LIST = 'https://qnscwppgljobelplgbkp.supabase.co/storage/v1/object/list/' + STORAGE_BUCKET;
 
 function contratoDocsExtensao(name) {
@@ -38386,11 +38438,10 @@ function contratoDocsParseStoragePath(path) {
 async function contratoStorageList(prefix) {
   const res = await fetch(STORAGE_LIST, {
     method: 'POST',
-    headers: {
-      apikey: SUPA_KEY,
-      Authorization: 'Bearer ' + SUPA_KEY,
-      'Content-Type': 'application/json',
-    },
+    headers: Object.assign(
+      typeof dataApiHeaders === 'function' ? dataApiHeaders() : { apikey: SUPA_KEY, Authorization: 'Bearer ' + authBearerToken() },
+      { 'Content-Type': 'application/json' }
+    ),
     body: JSON.stringify({ prefix: prefix || '', limit: 1000, offset: 0 }),
   });
   if (!res.ok) throw new Error('storage list HTTP ' + res.status);
@@ -38459,7 +38510,7 @@ async function contratoDocsPersistMany(updates) {
   });
   const hdr = typeof registosReadHeaders === 'function'
     ? registosReadHeaders()
-    : { apikey: SUPA_KEY, Authorization: 'Bearer ' + SUPA_KEY };
+    : { apikey: SUPA_KEY, Authorization: 'Bearer ' + authBearerToken() };
   for (const [cod, list] of byCod) {
     const res = await fetch(
       `${SUPA_URL}?cod=eq.${encodeURIComponent(cod)}&select=id,docs`,
@@ -38481,7 +38532,7 @@ async function contratoDocsPersistMany(updates) {
         method: 'PATCH',
         headers: {
           apikey: SUPA_KEY,
-          Authorization: 'Bearer ' + SUPA_KEY,
+          Authorization: 'Bearer ' + authBearerToken(),
           'Content-Type': 'application/json',
           Prefer: 'return=minimal',
         },
@@ -38674,12 +38725,10 @@ async function contratoDocsFazerUpload(cod, num, tipo, files, statusEl) {
     }
     const res = await fetch(`${STORAGE_BASE}/${STORAGE_BUCKET}/${storagePath}`, {
       method: 'POST',
-      headers: {
-        apikey: SUPA_KEY,
-        Authorization: 'Bearer ' + SUPA_KEY,
-        'Content-Type': contratoDocsMime(file),
-        'x-upsert': 'true',
-      },
+      headers: Object.assign(
+        typeof dataApiHeaders === 'function' ? dataApiHeaders() : { apikey: SUPA_KEY, Authorization: 'Bearer ' + authBearerToken() },
+        { 'Content-Type': contratoDocsMime(file), 'x-upsert': 'true' }
+      ),
       body: file,
     });
     if (!res.ok) throw new Error((res.status === 0 ? 'Upload falhou' : 'HTTP ' + res.status));
@@ -38842,7 +38891,7 @@ async function contratoDocsStorageDelete(storagePath) {
   if (!p) return;
   await fetch(`${STORAGE_BASE}/${STORAGE_BUCKET}/${p}`, {
     method: 'DELETE',
-    headers: { apikey: SUPA_KEY, Authorization: 'Bearer ' + SUPA_KEY },
+    headers: typeof dataApiHeaders === 'function' ? dataApiHeaders() : { apikey: SUPA_KEY, Authorization: 'Bearer ' + authBearerToken() },
   });
 }
 
@@ -38863,10 +38912,28 @@ async function contratoDocsApagarOutrosDoTipo(cod, num, tipo, keepPath) {
   }
 }
 
-function contratoDocsDownload(cod, num, tipo, path) {
+async function contratoDocsDownload(cod, num, tipo, path) {
   const p = String(path || contratoDocsStoragePath(cod, num, tipo) || '').replace(/^\/+/, '');
   if (!p) return;
-  window.open(`${STORAGE_PUBLIC}/${p}`, '_blank');
+  try {
+    const res = await fetch(`${STORAGE_BASE}/${STORAGE_BUCKET}/${p}`, {
+      headers: typeof dataApiHeaders === 'function' ? dataApiHeaders() : { apikey: SUPA_KEY, Authorization: 'Bearer ' + authBearerToken() },
+    });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.target = '_blank';
+    a.rel = 'noopener';
+    a.download = p.split('/').pop() || 'documento';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(function () { try { URL.revokeObjectURL(url); } catch (_) {} }, 60000);
+  } catch (e) {
+    if (typeof toast === 'function') toast('Não foi possível abrir o ficheiro: ' + (e && e.message ? e.message : e), 'error');
+  }
 }
 
 async function contratoDocsDelete(cod, num, tipo, path) {
@@ -39216,7 +39283,7 @@ async function fetchUtilizadorPinHash(nome) {
     + '?utilizador=eq.' + encodeURIComponent(key)
     + '&select=pin_hash&limit=1';
   const res = await fetch(url, {
-    headers: { 'apikey': SUPA_KEY, 'Authorization': 'Bearer ' + SUPA_KEY }
+    headers: { 'apikey': SUPA_KEY, 'Authorization': 'Bearer ' + authBearerToken() }
   });
   if (!res.ok) {
     const t = await res.text().catch(() => '');
@@ -39239,7 +39306,7 @@ async function saveUtilizadorPinHash(nome, pinHash) {
     method: 'POST',
     headers: {
       'apikey': SUPA_KEY,
-      'Authorization': 'Bearer ' + SUPA_KEY,
+      'Authorization': 'Bearer ' + authBearerToken(),
       'Content-Type': 'application/json',
       'Prefer': 'resolution=merge-duplicates,return=minimal',
     },
@@ -39268,7 +39335,7 @@ async function adminResetUtilizadorPin(nome) {
       UTILIZADOR_PINS_URL + '?utilizador=eq.' + encodeURIComponent(key),
       {
         method: 'DELETE',
-        headers: { 'apikey': SUPA_KEY, 'Authorization': 'Bearer ' + SUPA_KEY },
+        headers: { 'apikey': SUPA_KEY, 'Authorization': 'Bearer ' + authBearerToken() },
       }
     );
     if (!res.ok) {
@@ -39671,24 +39738,26 @@ window.marcarUserPinSessaoOk = marcarUserPinSessaoOk;
 window.limparUserPinSessao = limparUserPinSessao;
 
 const UTILIZADOR_EMAILS = {
+  // Direcção / masters
+  'CARLOS CASTRO':  'carlos.castro@deltafoodsbrasil.com.br',
+  'CHRISTIAN SOUZA': 'christian.souza@deltafoodsbrasil.com.br',
+  'ANDREA ALBUQUERQUE': 'andrea.albuquerque@deltafoodsbrasil.com.br',
+  'DANIELA KUCINSKI': 'daniela.kucinski@deltafoodsbrasil.com.br',
+  // Horeca
   'PAULO FONTES':   'paulo.fontes@deltafoodsbrasil.com.br',
   'DANIELA SANTOS': 'daniela.silva@deltafoodsbrasil.com.br',
   'HELIO GREGIO':   'helcio.gregio@deltafoodsbrasil.com.br',
   'HELCIO GREGIO':  'helcio.gregio@deltafoodsbrasil.com.br',
   'FILIPE NEVES':   'filipe.neves@deltafoodsbrasil.com.br',
-  'CARLOS CASTRO':  'carlos.castro@deltafoodsbrasil.com.br',
+  // Ecommerce / Varejo / Dist
   'MARCIO GORGA':   'marcio.gorga@deltafoodsbrasil.com.br',
   'DIOGO OLIVEIRA': 'diogo.oliveira@deltafoodsbrasil.com.br',
   'EDUARDO MADEIRA': 'eduardo.moreira@deltafoodsbrasil.com.br',
   'MASSIMO BOTTELLO': 'massimo.bottello@deltafoodsbrasil.com.br',
-  // Área Técnica (Fernando/Marcelo: emails razoáveis — ajustar se houver conta oficial)
+  // Área Técnica (Fernando/Marcelo: confirmar email oficial se mudar)
   'FERNANDO': 'fernando@deltafoodsbrasil.com.br',
   'RICARDO VICENTE SILVA': 'ricardo.vicentesilva@deltafoodsbrasil.com.br',
   'MARCELO': 'marcelo@deltafoodsbrasil.com.br',
-  // Área Financeira
-  'CHRISTIAN SOUZA': 'christian.souza@deltafoodsbrasil.com.br',
-  'ANDREA ALBUQUERQUE': 'andrea.albuquerque@deltafoodsbrasil.com.br',
-  'DANIELA KUCINSKI': 'daniela.kucinski@deltafoodsbrasil.com.br',
   // Portal RC — email obrigatório no 1.º PIN / Esqueci o PIN (evita inventar PIN noutro nome)
   'ALVARO MESQUITA': 'mesquitammc@gmail.com',
   'EMANUEL VALLE': 'emanuelvalle@outlook.com',
@@ -41228,14 +41297,103 @@ function podeEditarContratoRegistado(vendedor) {
   return typeof podeEditarRegisto === 'function' ? podeEditarRegisto(vendedor) : false;
 }
 
-function initLogin() {
+async function initLogin() {
+  // Magic link → a app abre com #access_token=… ; consumir antes de pedir login
+  try {
+    if (typeof consumirCallbackAuthUrl === 'function') {
+      const cb = consumirCallbackAuthUrl(location, UTILIZADOR_EMAILS);
+      if (cb && cb.ok) {
+        const nomeCb = loginResolverNomeDeEmail(cb.email);
+        if (nomeCb) {
+          confirmarLoginComNome(nomeCb);
+          atualizarHomeCanais();
+          return;
+        }
+      } else if (cb && cb.erro && cb.erro !== 'sem token na URL' && typeof toast === 'function') {
+        toast('Link de login: ' + cb.erro, 'error');
+      }
+    }
+  } catch (e) {
+    console.warn('consumirCallbackAuthUrl', e);
+  }
+
+  // Sessão Auth expirada → tenta refresh antes de expulsar
+  try {
+    if (typeof lerSessaoAuth === 'function' && lerSessaoAuth() && typeof sessaoAuthValida === 'function' && !sessaoAuthValida()
+        && typeof refrescarSessaoAuth === 'function') {
+      await refrescarSessaoAuth();
+    }
+  } catch (_) {}
+
+  const authOk = typeof sessaoAuthValida === 'function' ? sessaoAuthValida() : false;
   const nome = localStorage.getItem('dfb_utilizador');
-  if (nome) {
-    aplicarUtilizador(nome);
+  if (authOk && nome) {
+    const s = typeof lerSessaoAuth === 'function' ? lerSessaoAuth() : null;
+    const nomeEmail = loginResolverNomeDeEmail(s && s.email);
+    if (nomeEmail && normNomeUtilizador(nomeEmail) !== normNomeUtilizador(nome)) {
+      // Email da sessão não bate com o nome guardado → forçar novo login
+      try { localStorage.removeItem('dfb_utilizador'); } catch (_) {}
+      if (typeof limparSessaoAuth === 'function') limparSessaoAuth();
+      limparUserPinSessao();
+      mostrarLoginModal();
+    } else {
+      aplicarUtilizador(nomeEmail || nome);
+    }
   } else {
+    try { localStorage.removeItem('dfb_utilizador'); } catch (_) {}
+    if (!authOk && typeof limparSessaoAuth === 'function') {
+      /* mantém refresh_token se existir; limpar só se não houver sessão */
+    }
+    limparUserPinSessao();
     mostrarLoginModal();
   }
   atualizarHomeCanais();
+}
+
+function loginShowErro(msg) {
+  const err = document.getElementById('login-erro');
+  if (!err) return;
+  err.textContent = msg || 'Não foi possível entrar.';
+  err.style.display = 'block';
+}
+
+function loginHideErro() {
+  const err = document.getElementById('login-erro');
+  if (err) err.style.display = 'none';
+}
+
+function loginMostrarPasso(passo) {
+  const email = document.getElementById('login-step-email');
+  const otp = document.getElementById('login-step-otp');
+  if (email) email.style.display = passo === 'otp' ? 'none' : '';
+  if (otp) otp.style.display = passo === 'otp' ? '' : 'none';
+  const title = document.getElementById('login-title');
+  const desc = document.getElementById('login-desc');
+  if (passo === 'otp') {
+    if (title) title.textContent = 'Confirmar email';
+    if (desc) desc.textContent = 'Abre o link do email nesta app, ou cola o link aqui. Se o email trouxer um código de 6–8 dígitos, também serve.';
+  } else {
+    if (title) title.textContent = 'Entrar';
+    if (desc) desc.textContent = 'Usa o teu email da equipa. Enviamos um link de confirmação (vendedores, financeiros, AT, RC e direcção).';
+  }
+}
+
+function loginNomesLista() {
+  if (typeof loginNomesDoDom === 'function') return loginNomesDoDom(document);
+  const sel = document.getElementById('login-select');
+  if (!sel) return [];
+  return [...sel.options].map(o => String(o.value || '').trim()).filter(Boolean);
+}
+
+function loginResolverNomeDeEmail(email) {
+  if (typeof nomeLoginDeEmail === 'function') {
+    return nomeLoginDeEmail(email, UTILIZADOR_EMAILS, loginNomesLista()) || '';
+  }
+  const key = typeof resolveNomeUtilizador === 'function' ? resolveNomeUtilizador(email) : '';
+  if (!key) return '';
+  const nomes = loginNomesLista();
+  const hit = nomes.find(n => normNomeUtilizador(n) === key);
+  return hit || '';
 }
 
 function mostrarLoginModal() {
@@ -41248,35 +41406,141 @@ function mostrarLoginModal() {
   lo.style.opacity = '1';
   lo.style.pointerEvents = 'auto';
   lo.style.zIndex = '10050';
+  loginHideErro();
+  loginMostrarPasso('email');
   try {
-    // Esconder app principal atrás do overlay (PWA standalone)
-    const main = document.getElementById('app-main') || document.querySelector('.app-body') || document.getElementById('home-view');
-    if (main) { /* overlay fixed cobre tudo */ }
+    const saved = localStorage.getItem(typeof AUTH_EMAIL_LS === 'string' ? AUTH_EMAIL_LS : 'dfb_supa_auth_email_v1');
+    const em = document.getElementById('login-email');
+    if (em && saved && !em.value) em.value = saved;
   } catch (_) {}
+  setTimeout(() => {
+    try { document.getElementById('login-email')?.focus(); } catch (_) {}
+  }, 40);
 }
 
+function loginVoltarEmail() {
+  loginHideErro();
+  loginMostrarPasso('email');
+  const otp = document.getElementById('login-otp');
+  if (otp) otp.value = '';
+}
+
+async function loginEnviarCodigo() {
+  loginHideErro();
+  const emEl = document.getElementById('login-email');
+  const email = emEl ? emEl.value : '';
+  const btn = document.getElementById('login-btn-enviar');
+  if (btn) btn.disabled = true;
+  try {
+    if (typeof enviarOtpEmailAuth !== 'function') {
+      loginShowErro('Módulo Auth indisponível. Recarrega a página.');
+      return;
+    }
+    const r = await enviarOtpEmailAuth(email, UTILIZADOR_EMAILS);
+    if (!r || !r.ok) {
+      loginShowErro((r && r.erro) || 'Não foi possível enviar o email.');
+      return;
+    }
+    const hint = document.getElementById('login-otp-hint');
+    if (hint) {
+      hint.innerHTML = 'Email enviado para <b>' + escHtml(r.email || email) + '</b>. '
+        + 'Abre o <b>link</b> do email <b>nesta app</b>. '
+        + 'Se o clique der erro, copia o link e cola abaixo.';
+    }
+    loginMostrarPasso('otp');
+    const otp = document.getElementById('login-otp');
+    if (otp) { otp.value = ''; otp.focus(); }
+    if (typeof toast === 'function') toast('Email de login enviado. Abre o link nesta app.');
+  } catch (e) {
+    loginShowErro(e && e.message ? e.message : String(e));
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function loginVerificarCodigo() {
+  loginHideErro();
+  const emEl = document.getElementById('login-email');
+  const otpEl = document.getElementById('login-otp');
+  const email = emEl ? emEl.value : '';
+  const code = otpEl ? otpEl.value : '';
+  const btn = document.getElementById('login-btn-verificar');
+  if (btn) btn.disabled = true;
+  try {
+    if (typeof verificarOtpEmailAuth !== 'function') {
+      loginShowErro('Módulo Auth indisponível. Recarrega a página.');
+      return;
+    }
+    const r = await verificarOtpEmailAuth(email, code, UTILIZADOR_EMAILS);
+    if (!r || !r.ok) {
+      loginShowErro((r && r.erro) || 'Link/código incorrecto ou expirado.');
+      return;
+    }
+    const nome = loginResolverNomeDeEmail(r.email || email);
+    if (!nome) {
+      if (typeof limparSessaoAuth === 'function') limparSessaoAuth();
+      loginShowErro('Email validado, mas não há utilizador associado. Contacta a direcção.');
+      return;
+    }
+    const sel = document.getElementById('login-select');
+    if (sel) sel.value = nome;
+    confirmarLoginComNome(nome);
+  } catch (e) {
+    loginShowErro(e && e.message ? e.message : String(e));
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+/** Entrada só depois do email OTP (ou sessão Auth já válida). */
 function confirmarLogin() {
-  const sel = document.getElementById('login-select');
-  const nome = sel.value.trim();
-  if (!nome) {
-    document.getElementById('login-erro').style.display = 'block';
+  if (typeof sessaoAuthValida === 'function' && sessaoAuthValida()) {
+    const s = typeof lerSessaoAuth === 'function' ? lerSessaoAuth() : null;
+    const nome = loginResolverNomeDeEmail(s && s.email);
+    if (nome) {
+      confirmarLoginComNome(nome);
+      return;
+    }
+  }
+  loginShowErro('Confirma o teu email com o código antes de entrar.');
+  loginMostrarPasso('email');
+}
+
+function confirmarLoginComNome(nome) {
+  const n = String(nome || '').trim();
+  if (!n) {
+    loginShowErro('Utilizador em falta.');
     return;
   }
-  localStorage.setItem('dfb_utilizador', nome);
+  if (typeof sessaoAuthValida === 'function' && !sessaoAuthValida()) {
+    loginShowErro('Sessão Auth em falta. Pede um código novo.');
+    loginMostrarPasso('email');
+    return;
+  }
+  localStorage.setItem('dfb_utilizador', n);
   limparUserPinSessao(); // novo utilizador → PIN obrigatório na 1.ª área
-  aplicarUtilizador(nome);
+  aplicarUtilizador(n);
   const lo = document.getElementById('login-overlay');
-  lo.classList.remove('open');
-  lo.style.display = 'none';
+  if (lo) {
+    lo.classList.remove('open');
+    lo.style.display = 'none';
+  }
   voltarHome();
   atualizarHomeCanais();
   if (typeof tentarAbrirComissaoRcDeepLink === 'function') tentarAbrirComissaoRcDeepLink();
   /* RC: abre directo o portal (só tem Vendas + NF). */
-  if (typeof isRcUser === 'function' && isRcUser(nome) && !(typeof isAdmin === 'function' && isAdmin())) {
+  if (typeof isRcUser === 'function' && isRcUser(n) && !(typeof isAdmin === 'function' && isAdmin())) {
     setTimeout(function () {
       try { abrirPortalRcHome(); } catch (_) {}
     }, 40);
   }
+  try {
+    if (typeof sincronizarDadosPosAuth === 'function') {
+      Promise.resolve(sincronizarDadosPosAuth()).catch(function (e) {
+        console.warn('sincronizarDadosPosAuth pós-login', e);
+      });
+    }
+  } catch (_) {}
 }
 
 function aplicarUtilizador(nome) {
@@ -41345,6 +41609,7 @@ function logoutUtilizador() {
       try { localStorage.removeItem(k); } catch (_) {}
     });
   } catch (_) {}
+  try { if (typeof limparSessaoAuth === 'function') limparSessaoAuth(); } catch (_) {}
   limparUserPinSessao();
   _canalPinPendente = null;
   _portalRcActivo = '';
@@ -41365,6 +41630,10 @@ function logoutUtilizador() {
   mostrarLoginModal();
   const sel = document.getElementById('login-select');
   if (sel) sel.value = '';
+  const em = document.getElementById('login-email');
+  if (em) em.value = '';
+  const otp = document.getElementById('login-otp');
+  if (otp) otp.value = '';
   const err = document.getElementById('login-erro');
   if (err) err.style.display = 'none';
   const bar = document.getElementById('user-bar');
@@ -41378,7 +41647,6 @@ function logoutUtilizador() {
       history.replaceState(null, '', location.pathname + location.search);
     }
   } catch (_) {}
-  // Garantir foco visual no ecrã «Quem és tu?»
   try {
     const lo = document.getElementById('login-overlay');
     if (lo && typeof lo.scrollIntoView === 'function') lo.scrollIntoView({ block: 'start' });
@@ -41387,6 +41655,11 @@ function logoutUtilizador() {
 try { window.logoutUtilizador = logoutUtilizador; } catch (_) {}
 try { window.irHomeCanais = irHomeCanais; } catch (_) {}
 try { window.mostrarLoginModal = mostrarLoginModal; } catch (_) {}
+try { window.loginEnviarCodigo = loginEnviarCodigo; } catch (_) {}
+try { window.loginVerificarCodigo = loginVerificarCodigo; } catch (_) {}
+try { window.loginVoltarEmail = loginVoltarEmail; } catch (_) {}
+try { window.confirmarLogin = confirmarLogin; } catch (_) {}
+try { window.confirmarLoginComNome = confirmarLoginComNome; } catch (_) {}
 
 /** Clique/toque delegado — à prova de SW antigo / onclick engolido no tablet */
 (function bindMudarUtilizadorDelegado() {
@@ -41836,7 +42109,7 @@ async function sincronizarListaContencioso() {
     const localTs = getListaContenciosoLocalTs();
     const res = await fetch(
       `${LISTA_CLIENTES_SUPA_URL}?id=eq.${CONTENCIOSO_LISTA_SUPA_ID}&select=data,atualizado_em`,
-      { headers: { apikey: SUPA_KEY, Authorization: 'Bearer ' + SUPA_KEY } }
+      { headers: { apikey: SUPA_KEY, Authorization: 'Bearer ' + authBearerToken() } }
     );
     if (!res.ok) {
       if (local.length) await publicarListaContenciosoSupabase(local);
@@ -42120,7 +42393,7 @@ async function sincronizarContenciosoMeta() {
     migrarContenciosoMetaDeLocalStorage();
     const res = await fetch(
       `${LISTA_CLIENTES_SUPA_URL}?id=eq.${CONTENCIOSO_META_SUPA_ID}&select=data,atualizado_em`,
-      { headers: { apikey: SUPA_KEY, Authorization: 'Bearer ' + SUPA_KEY } }
+      { headers: { apikey: SUPA_KEY, Authorization: 'Bearer ' + authBearerToken() } }
     );
     if (!res.ok) {
       await publicarContenciosoMetaSupabase();
@@ -45353,7 +45626,7 @@ async function prosGerarCadastroXlsx(dados, opts = {}) {
     try {
       const res = await fetch(CADASTRO_SERVER_URL, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + SUPA_KEY },
+        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + authBearerToken() },
         body: JSON.stringify(dados)
       });
       if (!res.ok) throw new Error('Erro ' + res.status);
@@ -45954,11 +46227,12 @@ function mc00CalcPlf(row) {
 
 /** Headers GET limpos (sem Prefer:return=minimal do HEADERS global). */
 function mc00ApiHeaders(extra) {
-  return {
-    apikey: SUPA_KEY,
-    Authorization: 'Bearer ' + SUPA_KEY,
-    ...(extra || {}),
-  };
+  return Object.assign(
+    typeof dataApiHeaders === 'function'
+      ? dataApiHeaders()
+      : { apikey: SUPA_KEY, Authorization: 'Bearer ' + authBearerToken() },
+    extra || {}
+  );
 }
 
 async function mc00FetchAllOccParams() {
@@ -47567,7 +47841,7 @@ async function eliminarChamadosATByIds(ids, confirmMsg) {
       method: 'DELETE',
       headers: {
         'apikey': SUPA_KEY,
-        'Authorization': 'Bearer ' + SUPA_KEY,
+        'Authorization': 'Bearer ' + authBearerToken(),
         'Prefer': 'return=representation'
       }
     });
@@ -47697,7 +47971,7 @@ async function alocarNumeroChamadoAT() {
   try {
     // Falha com HTTP 400 se a coluna numero ainda não existir (migration em falta).
     const res = await fetch(SUPA_AT + '?select=numero&order=numero.desc.nullslast&limit=1', {
-      headers: { 'apikey': SUPA_KEY, 'Authorization': 'Bearer ' + SUPA_KEY }
+      headers: { 'apikey': SUPA_KEY, 'Authorization': 'Bearer ' + authBearerToken() }
     });
     if (!res.ok) return 1;
     const rows = await res.json();
@@ -47744,7 +48018,7 @@ async function _loadAreaTecnicaFetch() {
   // supabase-add-at-area.sql ainda não tiver sido aplicada (coluna numero ausente).
   // A lista reordena por numero no cliente em renderAreaTecnicaLista().
   const res = await fetch(SUPA_AT + '?select=*&order=id.desc', {
-    headers: { 'apikey': SUPA_KEY, 'Authorization': 'Bearer ' + SUPA_KEY }
+    headers: { 'apikey': SUPA_KEY, 'Authorization': 'Bearer ' + authBearerToken() }
   });
   if (!res.ok) {
     const t = await res.text().catch(() => '');
@@ -47942,7 +48216,7 @@ async function ataPatchChamado(id, payload) {
     method: 'PATCH',
     headers: {
       'apikey': SUPA_KEY,
-      'Authorization': 'Bearer ' + SUPA_KEY,
+      'Authorization': 'Bearer ' + authBearerToken(),
       'Content-Type': 'application/json',
       'Prefer': 'return=representation'
     },
@@ -50539,7 +50813,7 @@ async function loadATHistorico(forceRefresh = false) {
 
   try {
     const res = await fetch(SUPA_AT + '?select=*&order=id.desc', {
-      headers: { 'apikey': SUPA_KEY, 'Authorization': 'Bearer ' + SUPA_KEY }
+      headers: { 'apikey': SUPA_KEY, 'Authorization': 'Bearer ' + authBearerToken() }
     });
     if (!res.ok) throw new Error('HTTP ' + res.status);
     atHistData = await res.json();
@@ -50552,7 +50826,7 @@ async function loadATHistorico(forceRefresh = false) {
         try {
           await fetch(SUPA_AT, {
             method: 'POST',
-            headers: { 'apikey': SUPA_KEY, 'Authorization': 'Bearer ' + SUPA_KEY, 'Content-Type': 'application/json', 'Prefer': 'return=minimal' },
+            headers: { 'apikey': SUPA_KEY, 'Authorization': 'Bearer ' + authBearerToken(), 'Content-Type': 'application/json', 'Prefer': 'return=minimal' },
             body: JSON.stringify({ data: c.data, hora: c.hora, vendedor: c.vendedor,
               cliente_cod: c.clienteCod, cliente_nome: c.clienteNome,
               equip_tipo: c.equipTipo, equip_tag: c.equipTag,
@@ -50563,7 +50837,7 @@ async function loadATHistorico(forceRefresh = false) {
       saveATChamados([]); // Clear local after migration
       // Reload
       const res2 = await fetch(SUPA_AT + '?select=*&order=id.desc', {
-        headers: { 'apikey': SUPA_KEY, 'Authorization': 'Bearer ' + SUPA_KEY }
+        headers: { 'apikey': SUPA_KEY, 'Authorization': 'Bearer ' + authBearerToken() }
       });
       atHistData = await res2.json();
       setATHistCache(atHistData);
@@ -50829,54 +51103,80 @@ async function exportATHistoricoExcel() {
 // Col resize removido — auto-ajuste por CSS
 
 // ─── INIT ────────────────────────────────────────────
+/** Fase 2: sync cloud só com JWT Auth (RLS deixa anon sem acesso). */
+let _syncPosAuthBusy = false;
+async function sincronizarDadosPosAuth() {
+  if (_syncPosAuthBusy) return;
+  const authOk = typeof sessaoAuthValida === 'function' ? sessaoAuthValida() : false;
+  if (!authOk) {
+    try { setStatus(false); } catch (_) {}
+    return;
+  }
+  _syncPosAuthBusy = true;
+  try {
+    const probeStatus = (async () => {
+      try {
+        const res = await fetchWithTimeout(SUPA_URL + '?select=id&limit=1', { headers: HEADERS }, 12000);
+        const data = await res.json();
+        setStatus(Array.isArray(data), undefined);
+        if (Array.isArray(data)) {
+          const all = await withTimeout(fetchRegistosPaginado('id', 'criado_em.desc'), 45000, 'Registos');
+          setStatus(true, getRegistosActivos(all).length);
+        }
+      } catch (e) {
+        console.warn('probeStatus:', e && e.message ? e.message : e);
+        setStatus(false);
+      }
+    })();
+
+    try {
+      await withTimeout(carregarListaClientesLocalAsync(), 12000, 'Lista local');
+    } catch (e) {
+      console.warn('carregarListaClientesLocalAsync:', e && e.message ? e.message : e);
+    }
+    try {
+      await withTimeout(sincronizarListaClientes(), 60000, 'Sync lista clientes');
+    } catch (e) {
+      console.warn('sincronizarListaClientes:', e && e.message ? e.message : e);
+      if (typeof toast === 'function') {
+        toast('Lista SAP demorou demasiado. Continua com a cópia local se existir.', 'error');
+      }
+    }
+    try { await withTimeout(sincronizarListaContencioso(), 20000, 'Contencioso'); } catch (_) {}
+    try { await withTimeout(sincronizarContenciosoMeta(), 20000, 'Contencioso meta'); } catch (_) {}
+    await probeStatus;
+  } finally {
+    _syncPosAuthBusy = false;
+  }
+}
+try { window.sincronizarDadosPosAuth = sincronizarDadosPosAuth; } catch (_) {}
+
 window.addEventListener('DOMContentLoaded', async () => {
-  initLogin();
+  try { await initLogin(); } catch (e) { console.warn('initLogin', e); try { mostrarLoginModal(); } catch (_) {} }
   if (typeof pvAplicarMesInicial === 'function') pvAplicarMesInicial();
   voltarHome(); // abre na seleção de canais (+ Dados)
   if (typeof tentarAbrirComissaoRcDeepLink === 'function') tentarAbrirComissaoRcDeepLink();
 
-  // Online/Offline em paralelo com a lista SAP (~8MB). Sem isto, um hang em IDB/rede
-  // deixa o header eternamente em «A ligar…».
-  const probeStatus = (async () => {
-    try {
-      const res = await fetchWithTimeout(SUPA_URL + '?select=id&limit=1', { headers: HEADERS }, 12000);
-      const data = await res.json();
-      setStatus(Array.isArray(data), undefined);
-      if (Array.isArray(data)) {
-        const all = await withTimeout(fetchRegistosPaginado('id', 'criado_em.desc'), 45000, 'Registos');
-        setStatus(true, getRegistosActivos(all).length);
-      }
-    } catch (e) {
-      console.warn('probeStatus:', e && e.message ? e.message : e);
-      setStatus(false);
-    }
-  })();
-
+  // Lista local (IndexedDB) pode hidratar sem rede; sync cloud exige Auth.
   try {
     await withTimeout(carregarListaClientesLocalAsync(), 12000, 'Lista local');
   } catch (e) {
     console.warn('carregarListaClientesLocalAsync:', e && e.message ? e.message : e);
   }
   try {
-    await withTimeout(sincronizarListaClientes(), 60000, 'Sync lista clientes');
+    await sincronizarDadosPosAuth();
   } catch (e) {
-    console.warn('sincronizarListaClientes:', e && e.message ? e.message : e);
-    if (typeof toast === 'function') {
-      toast('Lista SAP demorou demasiado. Continua com a cópia local se existir.', 'error');
-    }
+    console.warn('sincronizarDadosPosAuth:', e && e.message ? e.message : e);
   }
-  try { await withTimeout(sincronizarListaContencioso(), 20000, 'Contencioso'); } catch (_) {}
-  try { await withTimeout(sincronizarContenciosoMeta(), 20000, 'Contencioso meta'); } catch (_) {}
-  await probeStatus;
 });
 </script>
 <script>
-// v2026-12-02-portal-rc-email-pin: Portal RC (vendas + NF por RC)
+// v2026-12-02-portal-rc-auth-rls: Portal RC + Auth RLS
 (function registerSwSafe() {
   if (!('serviceWorker' in navigator)) return;
   var SW_URL = '/delta-foods-equipamentos-app/sw.js';
   var SW_SCOPE = '/delta-foods-equipamentos-app/';
-  var CACHE_KEEP = 'v2026-12-02-portal-rc-email-pin';
+  var CACHE_KEEP = 'v2026-12-02-portal-rc-auth-rls';
 
   function tryRegister() {
     try {
@@ -51597,7 +51897,7 @@ function ctInit() {
 async function loadEquipCatalogForForm() {
   try {
     const res = await fetch('https://qnscwppgljobelplgbkp.supabase.co/rest/v1/equipamentos_comodato?ativo=eq.true&order=descricao', {
-      headers: { 'apikey': SUPA_KEY, 'Authorization': 'Bearer ' + SUPA_KEY }
+      headers: { 'apikey': SUPA_KEY, 'Authorization': 'Bearer ' + authBearerToken() }
     });
     equipCatalog = await res.json();
   } catch(e) { equipCatalog = []; }
@@ -51724,7 +52024,7 @@ async function ctBuscarCliente() {
   }
   try {
     const res = await fetch('https://qnscwppgljobelplgbkp.supabase.co/rest/v1/registos?cod=ilike.*' + encodeURIComponent(cod) + '*&limit=5', {
-      headers: { 'apikey': SUPA_KEY, 'Authorization': 'Bearer ' + SUPA_KEY }
+      headers: { 'apikey': SUPA_KEY, 'Authorization': 'Bearer ' + authBearerToken() }
     });
     let data = await res.json();
     if (Array.isArray(data)) {
@@ -53079,7 +53379,7 @@ async function loadEquipCatalog() {
 
   try {
     const res = await fetch('https://qnscwppgljobelplgbkp.supabase.co/rest/v1/equipamentos_comodato?order=descricao', {
-      headers: { 'apikey': SUPA_KEY, 'Authorization': 'Bearer ' + SUPA_KEY }
+      headers: { 'apikey': SUPA_KEY, 'Authorization': 'Bearer ' + authBearerToken() }
     });
     let data = await res.json();
 
@@ -53097,7 +53397,7 @@ async function loadEquipCatalog() {
       }
       // Recarregar após inserção
       const res2 = await fetch('https://qnscwppgljobelplgbkp.supabase.co/rest/v1/equipamentos_comodato?order=descricao', {
-        headers: { 'apikey': SUPA_KEY, 'Authorization': 'Bearer ' + SUPA_KEY }
+        headers: { 'apikey': SUPA_KEY, 'Authorization': 'Bearer ' + authBearerToken() }
       });
       data = await res2.json();
       toast('✅ Equipamentos base carregados.');
@@ -53150,7 +53450,7 @@ function showAddEquip() {
 
 async function editEquip(id) {
   const res = await fetch('https://qnscwppgljobelplgbkp.supabase.co/rest/v1/equipamentos_comodato?id=eq.' + id, {
-    headers: { 'apikey': SUPA_KEY, 'Authorization': 'Bearer ' + SUPA_KEY }
+    headers: { 'apikey': SUPA_KEY, 'Authorization': 'Bearer ' + authBearerToken() }
   });
   const [e] = await res.json();
   document.getElementById('ec_codigo').value = e.codigo;
@@ -53172,7 +53472,7 @@ async function saveEquip() {
     let method = 'POST';
     if (editId) { url += '?id=eq.' + editId; method = 'PATCH'; }
     await fetch(url, {
-      method, headers: { 'apikey': SUPA_KEY, 'Authorization': 'Bearer ' + SUPA_KEY, 'Content-Type': 'application/json', 'Prefer': 'return=minimal' },
+      method, headers: { 'apikey': SUPA_KEY, 'Authorization': 'Bearer ' + authBearerToken(), 'Content-Type': 'application/json', 'Prefer': 'return=minimal' },
       body: JSON.stringify(payload)
     });
     document.getElementById('equip-catalog-form').style.display = 'none';
@@ -53186,7 +53486,7 @@ async function deleteEquip(id, descricao) {
   try {
     const res = await fetch('https://qnscwppgljobelplgbkp.supabase.co/rest/v1/equipamentos_comodato?id=eq.' + id, {
       method: 'DELETE',
-      headers: { 'apikey': SUPA_KEY, 'Authorization': 'Bearer ' + SUPA_KEY, 'Prefer': 'return=minimal' }
+      headers: { 'apikey': SUPA_KEY, 'Authorization': 'Bearer ' + authBearerToken(), 'Prefer': 'return=minimal' }
     });
     if (!res.ok) throw new Error('HTTP ' + res.status);
     toast('Equipamento eliminado.');
@@ -53197,7 +53497,7 @@ async function deleteEquip(id, descricao) {
 async function toggleEquip(id, ativo) {
   await fetch('https://qnscwppgljobelplgbkp.supabase.co/rest/v1/equipamentos_comodato?id=eq.' + id, {
     method: 'PATCH',
-    headers: { 'apikey': SUPA_KEY, 'Authorization': 'Bearer ' + SUPA_KEY, 'Content-Type': 'application/json' },
+    headers: { 'apikey': SUPA_KEY, 'Authorization': 'Bearer ' + authBearerToken(), 'Content-Type': 'application/json' },
     body: JSON.stringify({ ativo })
   });
   loadEquipCatalog();
@@ -54285,7 +54585,7 @@ async function distCargaLoadAll(force) {
   let remote = [];
   try {
     const res = await fetch(SUPA_DIST_EQUIP_CARGA + '?select=*&order=importado_em.desc&limit=50000', {
-      headers: { 'apikey': SUPA_KEY, 'Authorization': 'Bearer ' + SUPA_KEY },
+      headers: { 'apikey': SUPA_KEY, 'Authorization': 'Bearer ' + authBearerToken() },
     });
     if (res.ok) {
       const data = await res.json();

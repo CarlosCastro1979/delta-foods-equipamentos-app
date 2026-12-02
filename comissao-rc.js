@@ -879,13 +879,21 @@ function comissaoDeFaturacao(faturacao) {
   }
 
   /** A linha comissao_rc na nuvem ganha ao ficheiro empacotado quando tem RC. */
+  function headersComissaoRc(extra) {
+    if (typeof dataApiHeaders === 'function') return Object.assign({}, dataApiHeaders(), extra || {});
+    if (typeof registosReadHeaders === 'function') return Object.assign({}, registosReadHeaders(), extra || {});
+    var key = typeof SUPA_KEY !== 'undefined' ? SUPA_KEY : '';
+    var token = (typeof authBearerToken === 'function' ? authBearerToken() : key) || key;
+    return Object.assign({ apikey: key, Authorization: 'Bearer ' + token }, extra || {});
+  }
+
   async function lerMapaComissaoRc() {
     var seed = seedMapaComissaoRc();
-    var key = typeof SUPA_KEY !== 'undefined' ? SUPA_KEY : '';
-    if (key && typeof fetch === 'function') {
+    var headers = headersComissaoRc();
+    if (headers.apikey && typeof fetch === 'function') {
       try {
         var res = await fetch(urlListaClientesRc() + '?id=eq.' + COMISSAO_RC_SUPA_ID + '&select=data', {
-          headers: { apikey: key, Authorization: 'Bearer ' + key },
+          headers: headers,
         });
         if (res.ok) {
           var rows = await res.json();
@@ -914,19 +922,17 @@ function comissaoDeFaturacao(faturacao) {
     if (!payload.rcs.length) {
       return { ok: false, erro: 'Mapa de RC vazio. O mapa anterior mantém-se.' };
     }
-    var key = typeof SUPA_KEY !== 'undefined' ? SUPA_KEY : '';
-    if (!key || typeof fetch !== 'function') {
+    var headers = headersComissaoRc({
+      'Content-Type': 'application/json',
+      Prefer: 'resolution=merge-duplicates,return=minimal',
+    });
+    if (!headers.apikey || typeof fetch !== 'function') {
       return { ok: false, erro: 'Sem ligação para gravar o mapa de RC. O mapa anterior mantém-se.' };
     }
     try {
       var res = await fetch(urlListaClientesRc(), {
         method: 'POST',
-        headers: {
-          apikey: key,
-          Authorization: 'Bearer ' + key,
-          'Content-Type': 'application/json',
-          Prefer: 'resolution=merge-duplicates,return=minimal',
-        },
+        headers: headers,
         body: JSON.stringify({
           id: COMISSAO_RC_SUPA_ID,
           data: payload,
