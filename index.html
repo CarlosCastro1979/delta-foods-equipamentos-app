@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- dfb-build: v2026-12-02-portal-rc-div Portal RC — vendas mês/ano, NF e dívida -->
+<!-- dfb-build: v2026-12-02-portal-rc-inv Portal RC — clientes e aprovação de investimento -->
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
@@ -2214,10 +2214,10 @@ var _unused_placeholder = 1;
 </script>
 <script src="simulador-template.js"></script>
 <script src="pdf-lib.min.js"></script>
-<script src="nfe-emitidas.js?v=2026-12-02-portal-rc-div"></script>
+<script src="nfe-emitidas.js?v=2026-12-02-portal-rc-inv"></script>
 <script src="comissao-rc-mapa.js"></script>
-<script src="comissao-rc.js?v=2026-12-02-portal-rc-div"></script>
-<script src="portal-rc.js?v=2026-12-02-portal-rc-div"></script>
+<script src="comissao-rc.js?v=2026-12-02-portal-rc-inv"></script>
+<script src="portal-rc.js?v=2026-12-02-portal-rc-inv"></script>
 <script src="premios-equipa.js?v=2026-11-24-total-pagar"></script>
 <script src="vendas-volume-familias.js"></script>
 <script src="validades-stock.js"></script>
@@ -2449,6 +2449,8 @@ var _unused_placeholder = 1;
       <button type="button" class="sub-tab" id="portal-rc-sub-vendas-ano" onclick="portalRcShowSub('vendas-ano')">Vendas ano</button>
       <button type="button" class="sub-tab" id="portal-rc-sub-notas" onclick="portalRcShowSub('notas')">Notas fiscais</button>
       <button type="button" class="sub-tab" id="portal-rc-sub-divida" onclick="portalRcShowSub('divida')">Dívida</button>
+      <button type="button" class="sub-tab" id="portal-rc-sub-clientes" onclick="portalRcShowSub('clientes')">Lista de clientes</button>
+      <button type="button" class="sub-tab" id="portal-rc-sub-investimento" onclick="portalRcShowSub('investimento')">Aprovação de investimento</button>
     </div>
     <div id="portal-rc-pane-vendas-mes">
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px;">
@@ -2478,6 +2480,50 @@ var _unused_placeholder = 1;
         <div id="portal-rc-divida-info" style="font-size:12px;color:var(--muted);margin-top:2px;">Só clientes do teu mapa com saldo.</div>
       </div>
       <div id="portal-rc-divida-host"><div style="color:var(--muted);font-size:13px;">A carregar…</div></div>
+    </div>
+    <div id="portal-rc-pane-clientes" style="display:none;">
+      <div style="margin-bottom:10px;">
+        <div style="font-size:16px;font-weight:700;">Lista de clientes</div>
+        <div id="portal-rc-clientes-info" style="font-size:12px;color:var(--muted);margin-top:2px;">Clientes do teu mapa de comissão.</div>
+      </div>
+      <div id="portal-rc-clientes-host"><div style="color:var(--muted);font-size:13px;">A carregar…</div></div>
+    </div>
+    <div id="portal-rc-pane-investimento" style="display:none;">
+      <div style="margin-bottom:12px;">
+        <div style="font-size:16px;font-weight:700;">Aprovação de investimento</div>
+        <div style="font-size:12px;color:var(--muted);margin-top:2px;">Pedido por email para Carlos, com CC do comercial do cliente.</div>
+      </div>
+      <div id="portal-rc-invest-form" style="max-width:640px;display:grid;gap:12px;">
+        <label style="font-size:12px;color:var(--muted);display:block;">Cliente
+          <select id="portal-rc-invest-cliente" class="form-input" style="width:100%;margin-top:4px;" onchange="portalRcInvestDraftAutosave()"></select>
+        </label>
+        <label style="font-size:12px;color:var(--muted);display:block;">Tipo de investimento
+          <select id="portal-rc-invest-tipo" class="form-input" style="width:100%;margin-top:4px;" onchange="portalRcInvestDraftAutosave()"></select>
+        </label>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;">
+          <label style="font-size:12px;color:var(--muted);flex:1;min-width:180px;display:block;">Novo tipo (fica no drop-down)
+            <input type="text" id="portal-rc-invest-tipo-novo" class="form-input" style="width:100%;margin-top:4px;" placeholder="Ex.: Material POS" maxlength="80">
+          </label>
+          <button type="button" class="btn btn-secondary btn-sm" onclick="portalRcInvestAddTipo()">Adicionar tipo</button>
+        </div>
+        <label style="font-size:12px;color:var(--muted);display:block;">O que deve ser dado
+          <textarea id="portal-rc-invest-detalhe" class="form-input" rows="4" style="width:100%;margin-top:4px;resize:vertical;" placeholder="Descreve o pedido…" oninput="portalRcInvestDraftAutosave()"></textarea>
+        </label>
+        <fieldset style="border:1px solid var(--border);border-radius:8px;padding:10px 12px;margin:0;">
+          <legend style="font-size:12px;color:var(--muted);padding:0 6px;">Forma de pagamento</legend>
+          <label style="display:flex;align-items:center;gap:8px;font-size:13px;margin:4px 0;">
+            <input type="radio" name="portal-rc-invest-pag" value="Abatimento em Boleto" checked onchange="portalRcInvestDraftAutosave()"> Abatimento em Boleto
+          </label>
+          <label style="display:flex;align-items:center;gap:8px;font-size:13px;margin:4px 0;">
+            <input type="radio" name="portal-rc-invest-pag" value="Produto bonificado" onchange="portalRcInvestDraftAutosave()"> Produto bonificado
+          </label>
+        </fieldset>
+        <div id="portal-rc-invest-preview" style="font-size:12px;color:var(--muted);line-height:1.45;"></div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button type="button" class="btn btn-primary" onclick="portalRcInvestEnviarEmail()">✉ Pedir aprovação por email</button>
+          <button type="button" class="btn btn-secondary btn-sm" onclick="portalRcInvestLimpar()">Limpar</button>
+        </div>
+      </div>
     </div>
   </div>
 
@@ -24097,6 +24143,10 @@ window.portalRcNfeSetFiltro = portalRcNfeSetFiltro;
 window.portalRcNfeLimpar = portalRcNfeLimpar;
 window.portalRcNfeFiltrar = portalRcNfeFiltrar;
 window.portalRcNfeMostrarMais = portalRcNfeMostrarMais;
+window.portalRcInvestDraftAutosave = portalRcInvestDraftAutosave;
+window.portalRcInvestAddTipo = portalRcInvestAddTipo;
+window.portalRcInvestEnviarEmail = portalRcInvestEnviarEmail;
+window.portalRcInvestLimpar = portalRcInvestLimpar;
 window.pvDebugLocalMaps = pvDebugLocalMaps;
 window.voltarHome = voltarHome;
 window.irHomeCanais = irHomeCanais;
@@ -24267,6 +24317,8 @@ async function portalRcEscolher(nome) {
 function portalRcRefreshSubActivo() {
   if (_portalRcSub === 'notas') portalRcMontarNfe();
   else if (_portalRcSub === 'divida') portalRcMontarDivida();
+  else if (_portalRcSub === 'clientes') portalRcPaintClientes();
+  else if (_portalRcSub === 'investimento') portalRcMontarInvestimento();
   else if (_portalRcSub === 'vendas-ano') portalRcPaintVendasAno();
   else portalRcPaintVendasMes();
 }
@@ -24276,6 +24328,8 @@ function portalRcShowSub(sub) {
   if (sub === 'vendas-ano' || sub === 'ano') id = 'vendas-ano';
   else if (sub === 'notas') id = 'notas';
   else if (sub === 'divida' || sub === 'dividas') id = 'divida';
+  else if (sub === 'clientes' || sub === 'lista') id = 'clientes';
+  else if (sub === 'investimento' || sub === 'invest') id = 'investimento';
   else if (sub === 'vendas' || sub === 'vendas-mes' || sub === 'mes') id = 'vendas-mes';
   _portalRcSub = id;
   const panes = {
@@ -24283,12 +24337,16 @@ function portalRcShowSub(sub) {
     'vendas-ano': 'portal-rc-pane-vendas-ano',
     notas: 'portal-rc-pane-notas',
     divida: 'portal-rc-pane-divida',
+    clientes: 'portal-rc-pane-clientes',
+    investimento: 'portal-rc-pane-investimento',
   };
   const tabs = {
     'vendas-mes': 'portal-rc-sub-vendas-mes',
     'vendas-ano': 'portal-rc-sub-vendas-ano',
     notas: 'portal-rc-sub-notas',
     divida: 'portal-rc-sub-divida',
+    clientes: 'portal-rc-sub-clientes',
+    investimento: 'portal-rc-sub-investimento',
   };
   Object.keys(panes).forEach(k => {
     const el = document.getElementById(panes[k]);
@@ -24549,6 +24607,267 @@ function portalRcPaintDivida() {
   if (tbl && all.length && typeof enableTableColFilters === 'function') {
     enableTableColFilters(tbl, { infoId: 'portal-rc-divida-info', total: all.length, infoBase: info ? info.innerHTML : '' });
     if (typeof enableTableSort === 'function') enableTableSort(tbl);
+  }
+}
+
+const PORTAL_RC_INVEST_TIPOS_LS = 'delta_portal_rc_invest_tipos_v1';
+const PORTAL_RC_INVEST_DRAFT_LS = 'delta_portal_rc_invest_draft_v1';
+let _portalRcInvestDraftTimer = null;
+let _portalRcClientesCache = [];
+
+function portalRcSapByCod() {
+  const byCod = new Map();
+  try {
+    const lista = typeof getListaClientesCompleta === 'function' ? getListaClientesCompleta() : [];
+    for (const cli of lista || []) {
+      const k = typeof normalizaCodSC === 'function'
+        ? normalizaCodSC(cli && cli.cod)
+        : String((cli && cli.cod) || '').replace(/^0+/, '');
+      if (k && k !== '0' && !byCod.has(k)) byCod.set(k, cli);
+    }
+  } catch (_) {}
+  return byCod;
+}
+
+function portalRcClientesEnriquecidos() {
+  const byCod = portalRcSapByCod();
+  if (typeof listaClientesDoRc === 'function') {
+    return listaClientesDoRc(_portalRcMapa, _portalRcActivo, byCod);
+  }
+  return [];
+}
+
+function portalRcPaintClientes() {
+  const host = document.getElementById('portal-rc-clientes-host');
+  const info = document.getElementById('portal-rc-clientes-info');
+  if (!host) return;
+  const rowsData = portalRcClientesEnriquecidos();
+  _portalRcClientesCache = rowsData;
+  if (info) {
+    info.textContent = rowsData.length
+      ? (rowsData.length + ' cliente' + (rowsData.length === 1 ? '' : 's') + ' no mapa de comissão.')
+      : 'Sem clientes no teu mapa de comissão.';
+  }
+  if (!rowsData.length) {
+    host.innerHTML = '<div style="color:var(--muted);font-size:13px;padding:24px 0;text-align:center;">Ainda sem clientes atribuídos a este RC.</div>';
+    return;
+  }
+  const fmtCnpj = (v) => (typeof fmtCnpjCadastro === 'function' ? fmtCnpjCadastro(v) : String(v || ''));
+  const rows = rowsData.map(c => `<tr style="border-bottom:1px solid var(--border);">
+      <td style="padding:8px 10px;font-size:12px;font-family:var(--font-mono);">${escHtml(c.cod || '—')}</td>
+      <td style="padding:8px 10px;font-size:12px;font-weight:500;">${escHtml(c.nome || '—')}</td>
+      <td style="padding:8px 10px;font-size:12px;font-family:var(--font-mono);">${escHtml(fmtCnpj(c.cnpj) || '—')}</td>
+    </tr>`).join('');
+  host.innerHTML = `<div class="table-wrap"><table class="data-table" id="portal-rc-clientes-table" style="width:100%;">
+      <thead><tr style="background:var(--surface2);">
+        <th>Cód. SAP</th><th>Nome</th><th>CNPJ</th>
+      </tr></thead>
+      <tbody>${rows}</tbody>
+    </table></div>`;
+  const tbl = document.getElementById('portal-rc-clientes-table');
+  if (tbl && typeof enableTableColFilters === 'function') {
+    enableTableColFilters(tbl, { infoId: 'portal-rc-clientes-info', total: rowsData.length, infoBase: info ? info.innerHTML : '' });
+    if (typeof enableTableSort === 'function') enableTableSort(tbl);
+  }
+}
+
+function portalRcInvestTiposExtra() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(PORTAL_RC_INVEST_TIPOS_LS) || '[]');
+    return Array.isArray(raw) ? raw : [];
+  } catch (_) { return []; }
+}
+
+function portalRcInvestTipos() {
+  return typeof normalizarTiposInvestimento === 'function'
+    ? normalizarTiposInvestimento(portalRcInvestTiposExtra())
+    : (typeof INVEST_TIPOS_SEED !== 'undefined' ? INVEST_TIPOS_SEED.slice() : []);
+}
+
+function portalRcInvestGuardarTiposExtra(lista) {
+  const seed = (typeof INVEST_TIPOS_SEED !== 'undefined' ? INVEST_TIPOS_SEED : []).map(s => String(s).toUpperCase());
+  const extra = [];
+  const seen = {};
+  (lista || []).forEach(n => {
+    const t = String(n || '').replace(/\s+/g, ' ').trim();
+    if (!t) return;
+    const k = t.toUpperCase();
+    if (seed.includes(k) || seen[k]) return;
+    seen[k] = 1;
+    extra.push(t);
+  });
+  try { localStorage.setItem(PORTAL_RC_INVEST_TIPOS_LS, JSON.stringify(extra)); } catch (_) {}
+}
+
+function portalRcInvestDraftKey() {
+  return PORTAL_RC_INVEST_DRAFT_LS + ':' + String(_portalRcActivo || '');
+}
+
+function portalRcInvestLerDraft() {
+  try {
+    return JSON.parse(localStorage.getItem(portalRcInvestDraftKey()) || 'null') || {};
+  } catch (_) { return {}; }
+}
+
+function portalRcInvestGravarDraft(draft) {
+  try { localStorage.setItem(portalRcInvestDraftKey(), JSON.stringify(draft || {})); } catch (_) {}
+}
+
+function portalRcInvestDraftAutosave() {
+  try { clearTimeout(_portalRcInvestDraftTimer); } catch (_) {}
+  _portalRcInvestDraftTimer = setTimeout(() => {
+    const draft = portalRcInvestLerForm();
+    portalRcInvestGravarDraft(draft);
+    portalRcInvestAtualizarPreview();
+  }, 900);
+  try { if (_portalRcInvestDraftTimer && typeof _portalRcInvestDraftTimer.unref === 'function') _portalRcInvestDraftTimer.unref(); } catch (_) {}
+  portalRcInvestAtualizarPreview();
+}
+
+function portalRcInvestLerForm() {
+  const selCli = document.getElementById('portal-rc-invest-cliente');
+  const selTipo = document.getElementById('portal-rc-invest-tipo');
+  const detalhe = document.getElementById('portal-rc-invest-detalhe');
+  const pagEl = document.querySelector('input[name="portal-rc-invest-pag"]:checked');
+  return {
+    cod: selCli ? String(selCli.value || '') : '',
+    tipo: selTipo ? String(selTipo.value || '') : '',
+    detalhe: detalhe ? String(detalhe.value || '') : '',
+    pagamento: pagEl ? String(pagEl.value || '') : 'Abatimento em Boleto',
+  };
+}
+
+function portalRcInvestClientePorCod(cod) {
+  const k = typeof normalizaCodSC === 'function' ? normalizaCodSC(cod) : String(cod || '').replace(/^0+/, '');
+  const lista = _portalRcClientesCache.length ? _portalRcClientesCache : portalRcClientesEnriquecidos();
+  return lista.find(c => (typeof normalizaCodSC === 'function' ? normalizaCodSC(c.cod) : c.cod) === k) || null;
+}
+
+function portalRcInvestAtualizarPreview() {
+  const prev = document.getElementById('portal-rc-invest-preview');
+  if (!prev) return;
+  const form = portalRcInvestLerForm();
+  const cli = portalRcInvestClientePorCod(form.cod);
+  const vend = cli && cli.vendedor ? cli.vendedor : '';
+  const vendEmail = (vend && typeof getEmailUtilizador === 'function') ? getEmailUtilizador(vend) : '';
+  prev.innerHTML = 'Para: <strong>carlos.castro@deltafoodsbrasil.com.br</strong>'
+    + (vendEmail
+      ? (' · CC: <strong>' + escHtml(vendEmail) + '</strong> (' + escHtml(vend) + ')')
+      : (vend ? (' · CC: <span style="color:#b45309;">sem email do comercial (' + escHtml(vend) + ')</span>') : ' · CC: —'));
+}
+
+function portalRcMontarInvestimento() {
+  _portalRcClientesCache = portalRcClientesEnriquecidos();
+  const selCli = document.getElementById('portal-rc-invest-cliente');
+  const selTipo = document.getElementById('portal-rc-invest-tipo');
+  if (selCli) {
+    const opts = ['<option value="">— Selecionar cliente —</option>'].concat(
+      _portalRcClientesCache.map(c => {
+        const label = (c.cod || '') + ' — ' + (c.nome || '—');
+        return `<option value="${escHtml(c.cod)}">${escHtml(label)}</option>`;
+      })
+    );
+    selCli.innerHTML = opts.join('');
+  }
+  if (selTipo) {
+    const tipos = portalRcInvestTipos();
+    selTipo.innerHTML = ['<option value="">— Selecionar tipo —</option>']
+      .concat(tipos.map(t => `<option value="${escHtml(t)}">${escHtml(t)}</option>`))
+      .join('');
+  }
+  const draft = portalRcInvestLerDraft();
+  if (selCli && draft.cod) selCli.value = draft.cod;
+  if (selTipo && draft.tipo) {
+    if (![...selTipo.options].some(o => o.value === draft.tipo)) {
+      const o = document.createElement('option');
+      o.value = draft.tipo;
+      o.textContent = draft.tipo;
+      selTipo.appendChild(o);
+    }
+    selTipo.value = draft.tipo;
+  }
+  const detalhe = document.getElementById('portal-rc-invest-detalhe');
+  if (detalhe) detalhe.value = draft.detalhe || '';
+  const pag = draft.pagamento || 'Abatimento em Boleto';
+  document.querySelectorAll('input[name="portal-rc-invest-pag"]').forEach(r => {
+    r.checked = r.value === pag;
+  });
+  portalRcInvestAtualizarPreview();
+}
+
+function portalRcInvestAddTipo() {
+  const input = document.getElementById('portal-rc-invest-tipo-novo');
+  const nome = input ? String(input.value || '').replace(/\s+/g, ' ').trim() : '';
+  if (!nome) {
+    if (typeof toast === 'function') toast('Escreve o nome do novo tipo.', 'warn');
+    return;
+  }
+  const all = portalRcInvestTipos().concat([nome]);
+  portalRcInvestGuardarTiposExtra(all);
+  if (input) input.value = '';
+  const selTipo = document.getElementById('portal-rc-invest-tipo');
+  const tipos = portalRcInvestTipos();
+  if (selTipo) {
+    selTipo.innerHTML = ['<option value="">— Selecionar tipo —</option>']
+      .concat(tipos.map(t => `<option value="${escHtml(t)}">${escHtml(t)}</option>`))
+      .join('');
+    selTipo.value = nome;
+  }
+  portalRcInvestDraftAutosave();
+  if (typeof toast === 'function') toast('Tipo adicionado ao drop-down.');
+}
+
+function portalRcInvestLimpar() {
+  const selCli = document.getElementById('portal-rc-invest-cliente');
+  const selTipo = document.getElementById('portal-rc-invest-tipo');
+  const detalhe = document.getElementById('portal-rc-invest-detalhe');
+  const novo = document.getElementById('portal-rc-invest-tipo-novo');
+  if (selCli) selCli.value = '';
+  if (selTipo) selTipo.value = '';
+  if (detalhe) detalhe.value = '';
+  if (novo) novo.value = '';
+  document.querySelectorAll('input[name="portal-rc-invest-pag"]').forEach((r, i) => { r.checked = i === 0; });
+  try { localStorage.removeItem(portalRcInvestDraftKey()); } catch (_) {}
+  portalRcInvestAtualizarPreview();
+}
+
+async function portalRcInvestEnviarEmail() {
+  const form = portalRcInvestLerForm();
+  const cli = portalRcInvestClientePorCod(form.cod);
+  const vend = cli && cli.vendedor ? cli.vendedor : '';
+  const vendEmail = (vend && typeof getEmailUtilizador === 'function') ? getEmailUtilizador(vend) : '';
+  const pedido = typeof montarPedidoInvestimentoRc === 'function'
+    ? montarPedidoInvestimentoRc({
+        rcNome: _portalRcActivo,
+        cod: form.cod,
+        clienteNome: cli && cli.nome,
+        cnpj: cli && (typeof fmtCnpjCadastro === 'function' ? fmtCnpjCadastro(cli.cnpj) : cli.cnpj),
+        tipo: form.tipo,
+        detalhe: form.detalhe,
+        pagamento: form.pagamento,
+        vendedor: vend,
+        vendedorEmail: vendEmail,
+        to: 'carlos.castro@deltafoodsbrasil.com.br',
+      })
+    : { ok: false, erros: ['Função em falta.'] };
+  if (!pedido.ok) {
+    if (typeof toast === 'function') toast(pedido.erros.join(' '), 'warn');
+    return;
+  }
+  portalRcInvestGravarDraft(form);
+  try {
+    await outlookAbrirEmailTexto({
+      to: pedido.to,
+      cc: pedido.cc,
+      subject: pedido.subject,
+      body: pedido.body,
+      draftName: 'Portal_RC_aprovacao_investimento.eml',
+      toastMsg: '📧 Outlook aberto com o pedido de aprovação.',
+      mailtoToastMsg: '📧 Email a abrir com o pedido de aprovação.',
+    });
+  } catch (e) {
+    console.error('portalRcInvestEnviarEmail', e);
+    if (typeof toast === 'function') toast('Erro ao abrir o email: ' + (e && e.message ? e.message : e), 'error');
   }
 }
 
@@ -49925,12 +50244,12 @@ window.addEventListener('DOMContentLoaded', async () => {
 });
 </script>
 <script>
-// v2026-12-02-portal-rc-div: Portal RC (vendas + NF por RC)
+// v2026-12-02-portal-rc-inv: Portal RC (vendas + NF por RC)
 (function registerSwSafe() {
   if (!('serviceWorker' in navigator)) return;
   var SW_URL = '/delta-foods-equipamentos-app/sw.js';
   var SW_SCOPE = '/delta-foods-equipamentos-app/';
-  var CACHE_KEEP = 'v2026-12-02-portal-rc-div';
+  var CACHE_KEEP = 'v2026-12-02-portal-rc-inv';
 
   function tryRegister() {
     try {

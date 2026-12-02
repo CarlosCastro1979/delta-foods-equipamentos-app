@@ -283,6 +283,142 @@
     return _nomesIguais(rcLoginCanonico(nomeLogin) || nomeLogin, rcAlvo);
   }
 
+  /**
+   * Clientes do mapa do RC enriquecidos com CNPJ/vendedor da lista SAP.
+   * listaSap: array de { cod, nome, cnpj, vendedor } ou Map cod→cli.
+   */
+  function listaClientesDoRc(mapa, nome, listaSap) {
+    var rc = rcDoMapa(mapa, nome);
+    var clientes = rc && Array.isArray(rc.clientes) ? rc.clientes : [];
+    var byCod = Object.create(null);
+    if (listaSap && typeof listaSap.get === 'function') {
+      listaSap.forEach(function (cli, k) {
+        var key = _normCod(k) || _normCod(cli && cli.cod);
+        if (key) byCod[key] = cli;
+      });
+    } else if (Array.isArray(listaSap)) {
+      for (var i = 0; i < listaSap.length; i++) {
+        var cli = listaSap[i];
+        var key = _normCod(cli && cli.cod);
+        if (key && !byCod[key]) byCod[key] = cli;
+      }
+    } else if (listaSap && typeof listaSap === 'object') {
+      Object.keys(listaSap).forEach(function (k) {
+        var key = _normCod(k);
+        if (key) byCod[key] = listaSap[k];
+      });
+    }
+    var out = [];
+    for (var j = 0; j < clientes.length; j++) {
+      var c = clientes[j] || {};
+      var cod = _normCod(c.cod);
+      if (!cod) continue;
+      var sap = byCod[cod] || null;
+      out.push({
+        cod: cod,
+        nome: (sap && sap.nome) || c.nome || '',
+        cnpj: (sap && (sap.cnpj || sap.Cnpj || sap.CNPJ)) || '',
+        vendedor: (sap && sap.vendedor) || '',
+      });
+    }
+    out.sort(function (a, b) {
+      return String(a.nome || '').localeCompare(String(b.nome || ''), 'pt')
+        || String(a.cod).localeCompare(String(b.cod));
+    });
+    return out;
+  }
+
+  var INVEST_TIPOS_SEED = [
+    'Produto degustação',
+    'Invs Trade',
+    'Campanha Equipa Comerciais',
+  ];
+
+  var INVEST_PAGAMENTO = [
+    'Abatimento em Boleto',
+    'Produto bonificado',
+  ];
+
+  function normalizarTiposInvestimento(extra) {
+    var seen = Object.create(null);
+    var out = [];
+    function add(nome) {
+      var n = String(nome || '').replace(/\s+/g, ' ').trim();
+      if (!n) return;
+      var k = n.toUpperCase();
+      if (seen[k]) return;
+      seen[k] = 1;
+      out.push(n);
+    }
+    INVEST_TIPOS_SEED.forEach(add);
+    (Array.isArray(extra) ? extra : []).forEach(add);
+    out.sort(function (a, b) { return a.localeCompare(b, 'pt'); });
+    return out;
+  }
+
+  /**
+   * Monta o pedido de email de aprovação de investimento.
+   * Para = Carlos; CC = comercial do cliente (se houver email).
+   */
+  function montarPedidoInvestimentoRc(opts) {
+    var o = opts || {};
+    var rc = String(o.rcNome || '').trim();
+    var cod = _normCod(o.cod);
+    var cliente = String(o.clienteNome || '').trim();
+    var cnpj = String(o.cnpj || '').trim();
+    var tipo = String(o.tipo || '').trim();
+    var detalhe = String(o.detalhe || '').trim();
+    var pagamento = String(o.pagamento || '').trim();
+    var vendedor = String(o.vendedor || '').trim();
+    var vendedorEmail = String(o.vendedorEmail || '').trim();
+    var to = String(o.to || 'carlos.castro@deltafoodsbrasil.com.br').trim();
+    var erros = [];
+    if (!cod) erros.push('Escolhe o cliente.');
+    if (!tipo) erros.push('Escolhe o tipo de investimento.');
+    if (!detalhe) erros.push('Escreve o que deve ser dado.');
+    if (!pagamento || INVEST_PAGAMENTO.indexOf(pagamento) < 0) {
+      erros.push('Escolhe a forma de pagamento.');
+    }
+    var subject = 'Aprovação de investimento — ' + (cliente || cod || 'cliente')
+      + (tipo ? (' — ' + tipo) : '');
+    var linhas = [
+      'Olá Carlos,',
+      '',
+      'Peço aprovação do seguinte investimento:',
+      '',
+      'RC: ' + (rc || '—'),
+      'Cliente: ' + (cod || '—') + (cliente ? (' — ' + cliente) : ''),
+      'CNPJ: ' + (cnpj || '—'),
+      'Comercial: ' + (vendedor || '—'),
+      'Tipo: ' + (tipo || '—'),
+      'Forma de pagamento: ' + (pagamento || '—'),
+      '',
+      'Pedido:',
+      detalhe || '—',
+      '',
+      'Obrigado.',
+    ];
+    var cc = [];
+    if (vendedorEmail) cc.push(vendedorEmail);
+    return {
+      ok: erros.length === 0,
+      erros: erros,
+      to: to,
+      cc: cc,
+      subject: subject,
+      body: linhas.join('\n'),
+      meta: {
+        rc: rc,
+        cod: cod,
+        cliente: cliente,
+        cnpj: cnpj,
+        tipo: tipo,
+        pagamento: pagamento,
+        vendedor: vendedor,
+      },
+    };
+  }
+
   var api = {
     RC_USERS: RC_USERS,
     isRcUser: isRcUser,
@@ -295,6 +431,11 @@
     temVendaRc: temVendaRc,
     quadroVendasRcAno: quadroVendasRcAno,
     filtrarDividasDoRc: filtrarDividasDoRc,
+    listaClientesDoRc: listaClientesDoRc,
+    INVEST_TIPOS_SEED: INVEST_TIPOS_SEED,
+    INVEST_PAGAMENTO: INVEST_PAGAMENTO,
+    normalizarTiposInvestimento: normalizarTiposInvestimento,
+    montarPedidoInvestimentoRc: montarPedidoInvestimentoRc,
     podeAcederPortalRc: podeAcederPortalRc,
     podeVerRc: podeVerRc,
     normNomeLoginRc: normNomeLogin,
@@ -311,7 +452,12 @@
   root.linhasVendasRcMes = linhasVendasRcMes;
   root.quadroVendasRcAno = quadroVendasRcAno;
   root.filtrarDividasDoRc = filtrarDividasDoRc;
+  root.listaClientesDoRc = listaClientesDoRc;
   root.temVendaRc = temVendaRc;
+  root.normalizarTiposInvestimento = normalizarTiposInvestimento;
+  root.montarPedidoInvestimentoRc = montarPedidoInvestimentoRc;
+  root.INVEST_TIPOS_SEED = INVEST_TIPOS_SEED;
+  root.INVEST_PAGAMENTO = INVEST_PAGAMENTO;
   root.notaPertenceAoRc = notaPertenceAoRc;
   root.podeVerRc = podeVerRc;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
