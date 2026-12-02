@@ -1,6 +1,6 @@
-// Service Worker v2026-12-01-nfe-6-meses — NF e PDF ficam 6 meses
+// Service Worker v2026-12-02-nfe-pdf-recarga — a carga grava o PDF em falta
 // Mantém-se registado (obrigatório para «Instalar aplicação» / PWA standalone).
-const CACHE = 'v2026-12-01-nfe-6-meses';
+const CACHE = 'v2026-12-02-nfe-pdf-recarga';
 
 self.addEventListener('install', e => {
   self.skipWaiting();
@@ -48,6 +48,6 @@ self.addEventListener('fetch', e => {
     );
     return;
   }
-  // Restante: rede sempre (sem pin de assets antigos)
-  e.respondWith(fetch(req));
+  // Restante: rede sempre, sem cache HTTP (o JS das NF não pode ficar na versão antiga)
+  e.respondWith(fetch(req, { cache: 'no-store' }));
 });
