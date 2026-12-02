@@ -360,6 +360,81 @@
    * Monta o pedido de email de aprovação de investimento.
    * Para = Carlos; CC = comercial do cliente (se houver email).
    */
+  function novoIdInvestimentoRc() {
+    return 'inv_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8);
+  }
+
+  function normalizarPedidoInvestimentoRc(raw) {
+    var o = raw && typeof raw === 'object' ? raw : {};
+    var valor = o.valor;
+    if (valor === '' || valor == null) valor = null;
+    else {
+      valor = Number(valor);
+      if (!Number.isFinite(valor)) valor = null;
+    }
+    var pago = o.pago === true || o.pago === 'pago' || o.pago === 'sim' || o.pago === 1;
+    return {
+      id: String(o.id || novoIdInvestimentoRc()),
+      rcNome: String(o.rcNome || '').trim(),
+      cod: _normCod(o.cod),
+      clienteNome: String(o.clienteNome || '').trim(),
+      cnpj: String(o.cnpj || '').trim(),
+      tipo: String(o.tipo || '').trim(),
+      detalhe: String(o.detalhe || '').trim(),
+      pagamento: String(o.pagamento || '').trim(),
+      vendedor: String(o.vendedor || '').trim(),
+      criadoEm: String(o.criadoEm || new Date().toISOString()),
+      criadoPor: String(o.criadoPor || '').trim(),
+      valor: valor,
+      pago: !!pago,
+      atualizadoEm: String(o.atualizadoEm || o.criadoEm || new Date().toISOString()),
+    };
+  }
+
+  function normalizarListaPedidosInvestimentoRc(raw) {
+    var arr = [];
+    if (Array.isArray(raw)) arr = raw;
+    else if (raw && Array.isArray(raw.pedidos)) arr = raw.pedidos;
+    var out = [];
+    for (var i = 0; i < arr.length; i++) out.push(normalizarPedidoInvestimentoRc(arr[i]));
+    out.sort(function (a, b) {
+      return String(b.criadoEm || '').localeCompare(String(a.criadoEm || ''));
+    });
+    return out;
+  }
+
+  function filtrarPedidosInvestimentoDoRc(pedidos, rcNome) {
+    var lista = normalizarListaPedidosInvestimentoRc(pedidos);
+    if (!rcNome) return lista;
+    return lista.filter(function (p) { return _nomesIguais(p.rcNome, rcNome); });
+  }
+
+  function resumoContaInvestimentoRc(pedidos) {
+    var lista = normalizarListaPedidosInvestimentoRc(pedidos);
+    var totalCents = 0;
+    var pagoCents = 0;
+    var abertoCents = 0;
+    var nPago = 0;
+    var nAberto = 0;
+    for (var i = 0; i < lista.length; i++) {
+      var v = lista[i].valor;
+      if (v == null || !Number.isFinite(Number(v))) continue;
+      var cents = Math.round(Number(v) * 100);
+      totalCents += cents;
+      if (lista[i].pago) { pagoCents += cents; nPago++; }
+      else { abertoCents += cents; nAberto++; }
+    }
+    return {
+      n: lista.length,
+      nComValor: nPago + nAberto,
+      nPago: nPago,
+      nAberto: nAberto,
+      total: totalCents / 100,
+      pago: pagoCents / 100,
+      aberto: abertoCents / 100,
+    };
+  }
+
   function montarPedidoInvestimentoRc(opts) {
     var o = opts || {};
     var rc = String(o.rcNome || '').trim();
@@ -436,6 +511,11 @@
     INVEST_PAGAMENTO: INVEST_PAGAMENTO,
     normalizarTiposInvestimento: normalizarTiposInvestimento,
     montarPedidoInvestimentoRc: montarPedidoInvestimentoRc,
+    novoIdInvestimentoRc: novoIdInvestimentoRc,
+    normalizarPedidoInvestimentoRc: normalizarPedidoInvestimentoRc,
+    normalizarListaPedidosInvestimentoRc: normalizarListaPedidosInvestimentoRc,
+    filtrarPedidosInvestimentoDoRc: filtrarPedidosInvestimentoDoRc,
+    resumoContaInvestimentoRc: resumoContaInvestimentoRc,
     podeAcederPortalRc: podeAcederPortalRc,
     podeVerRc: podeVerRc,
     normNomeLoginRc: normNomeLogin,
@@ -456,6 +536,10 @@
   root.temVendaRc = temVendaRc;
   root.normalizarTiposInvestimento = normalizarTiposInvestimento;
   root.montarPedidoInvestimentoRc = montarPedidoInvestimentoRc;
+  root.normalizarPedidoInvestimentoRc = normalizarPedidoInvestimentoRc;
+  root.normalizarListaPedidosInvestimentoRc = normalizarListaPedidosInvestimentoRc;
+  root.filtrarPedidosInvestimentoDoRc = filtrarPedidosInvestimentoDoRc;
+  root.resumoContaInvestimentoRc = resumoContaInvestimentoRc;
   root.INVEST_TIPOS_SEED = INVEST_TIPOS_SEED;
   root.INVEST_PAGAMENTO = INVEST_PAGAMENTO;
   root.notaPertenceAoRc = notaPertenceAoRc;

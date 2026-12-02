@@ -10,8 +10,8 @@ import { createRequire } from 'node:module';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
-const CACHE = 'v2026-12-02-portal-rc-inv';
-const CACHE_QS = '2026-12-02-portal-rc-inv';
+const CACHE = 'v2026-12-02-portal-rc-conta';
+const CACHE_QS = '2026-12-02-portal-rc-conta';
 
 const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
 const sw = fs.readFileSync(path.join(root, 'sw.js'), 'utf8');
@@ -33,6 +33,9 @@ assert.ok(html.includes('id="portal-rc-pane-divida"'), 'painel dívida');
 assert.ok(html.includes('id="portal-rc-pane-clientes"'), 'painel clientes');
 assert.ok(html.includes('id="portal-rc-pane-investimento"'), 'painel investimento');
 assert.ok(html.includes('portalRcInvestEnviarEmail'), 'envio email investimento');
+assert.ok(html.includes("portalRcInvestShowSub('conta')"), 'submenu conta corrente');
+assert.ok(html.includes('id="portal-rc-invest-tipo-novo-wrap"'), 'novo tipo só masters');
+assert.ok(html.includes('portal-rc-invest-tipo-novo-wrap" style="display:none'), 'novo tipo escondido por omissão');
 assert.ok(html.includes('id="home-portal-rc-title"'), 'título do cartão Portal RC');
 assert.ok(html.includes('id="portal-rc-titulo"'), 'título do painel Portal RC');
 assert.ok(html.includes("Portal RC — '"), 'nome do RC no título');
@@ -193,5 +196,17 @@ const pedidoMau = ctx.montarPedidoInvestimentoRc({
 });
 assert.equal(pedidoMau.ok, false);
 assert.ok(pedidoMau.erros.length >= 3);
+
+const pedidos = ctx.normalizarListaPedidosInvestimentoRc([
+  { id: 'a', rcNome: 'Jocinei Neves', cod: '123', tipo: 'Invs Trade', valor: 100, pago: false },
+  { id: 'b', rcNome: 'Jocinei Neves', cod: '456', tipo: 'Produto degustação', valor: 50, pago: true },
+  { id: 'c', rcNome: 'Ricardo Miranda', cod: '999', tipo: 'Invs Trade', valor: 20, pago: false },
+]);
+const doRc = ctx.filtrarPedidosInvestimentoDoRc(pedidos, 'Jocinei Neves');
+assert.equal(doRc.length, 2);
+const resumo = ctx.resumoContaInvestimentoRc(doRc);
+assert.equal(resumo.total, 150);
+assert.equal(resumo.pago, 50);
+assert.equal(resumo.aberto, 100);
 
 console.log('test-portal-rc: ok');

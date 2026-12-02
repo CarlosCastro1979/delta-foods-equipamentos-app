@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- dfb-build: v2026-12-02-portal-rc-inv Portal RC — clientes e aprovação de investimento -->
+<!-- dfb-build: v2026-12-02-portal-rc-conta Portal RC — conta corrente de investimentos -->
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
@@ -2214,10 +2214,10 @@ var _unused_placeholder = 1;
 </script>
 <script src="simulador-template.js"></script>
 <script src="pdf-lib.min.js"></script>
-<script src="nfe-emitidas.js?v=2026-12-02-portal-rc-inv"></script>
+<script src="nfe-emitidas.js?v=2026-12-02-portal-rc-conta"></script>
 <script src="comissao-rc-mapa.js"></script>
-<script src="comissao-rc.js?v=2026-12-02-portal-rc-inv"></script>
-<script src="portal-rc.js?v=2026-12-02-portal-rc-inv"></script>
+<script src="comissao-rc.js?v=2026-12-02-portal-rc-conta"></script>
+<script src="portal-rc.js?v=2026-12-02-portal-rc-conta"></script>
 <script src="premios-equipa.js?v=2026-11-24-total-pagar"></script>
 <script src="vendas-volume-familias.js"></script>
 <script src="validades-stock.js"></script>
@@ -2493,36 +2493,46 @@ var _unused_placeholder = 1;
         <div style="font-size:16px;font-weight:700;">Aprovação de investimento</div>
         <div style="font-size:12px;color:var(--muted);margin-top:2px;">Pedido por email para Carlos, com CC do comercial do cliente.</div>
       </div>
-      <div id="portal-rc-invest-form" style="max-width:640px;display:grid;gap:12px;">
-        <label style="font-size:12px;color:var(--muted);display:block;">Cliente
-          <select id="portal-rc-invest-cliente" class="form-input" style="width:100%;margin-top:4px;" onchange="portalRcInvestDraftAutosave()"></select>
-        </label>
-        <label style="font-size:12px;color:var(--muted);display:block;">Tipo de investimento
-          <select id="portal-rc-invest-tipo" class="form-input" style="width:100%;margin-top:4px;" onchange="portalRcInvestDraftAutosave()"></select>
-        </label>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;">
-          <label style="font-size:12px;color:var(--muted);flex:1;min-width:180px;display:block;">Novo tipo (fica no drop-down)
-            <input type="text" id="portal-rc-invest-tipo-novo" class="form-input" style="width:100%;margin-top:4px;" placeholder="Ex.: Material POS" maxlength="80">
+      <div class="sub-nav" style="margin-bottom:12px;">
+        <button type="button" class="sub-tab active" id="portal-rc-invest-sub-novo" onclick="portalRcInvestShowSub('novo')">Novo pedido</button>
+        <button type="button" class="sub-tab" id="portal-rc-invest-sub-conta" onclick="portalRcInvestShowSub('conta')">Conta corrente</button>
+      </div>
+      <div id="portal-rc-invest-pane-novo">
+        <div id="portal-rc-invest-form" style="max-width:640px;display:grid;gap:12px;">
+          <label style="font-size:12px;color:var(--muted);display:block;">Cliente
+            <select id="portal-rc-invest-cliente" class="form-input" style="width:100%;margin-top:4px;" onchange="portalRcInvestDraftAutosave()"></select>
           </label>
-          <button type="button" class="btn btn-secondary btn-sm" onclick="portalRcInvestAddTipo()">Adicionar tipo</button>
+          <label style="font-size:12px;color:var(--muted);display:block;">Tipo de investimento
+            <select id="portal-rc-invest-tipo" class="form-input" style="width:100%;margin-top:4px;" onchange="portalRcInvestDraftAutosave()"></select>
+          </label>
+          <div id="portal-rc-invest-tipo-novo-wrap" style="display:none;gap:8px;flex-wrap:wrap;align-items:flex-end;">
+            <label style="font-size:12px;color:var(--muted);flex:1;min-width:180px;display:block;">Novo tipo (fica no drop-down)
+              <input type="text" id="portal-rc-invest-tipo-novo" class="form-input" style="width:100%;margin-top:4px;" placeholder="Ex.: Material POS" maxlength="80">
+            </label>
+            <button type="button" class="btn btn-secondary btn-sm" onclick="portalRcInvestAddTipo()">Adicionar tipo</button>
+          </div>
+          <label style="font-size:12px;color:var(--muted);display:block;">O que deve ser dado
+            <textarea id="portal-rc-invest-detalhe" class="form-input" rows="4" style="width:100%;margin-top:4px;resize:vertical;" placeholder="Descreve o pedido…" oninput="portalRcInvestDraftAutosave()"></textarea>
+          </label>
+          <fieldset style="border:1px solid var(--border);border-radius:8px;padding:10px 12px;margin:0;">
+            <legend style="font-size:12px;color:var(--muted);padding:0 6px;">Forma de pagamento</legend>
+            <label style="display:flex;align-items:center;gap:8px;font-size:13px;margin:4px 0;">
+              <input type="radio" name="portal-rc-invest-pag" value="Abatimento em Boleto" checked onchange="portalRcInvestDraftAutosave()"> Abatimento em Boleto
+            </label>
+            <label style="display:flex;align-items:center;gap:8px;font-size:13px;margin:4px 0;">
+              <input type="radio" name="portal-rc-invest-pag" value="Produto bonificado" onchange="portalRcInvestDraftAutosave()"> Produto bonificado
+            </label>
+          </fieldset>
+          <div id="portal-rc-invest-preview" style="font-size:12px;color:var(--muted);line-height:1.45;"></div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button type="button" class="btn btn-primary" onclick="portalRcInvestEnviarEmail()">✉ Pedir aprovação por email</button>
+            <button type="button" class="btn btn-secondary btn-sm" onclick="portalRcInvestLimpar()">Limpar</button>
+          </div>
         </div>
-        <label style="font-size:12px;color:var(--muted);display:block;">O que deve ser dado
-          <textarea id="portal-rc-invest-detalhe" class="form-input" rows="4" style="width:100%;margin-top:4px;resize:vertical;" placeholder="Descreve o pedido…" oninput="portalRcInvestDraftAutosave()"></textarea>
-        </label>
-        <fieldset style="border:1px solid var(--border);border-radius:8px;padding:10px 12px;margin:0;">
-          <legend style="font-size:12px;color:var(--muted);padding:0 6px;">Forma de pagamento</legend>
-          <label style="display:flex;align-items:center;gap:8px;font-size:13px;margin:4px 0;">
-            <input type="radio" name="portal-rc-invest-pag" value="Abatimento em Boleto" checked onchange="portalRcInvestDraftAutosave()"> Abatimento em Boleto
-          </label>
-          <label style="display:flex;align-items:center;gap:8px;font-size:13px;margin:4px 0;">
-            <input type="radio" name="portal-rc-invest-pag" value="Produto bonificado" onchange="portalRcInvestDraftAutosave()"> Produto bonificado
-          </label>
-        </fieldset>
-        <div id="portal-rc-invest-preview" style="font-size:12px;color:var(--muted);line-height:1.45;"></div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;">
-          <button type="button" class="btn btn-primary" onclick="portalRcInvestEnviarEmail()">✉ Pedir aprovação por email</button>
-          <button type="button" class="btn btn-secondary btn-sm" onclick="portalRcInvestLimpar()">Limpar</button>
-        </div>
+      </div>
+      <div id="portal-rc-invest-pane-conta" style="display:none;">
+        <div id="portal-rc-invest-conta-info" style="font-size:12px;color:var(--muted);margin-bottom:10px;"></div>
+        <div id="portal-rc-invest-conta-host"><div style="color:var(--muted);font-size:13px;">A carregar…</div></div>
       </div>
     </div>
   </div>
@@ -24147,6 +24157,9 @@ window.portalRcInvestDraftAutosave = portalRcInvestDraftAutosave;
 window.portalRcInvestAddTipo = portalRcInvestAddTipo;
 window.portalRcInvestEnviarEmail = portalRcInvestEnviarEmail;
 window.portalRcInvestLimpar = portalRcInvestLimpar;
+window.portalRcInvestShowSub = portalRcInvestShowSub;
+window.portalRcInvestSetValor = portalRcInvestSetValor;
+window.portalRcInvestSetPago = portalRcInvestSetPago;
 window.pvDebugLocalMaps = pvDebugLocalMaps;
 window.voltarHome = voltarHome;
 window.irHomeCanais = irHomeCanais;
@@ -24612,8 +24625,14 @@ function portalRcPaintDivida() {
 
 const PORTAL_RC_INVEST_TIPOS_LS = 'delta_portal_rc_invest_tipos_v1';
 const PORTAL_RC_INVEST_DRAFT_LS = 'delta_portal_rc_invest_draft_v1';
+const PORTAL_RC_INVEST_PEDIDOS_LS = 'delta_portal_rc_invest_pedidos_v1';
+const PORTAL_RC_INVEST_PEDIDOS_SUPA_ID = 'portal_rc_investimentos';
 let _portalRcInvestDraftTimer = null;
+let _portalRcInvestValorTimers = {};
 let _portalRcClientesCache = [];
+let _portalRcInvestPedidos = [];
+let _portalRcInvestSub = 'novo';
+let _portalRcInvestSaveLock = false;
 
 function portalRcSapByCod() {
   const byCod = new Map();
@@ -24756,7 +24775,33 @@ function portalRcInvestAtualizarPreview() {
       : (vend ? (' · CC: <span style="color:#b45309;">sem email do comercial (' + escHtml(vend) + ')</span>') : ' · CC: —'));
 }
 
-function portalRcMontarInvestimento() {
+async function portalRcMontarInvestimento() {
+  const wrapNovo = document.getElementById('portal-rc-invest-tipo-novo-wrap');
+  if (wrapNovo) {
+    const master = typeof isAdmin === 'function' && isAdmin();
+    wrapNovo.style.display = master ? 'flex' : 'none';
+  }
+  _portalRcClientesCache = portalRcClientesEnriquecidos();
+  try { await portalRcInvestCarregarPedidos(); } catch (_) {}
+  portalRcInvestShowSub(_portalRcInvestSub || 'novo');
+}
+
+function portalRcInvestShowSub(sub) {
+  const id = sub === 'conta' ? 'conta' : 'novo';
+  _portalRcInvestSub = id;
+  const novo = document.getElementById('portal-rc-invest-pane-novo');
+  const conta = document.getElementById('portal-rc-invest-pane-conta');
+  const tabNovo = document.getElementById('portal-rc-invest-sub-novo');
+  const tabConta = document.getElementById('portal-rc-invest-sub-conta');
+  if (novo) novo.style.display = id === 'novo' ? '' : 'none';
+  if (conta) conta.style.display = id === 'conta' ? '' : 'none';
+  if (tabNovo) tabNovo.classList.toggle('active', id === 'novo');
+  if (tabConta) tabConta.classList.toggle('active', id === 'conta');
+  if (id === 'conta') portalRcInvestPaintConta();
+  else portalRcInvestPaintFormulario();
+}
+
+function portalRcInvestPaintFormulario() {
   _portalRcClientesCache = portalRcClientesEnriquecidos();
   const selCli = document.getElementById('portal-rc-invest-cliente');
   const selTipo = document.getElementById('portal-rc-invest-tipo');
@@ -24795,7 +24840,181 @@ function portalRcMontarInvestimento() {
   portalRcInvestAtualizarPreview();
 }
 
+async function portalRcInvestCarregarPedidos() {
+  let local = null;
+  try { local = JSON.parse(localStorage.getItem(PORTAL_RC_INVEST_PEDIDOS_LS) || 'null'); } catch (_) { local = null; }
+  let cloud = null;
+  try {
+    if (typeof LISTA_CLIENTES_SUPA_URL !== 'undefined' && typeof SUPA_KEY !== 'undefined') {
+      const res = await fetch(
+        LISTA_CLIENTES_SUPA_URL + '?id=eq.' + PORTAL_RC_INVEST_PEDIDOS_SUPA_ID + '&select=data,atualizado_em',
+        { headers: { apikey: SUPA_KEY, Authorization: 'Bearer ' + SUPA_KEY }, cache: 'no-store' }
+      );
+      if (res && res.ok) {
+        const rows = await res.json();
+        if (rows && rows[0] && rows[0].data) cloud = rows[0].data;
+      }
+    }
+  } catch (e) {
+    console.warn('portalRcInvestCarregarPedidos', e);
+  }
+  const pick = (cloud && (cloud.pedidos || cloud)) || local || { pedidos: [] };
+  _portalRcInvestPedidos = typeof normalizarListaPedidosInvestimentoRc === 'function'
+    ? normalizarListaPedidosInvestimentoRc(pick)
+    : [];
+  try {
+    localStorage.setItem(PORTAL_RC_INVEST_PEDIDOS_LS, JSON.stringify({
+      pedidos: _portalRcInvestPedidos,
+      atualizado_em: new Date().toISOString(),
+    }));
+  } catch (_) {}
+  return _portalRcInvestPedidos;
+}
+
+async function portalRcInvestGuardarPedidos() {
+  if (_portalRcInvestSaveLock) return;
+  _portalRcInvestSaveLock = true;
+  try {
+    const body = {
+      pedidos: typeof normalizarListaPedidosInvestimentoRc === 'function'
+        ? normalizarListaPedidosInvestimentoRc(_portalRcInvestPedidos)
+        : (_portalRcInvestPedidos || []),
+      atualizado_em: new Date().toISOString(),
+    };
+    _portalRcInvestPedidos = body.pedidos;
+    try { localStorage.setItem(PORTAL_RC_INVEST_PEDIDOS_LS, JSON.stringify(body)); } catch (_) {}
+    if (typeof LISTA_CLIENTES_SUPA_URL === 'undefined' || typeof SUPA_KEY === 'undefined') return;
+    const res = await fetch(LISTA_CLIENTES_SUPA_URL, {
+      method: 'POST',
+      headers: {
+        apikey: SUPA_KEY,
+        Authorization: 'Bearer ' + SUPA_KEY,
+        'Content-Type': 'application/json',
+        Prefer: 'resolution=merge-duplicates,return=minimal',
+      },
+      body: JSON.stringify({
+        id: PORTAL_RC_INVEST_PEDIDOS_SUPA_ID,
+        data: body,
+        atualizado_em: body.atualizado_em,
+      }),
+    });
+    if (!res || !res.ok) {
+      let detalhe = 'HTTP ' + (res && res.status);
+      try { detalhe += ' ' + String(await res.text()).slice(0, 120); } catch (_) {}
+      throw new Error(detalhe.trim());
+    }
+  } finally {
+    _portalRcInvestSaveLock = false;
+  }
+}
+
+function portalRcInvestPedidosDoRcActivo() {
+  return typeof filtrarPedidosInvestimentoDoRc === 'function'
+    ? filtrarPedidosInvestimentoDoRc(_portalRcInvestPedidos, _portalRcActivo)
+    : (_portalRcInvestPedidos || []).filter(p => p && p.rcNome === _portalRcActivo);
+}
+
+function portalRcInvestPaintConta() {
+  const host = document.getElementById('portal-rc-invest-conta-host');
+  const info = document.getElementById('portal-rc-invest-conta-info');
+  if (!host) return;
+  const lista = portalRcInvestPedidosDoRcActivo();
+  const resumo = typeof resumoContaInvestimentoRc === 'function'
+    ? resumoContaInvestimentoRc(lista)
+    : { n: lista.length, total: 0, pago: 0, aberto: 0 };
+  const fmt = (typeof formatBrl === 'function') ? formatBrl : portalRcFmtMoney;
+  const master = typeof isAdmin === 'function' && isAdmin();
+  if (info) {
+    info.innerHTML = `<b>${resumo.n}</b> pedido(s)`
+      + ` · Total ${fmt(resumo.total)}`
+      + ` · Pago ${fmt(resumo.pago)}`
+      + ` · Em aberto ${fmt(resumo.aberto)}`
+      + (master ? '' : ' · Valor e pago/não pago: só masters editam');
+  }
+  if (!lista.length) {
+    host.innerHTML = '<div style="color:var(--muted);font-size:13px;padding:24px 0;text-align:center;">Ainda sem pedidos gravados para este RC.</div>';
+    return;
+  }
+  const rows = lista.map(p => {
+    const data = p.criadoEm ? new Date(p.criadoEm) : null;
+    const dataTxt = (data && !isNaN(data.getTime())) ? data.toLocaleString('pt-BR') : '—';
+    const valorVal = p.valor == null ? '' : String(p.valor);
+    const valorCell = master
+      ? `<input type="number" step="0.01" inputmode="decimal" class="form-input" style="width:110px;padding:4px 6px;font-size:12px;text-align:right;" value="${escHtml(valorVal)}" oninput="portalRcInvestSetValor('${escHtml(p.id)}', this.value)">`
+      : escHtml(p.valor == null ? '—' : fmt(p.valor));
+    const pagoCell = master
+      ? `<select class="form-input" style="padding:4px 6px;font-size:12px;" onchange="portalRcInvestSetPago('${escHtml(p.id)}', this.value)">
+          <option value="nao"${p.pago ? '' : ' selected'}>Não pago</option>
+          <option value="pago"${p.pago ? ' selected' : ''}>Pago</option>
+        </select>`
+      : (p.pago ? '<span style="color:#166534;font-weight:600;">Pago</span>' : '<span style="color:#9a3412;font-weight:600;">Não pago</span>');
+    return `<tr style="border-bottom:1px solid var(--border);">
+      <td style="padding:8px 8px;font-size:12px;white-space:nowrap;">${escHtml(dataTxt)}</td>
+      <td style="padding:8px 8px;font-size:12px;font-family:var(--font-mono);">${escHtml(p.cod || '—')}</td>
+      <td style="padding:8px 8px;font-size:12px;">${escHtml(p.clienteNome || '—')}</td>
+      <td style="padding:8px 8px;font-size:12px;">${escHtml(p.tipo || '—')}</td>
+      <td style="padding:8px 8px;font-size:12px;max-width:220px;">${escHtml(p.detalhe || '—')}</td>
+      <td style="padding:8px 8px;font-size:12px;">${escHtml(p.pagamento || '—')}</td>
+      <td style="padding:8px 8px;font-size:12px;text-align:right;">${valorCell}</td>
+      <td style="padding:8px 8px;font-size:12px;">${pagoCell}</td>
+    </tr>`;
+  }).join('');
+  host.innerHTML = `<div class="table-wrap" style="overflow:auto;"><table class="data-table" style="width:100%;min-width:860px;">
+    <thead><tr style="background:var(--surface2);">
+      <th>Data</th><th>Cód.</th><th>Cliente</th><th>Tipo</th><th>Pedido</th><th>Pagamento</th><th>Valor</th><th>Estado</th>
+    </tr></thead>
+    <tbody>${rows}</tbody>
+  </table></div>`;
+}
+
+function portalRcInvestSetValor(id, raw) {
+  if (!(typeof isAdmin === 'function' && isAdmin())) return;
+  const pedido = (_portalRcInvestPedidos || []).find(p => p && p.id === id);
+  if (!pedido) return;
+  const txt = String(raw == null ? '' : raw).trim().replace(',', '.');
+  pedido.valor = txt === '' ? null : Number(txt);
+  if (pedido.valor != null && !Number.isFinite(pedido.valor)) pedido.valor = null;
+  pedido.atualizadoEm = new Date().toISOString();
+  try { clearTimeout(_portalRcInvestValorTimers[id]); } catch (_) {}
+  _portalRcInvestValorTimers[id] = setTimeout(async () => {
+    try {
+      await portalRcInvestGuardarPedidos();
+      if (typeof toast === 'function') toast('Guardado');
+      const info = document.getElementById('portal-rc-invest-conta-info');
+      if (info) {
+        const lista = portalRcInvestPedidosDoRcActivo();
+        const resumo = typeof resumoContaInvestimentoRc === 'function' ? resumoContaInvestimentoRc(lista) : null;
+        const fmt = (typeof formatBrl === 'function') ? formatBrl : portalRcFmtMoney;
+        if (resumo) {
+          info.innerHTML = `<b>${resumo.n}</b> pedido(s) · Total ${fmt(resumo.total)} · Pago ${fmt(resumo.pago)} · Em aberto ${fmt(resumo.aberto)}`;
+        }
+      }
+    } catch (e) {
+      if (typeof toast === 'function') toast('Erro ao guardar: ' + (e && e.message ? e.message : e), 'error');
+    }
+  }, 900);
+}
+
+async function portalRcInvestSetPago(id, raw) {
+  if (!(typeof isAdmin === 'function' && isAdmin())) return;
+  const pedido = (_portalRcInvestPedidos || []).find(p => p && p.id === id);
+  if (!pedido) return;
+  pedido.pago = String(raw || '') === 'pago';
+  pedido.atualizadoEm = new Date().toISOString();
+  try {
+    await portalRcInvestGuardarPedidos();
+    if (typeof toast === 'function') toast('Guardado');
+    portalRcInvestPaintConta();
+  } catch (e) {
+    if (typeof toast === 'function') toast('Erro ao guardar: ' + (e && e.message ? e.message : e), 'error');
+  }
+}
+
 function portalRcInvestAddTipo() {
+  if (!(typeof isAdmin === 'function' && isAdmin())) {
+    if (typeof toast === 'function') toast('Só masters podem criar tipos de investimento.', 'warn');
+    return;
+  }
   const input = document.getElementById('portal-rc-invest-tipo-novo');
   const nome = input ? String(input.value || '').replace(/\s+/g, ' ').trim() : '';
   if (!nome) {
@@ -24865,6 +25084,29 @@ async function portalRcInvestEnviarEmail() {
       toastMsg: '📧 Outlook aberto com o pedido de aprovação.',
       mailtoToastMsg: '📧 Email a abrir com o pedido de aprovação.',
     });
+    const registo = typeof normalizarPedidoInvestimentoRc === 'function'
+      ? normalizarPedidoInvestimentoRc({
+          rcNome: _portalRcActivo,
+          cod: form.cod,
+          clienteNome: cli && cli.nome,
+          cnpj: cli && (typeof fmtCnpjCadastro === 'function' ? fmtCnpjCadastro(cli.cnpj) : cli.cnpj),
+          tipo: form.tipo,
+          detalhe: form.detalhe,
+          pagamento: form.pagamento,
+          vendedor: vend,
+          criadoPor: typeof getUtilizadorAtual === 'function' ? getUtilizadorAtual() : '',
+          valor: null,
+          pago: false,
+        })
+      : null;
+    if (registo) {
+      _portalRcInvestPedidos = [registo].concat(_portalRcInvestPedidos || []);
+      try { await portalRcInvestGuardarPedidos(); } catch (eSave) {
+        console.warn('portalRcInvestGuardarPedidos', eSave);
+        if (typeof toast === 'function') toast('Email aberto, mas falhou gravar na conta corrente.', 'warn');
+      }
+    }
+    portalRcInvestLimpar();
   } catch (e) {
     console.error('portalRcInvestEnviarEmail', e);
     if (typeof toast === 'function') toast('Erro ao abrir o email: ' + (e && e.message ? e.message : e), 'error');
@@ -50244,12 +50486,12 @@ window.addEventListener('DOMContentLoaded', async () => {
 });
 </script>
 <script>
-// v2026-12-02-portal-rc-inv: Portal RC (vendas + NF por RC)
+// v2026-12-02-portal-rc-conta: Portal RC (vendas + NF por RC)
 (function registerSwSafe() {
   if (!('serviceWorker' in navigator)) return;
   var SW_URL = '/delta-foods-equipamentos-app/sw.js';
   var SW_SCOPE = '/delta-foods-equipamentos-app/';
-  var CACHE_KEEP = 'v2026-12-02-portal-rc-inv';
+  var CACHE_KEEP = 'v2026-12-02-portal-rc-conta';
 
   function tryRegister() {
     try {
