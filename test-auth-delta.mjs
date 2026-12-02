@@ -50,6 +50,7 @@ assert.equal(parsed.kind, 'otp');
 assert.equal(parsed.token, 'abcTOKEN123');
 assert.equal(parsed.type, 'magiclink');
 assert.equal(auth.extrairTokenDeLinkAuth('123456'), null);
+assert.ok(auth.traduzirErroAuth('email rate limit exceeded').indexOf('30–60') >= 0);
 
 const safe = 'https://nam12.safelinks.protection.outlook.com/?url='
   + encodeURIComponent(link)

@@ -145,6 +145,24 @@
     };
   }
 
+  /** Mensagens Auth do Supabase → português útil. */
+  function traduzirErroAuth(msg) {
+    var s = String(msg == null ? '' : msg).trim();
+    var low = s.toLowerCase();
+    if (!s) return 'Erro de autenticação.';
+    if (low.indexOf('rate limit') >= 0 || low.indexOf('over_email_send_rate_limit') >= 0) {
+      return 'Demasiados emails seguidos (limite do Supabase). Espera 30–60 minutos, ou usa o separador onde o link já abriu a app. Não peças mais links entretanto.';
+    }
+    if (low.indexOf('email not confirmed') >= 0) return 'Email ainda não confirmado.';
+    if (low.indexOf('invalid') >= 0 && low.indexOf('token') >= 0) {
+      return 'Link ou código inválido/expirado. Pede um email novo (só depois de passar o limite).';
+    }
+    if (low.indexOf('otp_expired') >= 0 || low.indexOf('expired') >= 0) {
+      return 'Link expirado. Pede um email novo quando o limite deixar.';
+    }
+    return s;
+  }
+
   /** URL da app para onde o magic link deve voltar (localhost ou Pages). */
   function authRedirectUrl() {
     try {
@@ -216,8 +234,8 @@
     var body = null;
     try { body = bodyText ? JSON.parse(bodyText) : null; } catch (_) {}
     if (!res.ok) {
-      var msg = (body && (body.msg || body.error_description || body.error)) || ('HTTP ' + res.status);
-      return { ok: false, erro: String(msg) };
+      var msg = (body && (body.msg || body.error_description || body.error || body.error_code)) || ('HTTP ' + res.status);
+      return { ok: false, erro: traduzirErroAuth(msg) };
     }
     return { ok: true, email: em, redirect: redirect };
   }
@@ -526,6 +544,7 @@
     limparSessaoAuth: limparSessaoAuth,
     accessTokenAuth: accessTokenAuth,
     sessaoAuthValida: sessaoAuthValida,
+    traduzirErroAuth: traduzirErroAuth,
     authRedirectUrl: authRedirectUrl,
     desembrulharSafeLinks: desembrulharSafeLinks,
     extrairTokenDeLinkAuth: extrairTokenDeLinkAuth,
