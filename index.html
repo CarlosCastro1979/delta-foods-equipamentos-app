@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- dfb-build: v2026-12-02-auth-fase1 Auth Fase 1 — email OTP toda a equipa -->
+<!-- dfb-build: v2026-12-02-auth-magiclink Auth Fase 1 — magic link + cola link -->
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
@@ -2214,11 +2214,11 @@ var _unused_placeholder = 1;
 </script>
 <script src="simulador-template.js"></script>
 <script src="pdf-lib.min.js"></script>
-<script src="nfe-emitidas.js?v=2026-12-02-auth-fase1"></script>
+<script src="nfe-emitidas.js?v=2026-12-02-auth-magiclink"></script>
 <script src="comissao-rc-mapa.js"></script>
-<script src="comissao-rc.js?v=2026-12-02-auth-fase1"></script>
-<script src="portal-rc.js?v=2026-12-02-auth-fase1"></script>
-<script src="auth-delta.js?v=2026-12-02-auth-fase1"></script>
+<script src="comissao-rc.js?v=2026-12-02-auth-magiclink"></script>
+<script src="portal-rc.js?v=2026-12-02-auth-magiclink"></script>
+<script src="auth-delta.js?v=2026-12-02-auth-magiclink"></script>
 <script src="premios-equipa.js?v=2026-11-24-total-pagar"></script>
 <script src="vendas-volume-familias.js"></script>
 <script src="validades-stock.js"></script>
@@ -2258,24 +2258,23 @@ var _unused_placeholder = 1;
   <div class="login-card">
     <div class="login-icon">👤</div>
     <h2 class="login-title" id="login-title">Entrar</h2>
-    <p class="login-desc" id="login-desc">Usa o teu email da equipa. Enviamos um código para confirmares que és tu (vendedores, financeiros, AT, RC e direcção).</p>
+    <p class="login-desc" id="login-desc">Usa o teu email da equipa. Enviamos um link de confirmação (vendedores, financeiros, AT, RC e direcção).</p>
     <div id="login-step-email">
       <label class="login-desc" style="display:block;margin-bottom:8px;">Email
         <input type="email" id="login-email" class="form-input login-select" placeholder="teu@email.com" autocomplete="username"
           style="margin-top:6px;text-align:left;font-size:14px;letter-spacing:normal;"
           onkeydown="if(event.key==='Enter'){event.preventDefault();loginEnviarCodigo();}">
       </label>
-      <button type="button" class="btn btn-primary login-btn" id="login-btn-enviar" onclick="loginEnviarCodigo()">Enviar código</button>
+      <button type="button" class="btn btn-primary login-btn" id="login-btn-enviar" onclick="loginEnviarCodigo()">Enviar link</button>
     </div>
     <div id="login-step-otp" style="display:none;">
-      <p class="login-desc" id="login-otp-hint" style="margin-bottom:8px;">Código enviado. Verifica o email.</p>
-      <input type="text" id="login-otp" class="form-input login-select" placeholder="Código do email" inputmode="numeric" autocomplete="one-time-code"
-        maxlength="8" style="text-align:center;font-size:20px;letter-spacing:6px;"
-        oninput="this.value=this.value.replace(/\D/g,'').slice(0,8)"
-        onkeydown="if(event.key==='Enter'){event.preventDefault();loginVerificarCodigo();}">
+      <p class="login-desc" id="login-otp-hint" style="margin-bottom:8px;">Email enviado. Abre o link no email <b>nesta app</b> (ou cola o link abaixo se o clique der erro).</p>
+      <textarea id="login-otp" class="form-input login-select" rows="3" placeholder="Cola aqui o link do email (ou o código, se vier)"
+        style="text-align:left;font-size:13px;letter-spacing:normal;resize:vertical;"
+        onkeydown="if(event.key==='Enter' && !event.shiftKey){event.preventDefault();loginVerificarCodigo();}"></textarea>
       <button type="button" class="btn btn-primary login-btn" id="login-btn-verificar" onclick="loginVerificarCodigo()">Confirmar e entrar</button>
       <button type="button" class="btn btn-secondary login-btn" style="margin-top:8px;" onclick="loginVoltarEmail()">Voltar / outro email</button>
-      <button type="button" class="btn btn-secondary login-btn" style="margin-top:8px;font-size:12px;" onclick="loginEnviarCodigo()">Reenviar código</button>
+      <button type="button" class="btn btn-secondary login-btn" style="margin-top:8px;font-size:12px;" onclick="loginEnviarCodigo()">Reenviar email</button>
     </div>
     <!-- Lista de nomes mantida (mapeamento email→nome); já não se escolhe à mão. -->
     <select id="login-select" class="form-input login-select" style="display:none;" aria-hidden="true" tabindex="-1">
@@ -40328,6 +40327,25 @@ function podeEditarContratoRegistado(vendedor) {
 }
 
 async function initLogin() {
+  // Magic link → a app abre com #access_token=… ; consumir antes de pedir login
+  try {
+    if (typeof consumirCallbackAuthUrl === 'function') {
+      const cb = consumirCallbackAuthUrl(location, UTILIZADOR_EMAILS);
+      if (cb && cb.ok) {
+        const nomeCb = loginResolverNomeDeEmail(cb.email);
+        if (nomeCb) {
+          confirmarLoginComNome(nomeCb);
+          atualizarHomeCanais();
+          return;
+        }
+      } else if (cb && cb.erro && cb.erro !== 'sem token na URL' && typeof toast === 'function') {
+        toast('Link de login: ' + cb.erro, 'error');
+      }
+    }
+  } catch (e) {
+    console.warn('consumirCallbackAuthUrl', e);
+  }
+
   // Sessão Auth expirada → tenta refresh antes de expulsar
   try {
     if (typeof lerSessaoAuth === 'function' && lerSessaoAuth() && typeof sessaoAuthValida === 'function' && !sessaoAuthValida()
@@ -40381,11 +40399,11 @@ function loginMostrarPasso(passo) {
   const title = document.getElementById('login-title');
   const desc = document.getElementById('login-desc');
   if (passo === 'otp') {
-    if (title) title.textContent = 'Código do email';
-    if (desc) desc.textContent = 'Introduz o código que enviámos. Vendedores, financeiros, AT, RC e direcção usam o mesmo fluxo.';
+    if (title) title.textContent = 'Confirmar email';
+    if (desc) desc.textContent = 'Abre o link do email nesta app, ou cola o link aqui. Se o email trouxer um código de 6–8 dígitos, também serve.';
   } else {
     if (title) title.textContent = 'Entrar';
-    if (desc) desc.textContent = 'Usa o teu email da equipa. Enviamos um código para confirmares que és tu (vendedores, financeiros, AT, RC e direcção).';
+    if (desc) desc.textContent = 'Usa o teu email da equipa. Enviamos um link de confirmação (vendedores, financeiros, AT, RC e direcção).';
   }
 }
 
@@ -40449,15 +40467,19 @@ async function loginEnviarCodigo() {
     }
     const r = await enviarOtpEmailAuth(email, UTILIZADOR_EMAILS);
     if (!r || !r.ok) {
-      loginShowErro((r && r.erro) || 'Não foi possível enviar o código.');
+      loginShowErro((r && r.erro) || 'Não foi possível enviar o email.');
       return;
     }
     const hint = document.getElementById('login-otp-hint');
-    if (hint) hint.textContent = 'Código enviado para ' + (r.email || email) + '. Verifica a caixa de entrada (e o spam).';
+    if (hint) {
+      hint.innerHTML = 'Email enviado para <b>' + escHtml(r.email || email) + '</b>. '
+        + 'Abre o <b>link</b> do email <b>nesta app</b>. '
+        + 'Se o clique der erro, copia o link e cola abaixo.';
+    }
     loginMostrarPasso('otp');
     const otp = document.getElementById('login-otp');
     if (otp) { otp.value = ''; otp.focus(); }
-    if (typeof toast === 'function') toast('Código enviado por email.');
+    if (typeof toast === 'function') toast('Email de login enviado. Abre o link nesta app.');
   } catch (e) {
     loginShowErro(e && e.message ? e.message : String(e));
   } finally {
@@ -40480,7 +40502,7 @@ async function loginVerificarCodigo() {
     }
     const r = await verificarOtpEmailAuth(email, code, UTILIZADOR_EMAILS);
     if (!r || !r.ok) {
-      loginShowErro((r && r.erro) || 'Código incorrecto ou expirado.');
+      loginShowErro((r && r.erro) || 'Link/código incorrecto ou expirado.');
       return;
     }
     const nome = loginResolverNomeDeEmail(r.email || email);
@@ -50144,12 +50166,12 @@ window.addEventListener('DOMContentLoaded', async () => {
 });
 </script>
 <script>
-// v2026-12-02-auth-fase1: Portal RC (vendas + NF por RC)
+// v2026-12-02-auth-magiclink: Portal RC (vendas + NF por RC)
 (function registerSwSafe() {
   if (!('serviceWorker' in navigator)) return;
   var SW_URL = '/delta-foods-equipamentos-app/sw.js';
   var SW_SCOPE = '/delta-foods-equipamentos-app/';
-  var CACHE_KEEP = 'v2026-12-02-auth-fase1';
+  var CACHE_KEEP = 'v2026-12-02-auth-magiclink';
 
   function tryRegister() {
     try {

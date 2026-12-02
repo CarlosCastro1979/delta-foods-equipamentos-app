@@ -145,9 +145,45 @@
     };
   }
 
+  /** URL da app para onde o magic link deve voltar (localhost ou Pages). */
+  function authRedirectUrl() {
+    try {
+      if (typeof location === 'undefined' || !location.href) return '';
+      var u = new URL(location.href);
+      u.hash = '';
+      u.searchParams.delete('error');
+      u.searchParams.delete('error_code');
+      u.searchParams.delete('error_description');
+      return u.toString();
+    } catch (_) {
+      return '';
+    }
+  }
+
+  function sessaoDeRespostaVerify(body, emailFallback) {
+    if (!body || !body.access_token) return null;
+    var expiresAt = body.expires_at;
+    if (!expiresAt && body.expires_in) {
+      expiresAt = Math.floor(Date.now() / 1000) + Number(body.expires_in);
+    }
+    var em = normEmailAuth(
+      emailFallback
+      || (body.user && body.user.email)
+      || ''
+    );
+    return {
+      access_token: body.access_token,
+      refresh_token: body.refresh_token || '',
+      expires_at: expiresAt || 0,
+      email: em,
+      user: body.user || null,
+      user_id: (body.user && body.user.id) || '',
+    };
+  }
+
   /**
-   * Envia OTP por email (Supabase Auth). Só allowlist.
-   * create_user:true — 1.ª vez cria o user Auth.
+   * Envia magic link / OTP por email (Supabase Auth). Só allowlist.
+   * O template por omissão do Supabase manda LINK, não código — a app trata os dois.
    */
   async function enviarOtpEmailAuth(email, emailsMap) {
     var em = normEmailAuth(email);
@@ -160,13 +196,19 @@
     try {
       localStorage.setItem(AUTH_EMAIL_LS, em);
     } catch (_) {}
-    var res = await fetch(authBaseUrl() + '/otp', {
+    var redirect = authRedirectUrl();
+    var url = authBaseUrl() + '/otp';
+    if (redirect) {
+      url += (url.indexOf('?') >= 0 ? '&' : '?') + 'redirect_to=' + encodeURIComponent(redirect);
+    }
+    var res = await fetch(url, {
       method: 'POST',
       headers: authApiHeaders(),
       body: JSON.stringify({
         email: em,
         create_user: true,
         data: { app: 'delta-foods-equipamentos' },
+        gotrue_meta_security: {},
       }),
     });
     var bodyText = '';
@@ -177,47 +219,201 @@
       var msg = (body && (body.msg || body.error_description || body.error)) || ('HTTP ' + res.status);
       return { ok: false, erro: String(msg) };
     }
-    return { ok: true, email: em };
+    return { ok: true, email: em, redirect: redirect };
   }
 
-  /** Confirma o código de 6–8 dígitos do email. */
-  async function verificarOtpEmailAuth(email, token, emailsMap) {
+  /** Extrai token/type de um magic link colado (URL completa ou query). */
+  function extrairTokenDeLinkAuth(raw) {
+    var txt = String(raw == null ? '' : raw).trim();
+    if (!txt) return null;
+    var candidate = txt;
+    if (!/^https?:\/\//i.test(candidate) && /token=/.test(candidate)) {
+      candidate = 'https://local.invalid/?' + candidate.replace(/^[^\?]*\?/, '');
+    }
+    if (!/^https?:\/\//i.test(candidate)) return null;
+    try {
+      var u = new URL(candidate);
+      var token = u.searchParams.get('token') || u.searchParams.get('token_hash') || '';
+      var type = u.searchParams.get('type') || 'magiclink';
+      if (!token && u.hash) {
+        var hp = new URLSearchParams(String(u.hash || '').replace(/^#/, ''));
+        token = hp.get('access_token') || '';
+        if (token) {
+          return {
+            kind: 'session_hash',
+            access_token: token,
+            refresh_token: hp.get('refresh_token') || '',
+            expires_in: hp.get('expires_in') || '',
+            expires_at: hp.get('expires_at') || '',
+            type: hp.get('type') || type,
+          };
+        }
+      }
+      if (!token) return null;
+      return { kind: 'otp', token: token, type: type };
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /**
+   * Confirma código (6–8 dígitos) OU magic link colado.
+   * O email do Supabase costuma trazer só o link — cola o link aqui se o clique der erro.
+   */
+  async function verificarOtpEmailAuth(email, tokenOrLink, emailsMap) {
     var em = normEmailAuth(email);
-    var code = String(token == null ? '' : token).trim();
-    if (!em) return { ok: false, erro: 'Email em falta.' };
-    if (!emailNaAllowlist(em, emailsMap)) {
-      return { ok: false, erro: 'Este email não está na lista da equipa Delta Foods.' };
+    var raw = String(tokenOrLink == null ? '' : tokenOrLink).trim();
+    if (!raw) return { ok: false, erro: 'Cola o link do email ou o código (se vier).' };
+
+    var fromLink = extrairTokenDeLinkAuth(raw);
+    if (fromLink && fromLink.kind === 'session_hash' && fromLink.access_token) {
+      var sessHash = {
+        access_token: fromLink.access_token,
+        refresh_token: fromLink.refresh_token || '',
+        expires_at: Number(fromLink.expires_at) || (
+          fromLink.expires_in
+            ? Math.floor(Date.now() / 1000) + Number(fromLink.expires_in)
+            : 0
+        ),
+        email: em,
+        user: null,
+        user_id: '',
+      };
+      if (em && emailsMap && !emailNaAllowlist(em, emailsMap)) {
+        return { ok: false, erro: 'Este email não está na lista da equipa Delta Foods.' };
+      }
+      gravarSessaoAuth(sessHash);
+      return { ok: true, session: sessHash, email: em };
     }
-    if (!/^\d{6,8}$/.test(code)) {
-      return { ok: false, erro: 'Introduz o código que recebeste no email (6 a 8 dígitos).' };
+
+    var bodyPayload = null;
+    if (fromLink && fromLink.kind === 'otp') {
+      bodyPayload = {
+        type: fromLink.type || 'magiclink',
+        token_hash: fromLink.token,
+      };
+    } else if (/^\d{6,8}$/.test(raw)) {
+      if (!em) return { ok: false, erro: 'Email em falta.' };
+      if (emailsMap && !emailNaAllowlist(em, emailsMap)) {
+        return { ok: false, erro: 'Este email não está na lista da equipa Delta Foods.' };
+      }
+      bodyPayload = { type: 'email', email: em, token: raw };
+    } else {
+      return {
+        ok: false,
+        erro: 'Cola o link completo do email (botão «Log in» / «Confirm») ou um código de 6–8 dígitos.',
+      };
     }
+
     var res = await fetch(authBaseUrl() + '/verify', {
       method: 'POST',
       headers: authApiHeaders(),
-      body: JSON.stringify({ type: 'email', email: em, token: code }),
+      body: JSON.stringify(bodyPayload),
     });
     var bodyText = '';
     try { bodyText = await res.text(); } catch (_) {}
     var body = null;
     try { body = bodyText ? JSON.parse(bodyText) : null; } catch (_) {}
     if (!res.ok || !body || !body.access_token) {
+      // Retry: alguns projectos querem `token` em vez de `token_hash`
+      if (fromLink && fromLink.kind === 'otp') {
+        var res2 = await fetch(authBaseUrl() + '/verify', {
+          method: 'POST',
+          headers: authApiHeaders(),
+          body: JSON.stringify({
+            type: fromLink.type || 'magiclink',
+            token: fromLink.token,
+            email: em || undefined,
+          }),
+        });
+        var t2 = '';
+        try { t2 = await res2.text(); } catch (_) {}
+        try { body = t2 ? JSON.parse(t2) : null; } catch (_) { body = null; }
+        if (res2.ok && body && body.access_token) {
+          var sess2 = sessaoDeRespostaVerify(body, em);
+          if (sess2 && emailsMap && sess2.email && !emailNaAllowlist(sess2.email, emailsMap)) {
+            limparSessaoAuth();
+            return { ok: false, erro: 'Este email não está na lista da equipa Delta Foods.' };
+          }
+          if (sess2) {
+            gravarSessaoAuth(sess2);
+            return { ok: true, session: sess2, email: sess2.email || em };
+          }
+        }
+      }
       var msg = (body && (body.msg || body.error_description || body.error)) || ('HTTP ' + res.status);
       return { ok: false, erro: String(msg) };
     }
-    var expiresAt = body.expires_at;
-    if (!expiresAt && body.expires_in) {
-      expiresAt = Math.floor(Date.now() / 1000) + Number(body.expires_in);
+    var sess = sessaoDeRespostaVerify(body, em);
+    if (!sess) return { ok: false, erro: 'Resposta Auth inválida.' };
+    if (emailsMap && sess.email && !emailNaAllowlist(sess.email, emailsMap)) {
+      limparSessaoAuth();
+      return { ok: false, erro: 'Este email não está na lista da equipa Delta Foods.' };
     }
-    var session = {
-      access_token: body.access_token,
-      refresh_token: body.refresh_token || '',
-      expires_at: expiresAt || 0,
-      email: em,
-      user: body.user || null,
-      user_id: (body.user && body.user.id) || '',
-    };
-    gravarSessaoAuth(session);
-    return { ok: true, session: session, email: em };
+    gravarSessaoAuth(sess);
+    return { ok: true, session: sess, email: sess.email || em };
+  }
+
+  /**
+   * Depois do clique no magic link, o Supabase redirecciona para a app com
+   * #access_token=… (ou ?code=). Consome e limpa a URL.
+   */
+  function consumirCallbackAuthUrl(loc, emailsMap) {
+    var L = loc || (typeof location !== 'undefined' ? location : null);
+    if (!L) return { ok: false, erro: 'sem location' };
+    var hash = String(L.hash || '').replace(/^#/, '');
+    var search = String(L.search || '').replace(/^\?/, '');
+    var params = new URLSearchParams(hash || search);
+    var err = params.get('error_description') || params.get('error');
+    if (err) {
+      return { ok: false, erro: decodeURIComponent(String(err).replace(/\+/g, ' ')) };
+    }
+    var access = params.get('access_token');
+    var refresh = params.get('refresh_token') || '';
+    var expiresIn = params.get('expires_in');
+    var expiresAt = params.get('expires_at');
+    if (access) {
+      var emailHint = '';
+      try {
+        emailHint = localStorage.getItem(AUTH_EMAIL_LS) || '';
+      } catch (_) {}
+      // Preferir email do JWT se existir
+      try {
+        var parts = String(access).split('.');
+        if (parts.length >= 2) {
+          var json = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+          while (json.length % 4) json += '=';
+          var payload = JSON.parse(
+            typeof atob === 'function'
+              ? atob(json)
+              : Buffer.from(json, 'base64').toString('utf8')
+          );
+          if (payload && payload.email) emailHint = payload.email;
+        }
+      } catch (_) {}
+      var em = normEmailAuth(emailHint);
+      if (emailsMap && em && !emailNaAllowlist(em, emailsMap)) {
+        return { ok: false, erro: 'Este email não está na lista da equipa Delta Foods.' };
+      }
+      var sess = {
+        access_token: access,
+        refresh_token: refresh,
+        expires_at: Number(expiresAt) || (
+          expiresIn ? Math.floor(Date.now() / 1000) + Number(expiresIn) : 0
+        ),
+        email: em,
+        user: null,
+        user_id: '',
+      };
+      gravarSessaoAuth(sess);
+      try {
+        if (typeof history !== 'undefined' && history.replaceState) {
+          history.replaceState(null, '', L.pathname + (L.search || ''));
+        }
+      } catch (_) {}
+      return { ok: true, session: sess, email: em };
+    }
+    return { ok: false, erro: 'sem token na URL' };
   }
 
   async function refrescarSessaoAuth() {
@@ -293,8 +489,11 @@
     limparSessaoAuth: limparSessaoAuth,
     accessTokenAuth: accessTokenAuth,
     sessaoAuthValida: sessaoAuthValida,
+    authRedirectUrl: authRedirectUrl,
+    extrairTokenDeLinkAuth: extrairTokenDeLinkAuth,
     enviarOtpEmailAuth: enviarOtpEmailAuth,
     verificarOtpEmailAuth: verificarOtpEmailAuth,
+    consumirCallbackAuthUrl: consumirCallbackAuthUrl,
     refrescarSessaoAuth: refrescarSessaoAuth,
     supaAuthHeaders: supaAuthHeaders,
     loginNomesDoDom: loginNomesDoDom,

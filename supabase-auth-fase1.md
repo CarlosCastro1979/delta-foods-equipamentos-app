@@ -9,8 +9,15 @@
 
 ## Checklist Supabase (dashboard)
 1. Authentication → Providers → **Email** ligado (já estava `email: true` no project).
-2. Authentication → Email Templates: OTP / Magic Link com remetente fiável.
-3. (Opcional) Desactivar «Confirm email» longo se usarem só OTP de 6–8 dígitos.
+2. Authentication → URL Configuration:
+   - **Site URL:** `https://carloscastro1979.github.io/delta-foods-equipamentos-app/`
+   - **Redirect URLs** (obrigatório para o clique no link funcionar):
+     - `http://127.0.0.1:8765/**`
+     - `http://localhost:8765/**`
+     - `https://carloscastro1979.github.io/delta-foods-equipamentos-app/**`
+3. O email por omissão do Supabase manda **magic link**, não um código de 6 dígitos.
+   - Na app: abrir o link **nesta janela** OU colar o link no campo de confirmação.
+   - (Opcional) Em Email Templates → Magic Link, acrescentar `{{ .Token }}` se quiseres também o código numérico.
 4. Não é preciso SQL para a Fase 1 nas tabelas: as policies `USING (true)` sem `TO anon` já cobrem o role `authenticated`.
 
 ## Emails a confirmar

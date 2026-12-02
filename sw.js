@@ -1,6 +1,6 @@
-// Service Worker v2026-12-02-auth-fase1 — Portal RC (vendas + NF por RC)
+// Service Worker v2026-12-02-auth-magiclink — Portal RC (vendas + NF por RC)
 // Mantém-se registado (obrigatório para «Instalar aplicação» / PWA standalone).
-const CACHE = 'v2026-12-02-auth-fase1';
+const CACHE = 'v2026-12-02-auth-magiclink';
 
 self.addEventListener('install', e => {
   self.skipWaiting();

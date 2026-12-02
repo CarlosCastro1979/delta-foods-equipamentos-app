@@ -13,11 +13,13 @@ const auth = require('./auth-delta.js');
 const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
 
 assert.ok(html.includes('auth-delta.js?v='), 'script auth-delta');
-assert.ok(html.includes('loginEnviarCodigo'), 'UI envia OTP');
-assert.ok(html.includes('loginVerificarCodigo'), 'UI verifica OTP');
+assert.ok(html.includes('loginEnviarCodigo'), 'UI envia OTP/link');
+assert.ok(html.includes('loginVerificarCodigo'), 'UI verifica OTP/link');
 assert.ok(html.includes('id="login-email"'), 'campo email login');
-assert.ok(html.includes('id="login-otp"'), 'campo OTP');
+assert.ok(html.includes('id="login-otp"'), 'campo OTP/link');
+assert.ok(html.includes('consumirCallbackAuthUrl'), 'consome magic link na URL');
 assert.ok(html.includes('authBearerToken'), 'bearer dinâmico');
+assert.ok(html.includes('Cola aqui o link'), 'placeholder cola link');
 
 const emails = {
   'CARLOS CASTRO': 'carlos.castro@deltafoodsbrasil.com.br',
@@ -41,6 +43,13 @@ assert.equal(auth.nomeLoginDeEmail('mesquitammc@gmail.com', emails, nomes), 'Ál
 assert.equal(auth.nomeLoginDeEmail('helcio.gregio@deltafoodsbrasil.com.br', emails, nomes), 'Hélcio Grégio');
 assert.equal(auth.nomeLoginDeEmail('carlos.castro@deltafoodsbrasil.com.br', emails, nomes), 'Carlos Castro');
 assert.equal(auth.nomeLoginDeEmail('christian.souza@deltafoodsbrasil.com.br', emails, nomes), 'Christian Souza');
+
+const link = 'https://qnscwppgljobelplgbkp.supabase.co/auth/v1/verify?token=abcTOKEN123&type=magiclink&redirect_to=http://127.0.0.1:8765/';
+const parsed = auth.extrairTokenDeLinkAuth(link);
+assert.equal(parsed.kind, 'otp');
+assert.equal(parsed.token, 'abcTOKEN123');
+assert.equal(parsed.type, 'magiclink');
+assert.equal(auth.extrairTokenDeLinkAuth('123456'), null);
 
 // RC + fin + vendedores presentes no HTML
 for (const em of [
