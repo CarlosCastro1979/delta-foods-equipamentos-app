@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- dfb-build: v2026-12-02-portal-rc-div Portal RC — vendas mês/ano, NF e dívida -->
+<!-- dfb-build: v2026-12-02-auth-ratelimit Auth Fase 1 — magic link + cola link -->
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
@@ -2214,10 +2214,11 @@ var _unused_placeholder = 1;
 </script>
 <script src="simulador-template.js"></script>
 <script src="pdf-lib.min.js"></script>
-<script src="nfe-emitidas.js?v=2026-12-02-portal-rc-div"></script>
+<script src="nfe-emitidas.js?v=2026-12-02-auth-ratelimit"></script>
 <script src="comissao-rc-mapa.js"></script>
-<script src="comissao-rc.js?v=2026-12-02-portal-rc-div"></script>
-<script src="portal-rc.js?v=2026-12-02-portal-rc-div"></script>
+<script src="comissao-rc.js?v=2026-12-02-auth-ratelimit"></script>
+<script src="portal-rc.js?v=2026-12-02-auth-ratelimit"></script>
+<script src="auth-delta.js?v=2026-12-02-auth-ratelimit"></script>
 <script src="premios-equipa.js?v=2026-11-24-total-pagar"></script>
 <script src="vendas-volume-familias.js"></script>
 <script src="validades-stock.js"></script>
@@ -2256,9 +2257,27 @@ var _unused_placeholder = 1;
 <div id="login-overlay" class="login-overlay" style="display:none">
   <div class="login-card">
     <div class="login-icon">👤</div>
-    <h2 class="login-title">Quem és tu?</h2>
-    <p class="login-desc">Seleciona o teu nome para continuar.</p>
-    <select id="login-select" class="form-input login-select">
+    <h2 class="login-title" id="login-title">Entrar</h2>
+    <p class="login-desc" id="login-desc">Usa o teu email da equipa. Enviamos um link de confirmação (vendedores, financeiros, AT, RC e direcção).</p>
+    <div id="login-step-email">
+      <label class="login-desc" style="display:block;margin-bottom:8px;">Email
+        <input type="email" id="login-email" class="form-input login-select" placeholder="teu@email.com" autocomplete="username"
+          style="margin-top:6px;text-align:left;font-size:14px;letter-spacing:normal;"
+          onkeydown="if(event.key==='Enter'){event.preventDefault();loginEnviarCodigo();}">
+      </label>
+      <button type="button" class="btn btn-primary login-btn" id="login-btn-enviar" onclick="loginEnviarCodigo()">Enviar link</button>
+    </div>
+    <div id="login-step-otp" style="display:none;">
+      <p class="login-desc" id="login-otp-hint" style="margin-bottom:8px;">Email enviado. Abre o link no email <b>nesta app</b> (ou cola o link abaixo se o clique der erro).</p>
+      <textarea id="login-otp" class="form-input login-select" rows="3" placeholder="Cola aqui o link do email (ou o código, se vier)"
+        style="text-align:left;font-size:13px;letter-spacing:normal;resize:vertical;"
+        onkeydown="if(event.key==='Enter' && !event.shiftKey){event.preventDefault();loginVerificarCodigo();}"></textarea>
+      <button type="button" class="btn btn-primary login-btn" id="login-btn-verificar" onclick="loginVerificarCodigo()">Confirmar e entrar</button>
+      <button type="button" class="btn btn-secondary login-btn" style="margin-top:8px;" onclick="loginVoltarEmail()">Voltar / outro email</button>
+      <button type="button" class="btn btn-secondary login-btn" style="margin-top:8px;font-size:12px;" onclick="loginEnviarCodigo()">Reenviar email</button>
+    </div>
+    <!-- Lista de nomes mantida (mapeamento email→nome); já não se escolhe à mão. -->
+    <select id="login-select" class="form-input login-select" style="display:none;" aria-hidden="true" tabindex="-1">
       <option value="">— Selecionar —</option>
       <optgroup label="Admin">
         <option value="Carlos Castro">Carlos Castro</option>
@@ -2297,7 +2316,6 @@ var _unused_placeholder = 1;
         <option value="Álvaro Mesquita">Álvaro Mesquita</option>
       </optgroup>
     </select>
-    <button class="btn btn-primary login-btn" onclick="if(typeof confirmarLogin==='function')confirmarLogin()">Entrar</button>
     <div id="login-erro" class="login-erro">Seleciona um nome para continuar.</div>
     <div id="pwa-install-login" class="pwa-install" aria-live="polite">
       <p class="pwa-install-title">Instalar como aplicação</p>
@@ -4963,19 +4981,35 @@ var _unused_placeholder = 1;
 <script>
 const SUPA_URL = 'https://qnscwppgljobelplgbkp.supabase.co/rest/v1/registos';
 const SUPA_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InFuc2N3cHBnbGpvYmVscGxnYmtwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzYxMDc3NzgsImV4cCI6MjA5MTY4Mzc3OH0.9ysq0ibsn3qDPHe5WYF-yyq9-vEKjc_hIn9BNKZccYY';
+/** Bearer: JWT Auth se a sessão existir; senão anon (Fase 1 — não partir cargas). */
+function authBearerToken() {
+  try {
+    if (typeof accessTokenAuth === 'function') {
+      const t = accessTokenAuth();
+      if (t) return t;
+    }
+  } catch (_) {}
+  return SUPA_KEY;
+}
+function buildSupaHeaders(extra) {
+  const base = (typeof supaAuthHeaders === 'function')
+    ? supaAuthHeaders({ 'Content-Type': 'application/json', Prefer: 'return=minimal' })
+    : { apikey: SUPA_KEY, Authorization: 'Bearer ' + SUPA_KEY, 'Content-Type': 'application/json', Prefer: 'return=minimal' };
+  return Object.assign({}, base, extra || {});
+}
+/** Compat: getters para o token actual (spread e HEADERS.Authorization actualizam-se). */
 const HEADERS = {
-  'apikey': SUPA_KEY,
-  'Authorization': 'Bearer ' + SUPA_KEY,
+  get apikey() { return SUPA_KEY; },
+  get Authorization() { return 'Bearer ' + authBearerToken(); },
   'Content-Type': 'application/json',
-  'Prefer': 'return=minimal'
+  Prefer: 'return=minimal',
 };
 /** GET limpos — Prefer:return=minimal no HEADERS global corrompe leituras/paginação. */
 function registosReadHeaders(extra) {
-  return {
-    apikey: SUPA_KEY,
-    Authorization: 'Bearer ' + SUPA_KEY,
-    ...(extra || {}),
-  };
+  const base = (typeof supaAuthHeaders === 'function')
+    ? supaAuthHeaders()
+    : { apikey: SUPA_KEY, Authorization: 'Bearer ' + SUPA_KEY };
+  return Object.assign({}, base, extra || {});
 }
 
 /** Evita ecrãs eternamente em «A ligar…» / «A ler…» quando fetch/IDB não resolve. */
@@ -38733,24 +38767,34 @@ window.marcarUserPinSessaoOk = marcarUserPinSessaoOk;
 window.limparUserPinSessao = limparUserPinSessao;
 
 const UTILIZADOR_EMAILS = {
+  // Direcção / masters
+  'CARLOS CASTRO':  'carlos.castro@deltafoodsbrasil.com.br',
+  'CHRISTIAN SOUZA': 'christian.souza@deltafoodsbrasil.com.br',
+  'ANDREA ALBUQUERQUE': 'andrea.albuquerque@deltafoodsbrasil.com.br',
+  'DANIELA KUCINSKI': 'daniela.kucinski@deltafoodsbrasil.com.br',
+  // Horeca
   'PAULO FONTES':   'paulo.fontes@deltafoodsbrasil.com.br',
   'DANIELA SANTOS': 'daniela.silva@deltafoodsbrasil.com.br',
   'HELIO GREGIO':   'helcio.gregio@deltafoodsbrasil.com.br',
   'HELCIO GREGIO':  'helcio.gregio@deltafoodsbrasil.com.br',
   'FILIPE NEVES':   'filipe.neves@deltafoodsbrasil.com.br',
-  'CARLOS CASTRO':  'carlos.castro@deltafoodsbrasil.com.br',
+  // Ecommerce / Varejo / Dist
   'MARCIO GORGA':   'marcio.gorga@deltafoodsbrasil.com.br',
   'DIOGO OLIVEIRA': 'diogo.oliveira@deltafoodsbrasil.com.br',
   'EDUARDO MADEIRA': 'eduardo.moreira@deltafoodsbrasil.com.br',
   'MASSIMO BOTTELLO': 'massimo.bottello@deltafoodsbrasil.com.br',
-  // Área Técnica (Fernando/Marcelo: emails razoáveis — ajustar se houver conta oficial)
+  // Área Técnica (Fernando/Marcelo: confirmar email oficial se mudar)
   'FERNANDO': 'fernando@deltafoodsbrasil.com.br',
   'RICARDO VICENTE SILVA': 'ricardo.vicentesilva@deltafoodsbrasil.com.br',
   'MARCELO': 'marcelo@deltafoodsbrasil.com.br',
-  // Área Financeira
-  'CHRISTIAN SOUZA': 'christian.souza@deltafoodsbrasil.com.br',
-  'ANDREA ALBUQUERQUE': 'andrea.albuquerque@deltafoodsbrasil.com.br',
-  'DANIELA KUCINSKI': 'daniela.kucinski@deltafoodsbrasil.com.br',
+  // Portal RC
+  'ALVARO MESQUITA': 'mesquitammc@gmail.com',
+  'EMANUEL VALLE': 'emanuelvalle@outlook.com',
+  'RICARDO MIRANDA': 'vendas@ricardomirandarepresentacoes.com',
+  'JACSON': 'essencerepresentacao@gmail.com',
+  'JOCINEI NEVES': 'representantegourmet@gmail.com',
+  'FABRICIO FERNANDES': 'fabricio.fernandes@hotmail.com.br',
+  'FABRICIO BERTASINI': 'frbrepresentacao@outlook.com',
 };
 
 function normNomeUtilizador(s) {
@@ -40282,14 +40326,103 @@ function podeEditarContratoRegistado(vendedor) {
   return typeof podeEditarRegisto === 'function' ? podeEditarRegisto(vendedor) : false;
 }
 
-function initLogin() {
+async function initLogin() {
+  // Magic link → a app abre com #access_token=… ; consumir antes de pedir login
+  try {
+    if (typeof consumirCallbackAuthUrl === 'function') {
+      const cb = consumirCallbackAuthUrl(location, UTILIZADOR_EMAILS);
+      if (cb && cb.ok) {
+        const nomeCb = loginResolverNomeDeEmail(cb.email);
+        if (nomeCb) {
+          confirmarLoginComNome(nomeCb);
+          atualizarHomeCanais();
+          return;
+        }
+      } else if (cb && cb.erro && cb.erro !== 'sem token na URL' && typeof toast === 'function') {
+        toast('Link de login: ' + cb.erro, 'error');
+      }
+    }
+  } catch (e) {
+    console.warn('consumirCallbackAuthUrl', e);
+  }
+
+  // Sessão Auth expirada → tenta refresh antes de expulsar
+  try {
+    if (typeof lerSessaoAuth === 'function' && lerSessaoAuth() && typeof sessaoAuthValida === 'function' && !sessaoAuthValida()
+        && typeof refrescarSessaoAuth === 'function') {
+      await refrescarSessaoAuth();
+    }
+  } catch (_) {}
+
+  const authOk = typeof sessaoAuthValida === 'function' ? sessaoAuthValida() : false;
   const nome = localStorage.getItem('dfb_utilizador');
-  if (nome) {
-    aplicarUtilizador(nome);
+  if (authOk && nome) {
+    const s = typeof lerSessaoAuth === 'function' ? lerSessaoAuth() : null;
+    const nomeEmail = loginResolverNomeDeEmail(s && s.email);
+    if (nomeEmail && normNomeUtilizador(nomeEmail) !== normNomeUtilizador(nome)) {
+      // Email da sessão não bate com o nome guardado → forçar novo login
+      try { localStorage.removeItem('dfb_utilizador'); } catch (_) {}
+      if (typeof limparSessaoAuth === 'function') limparSessaoAuth();
+      limparUserPinSessao();
+      mostrarLoginModal();
+    } else {
+      aplicarUtilizador(nomeEmail || nome);
+    }
   } else {
+    try { localStorage.removeItem('dfb_utilizador'); } catch (_) {}
+    if (!authOk && typeof limparSessaoAuth === 'function') {
+      /* mantém refresh_token se existir; limpar só se não houver sessão */
+    }
+    limparUserPinSessao();
     mostrarLoginModal();
   }
   atualizarHomeCanais();
+}
+
+function loginShowErro(msg) {
+  const err = document.getElementById('login-erro');
+  if (!err) return;
+  err.textContent = msg || 'Não foi possível entrar.';
+  err.style.display = 'block';
+}
+
+function loginHideErro() {
+  const err = document.getElementById('login-erro');
+  if (err) err.style.display = 'none';
+}
+
+function loginMostrarPasso(passo) {
+  const email = document.getElementById('login-step-email');
+  const otp = document.getElementById('login-step-otp');
+  if (email) email.style.display = passo === 'otp' ? 'none' : '';
+  if (otp) otp.style.display = passo === 'otp' ? '' : 'none';
+  const title = document.getElementById('login-title');
+  const desc = document.getElementById('login-desc');
+  if (passo === 'otp') {
+    if (title) title.textContent = 'Confirmar email';
+    if (desc) desc.textContent = 'Abre o link do email nesta app, ou cola o link aqui. Se o email trouxer um código de 6–8 dígitos, também serve.';
+  } else {
+    if (title) title.textContent = 'Entrar';
+    if (desc) desc.textContent = 'Usa o teu email da equipa. Enviamos um link de confirmação (vendedores, financeiros, AT, RC e direcção).';
+  }
+}
+
+function loginNomesLista() {
+  if (typeof loginNomesDoDom === 'function') return loginNomesDoDom(document);
+  const sel = document.getElementById('login-select');
+  if (!sel) return [];
+  return [...sel.options].map(o => String(o.value || '').trim()).filter(Boolean);
+}
+
+function loginResolverNomeDeEmail(email) {
+  if (typeof nomeLoginDeEmail === 'function') {
+    return nomeLoginDeEmail(email, UTILIZADOR_EMAILS, loginNomesLista()) || '';
+  }
+  const key = typeof resolveNomeUtilizador === 'function' ? resolveNomeUtilizador(email) : '';
+  if (!key) return '';
+  const nomes = loginNomesLista();
+  const hit = nomes.find(n => normNomeUtilizador(n) === key);
+  return hit || '';
 }
 
 function mostrarLoginModal() {
@@ -40302,31 +40435,130 @@ function mostrarLoginModal() {
   lo.style.opacity = '1';
   lo.style.pointerEvents = 'auto';
   lo.style.zIndex = '10050';
+  loginHideErro();
+  loginMostrarPasso('email');
   try {
-    // Esconder app principal atrás do overlay (PWA standalone)
-    const main = document.getElementById('app-main') || document.querySelector('.app-body') || document.getElementById('home-view');
-    if (main) { /* overlay fixed cobre tudo */ }
+    const saved = localStorage.getItem(typeof AUTH_EMAIL_LS === 'string' ? AUTH_EMAIL_LS : 'dfb_supa_auth_email_v1');
+    const em = document.getElementById('login-email');
+    if (em && saved && !em.value) em.value = saved;
   } catch (_) {}
+  setTimeout(() => {
+    try { document.getElementById('login-email')?.focus(); } catch (_) {}
+  }, 40);
 }
 
+function loginVoltarEmail() {
+  loginHideErro();
+  loginMostrarPasso('email');
+  const otp = document.getElementById('login-otp');
+  if (otp) otp.value = '';
+}
+
+async function loginEnviarCodigo() {
+  loginHideErro();
+  const emEl = document.getElementById('login-email');
+  const email = emEl ? emEl.value : '';
+  const btn = document.getElementById('login-btn-enviar');
+  if (btn) btn.disabled = true;
+  try {
+    if (typeof enviarOtpEmailAuth !== 'function') {
+      loginShowErro('Módulo Auth indisponível. Recarrega a página.');
+      return;
+    }
+    const r = await enviarOtpEmailAuth(email, UTILIZADOR_EMAILS);
+    if (!r || !r.ok) {
+      loginShowErro((r && r.erro) || 'Não foi possível enviar o email.');
+      return;
+    }
+    const hint = document.getElementById('login-otp-hint');
+    if (hint) {
+      hint.innerHTML = 'Email enviado para <b>' + escHtml(r.email || email) + '</b>. '
+        + 'Abre o <b>link</b> do email <b>nesta app</b>. '
+        + 'Se o clique der erro, copia o link e cola abaixo.';
+    }
+    loginMostrarPasso('otp');
+    const otp = document.getElementById('login-otp');
+    if (otp) { otp.value = ''; otp.focus(); }
+    if (typeof toast === 'function') toast('Email de login enviado. Abre o link nesta app.');
+  } catch (e) {
+    loginShowErro(e && e.message ? e.message : String(e));
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function loginVerificarCodigo() {
+  loginHideErro();
+  const emEl = document.getElementById('login-email');
+  const otpEl = document.getElementById('login-otp');
+  const email = emEl ? emEl.value : '';
+  const code = otpEl ? otpEl.value : '';
+  const btn = document.getElementById('login-btn-verificar');
+  if (btn) btn.disabled = true;
+  try {
+    if (typeof verificarOtpEmailAuth !== 'function') {
+      loginShowErro('Módulo Auth indisponível. Recarrega a página.');
+      return;
+    }
+    const r = await verificarOtpEmailAuth(email, code, UTILIZADOR_EMAILS);
+    if (!r || !r.ok) {
+      loginShowErro((r && r.erro) || 'Link/código incorrecto ou expirado.');
+      return;
+    }
+    const nome = loginResolverNomeDeEmail(r.email || email);
+    if (!nome) {
+      if (typeof limparSessaoAuth === 'function') limparSessaoAuth();
+      loginShowErro('Email validado, mas não há utilizador associado. Contacta a direcção.');
+      return;
+    }
+    const sel = document.getElementById('login-select');
+    if (sel) sel.value = nome;
+    confirmarLoginComNome(nome);
+  } catch (e) {
+    loginShowErro(e && e.message ? e.message : String(e));
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+/** Entrada só depois do email OTP (ou sessão Auth já válida). */
 function confirmarLogin() {
-  const sel = document.getElementById('login-select');
-  const nome = sel.value.trim();
-  if (!nome) {
-    document.getElementById('login-erro').style.display = 'block';
+  if (typeof sessaoAuthValida === 'function' && sessaoAuthValida()) {
+    const s = typeof lerSessaoAuth === 'function' ? lerSessaoAuth() : null;
+    const nome = loginResolverNomeDeEmail(s && s.email);
+    if (nome) {
+      confirmarLoginComNome(nome);
+      return;
+    }
+  }
+  loginShowErro('Confirma o teu email com o código antes de entrar.');
+  loginMostrarPasso('email');
+}
+
+function confirmarLoginComNome(nome) {
+  const n = String(nome || '').trim();
+  if (!n) {
+    loginShowErro('Utilizador em falta.');
     return;
   }
-  localStorage.setItem('dfb_utilizador', nome);
+  if (typeof sessaoAuthValida === 'function' && !sessaoAuthValida()) {
+    loginShowErro('Sessão Auth em falta. Pede um código novo.');
+    loginMostrarPasso('email');
+    return;
+  }
+  localStorage.setItem('dfb_utilizador', n);
   limparUserPinSessao(); // novo utilizador → PIN obrigatório na 1.ª área
-  aplicarUtilizador(nome);
+  aplicarUtilizador(n);
   const lo = document.getElementById('login-overlay');
-  lo.classList.remove('open');
-  lo.style.display = 'none';
+  if (lo) {
+    lo.classList.remove('open');
+    lo.style.display = 'none';
+  }
   voltarHome();
   atualizarHomeCanais();
   if (typeof tentarAbrirComissaoRcDeepLink === 'function') tentarAbrirComissaoRcDeepLink();
   /* RC: abre directo o portal (só tem Vendas + NF). */
-  if (typeof isRcUser === 'function' && isRcUser(nome) && !(typeof isAdmin === 'function' && isAdmin())) {
+  if (typeof isRcUser === 'function' && isRcUser(n) && !(typeof isAdmin === 'function' && isAdmin())) {
     setTimeout(function () {
       try { abrirPortalRcHome(); } catch (_) {}
     }, 40);
@@ -40399,6 +40631,7 @@ function logoutUtilizador() {
       try { localStorage.removeItem(k); } catch (_) {}
     });
   } catch (_) {}
+  try { if (typeof limparSessaoAuth === 'function') limparSessaoAuth(); } catch (_) {}
   limparUserPinSessao();
   _canalPinPendente = null;
   _portalRcActivo = '';
@@ -40419,6 +40652,10 @@ function logoutUtilizador() {
   mostrarLoginModal();
   const sel = document.getElementById('login-select');
   if (sel) sel.value = '';
+  const em = document.getElementById('login-email');
+  if (em) em.value = '';
+  const otp = document.getElementById('login-otp');
+  if (otp) otp.value = '';
   const err = document.getElementById('login-erro');
   if (err) err.style.display = 'none';
   const bar = document.getElementById('user-bar');
@@ -40432,7 +40669,6 @@ function logoutUtilizador() {
       history.replaceState(null, '', location.pathname + location.search);
     }
   } catch (_) {}
-  // Garantir foco visual no ecrã «Quem és tu?»
   try {
     const lo = document.getElementById('login-overlay');
     if (lo && typeof lo.scrollIntoView === 'function') lo.scrollIntoView({ block: 'start' });
@@ -40441,6 +40677,11 @@ function logoutUtilizador() {
 try { window.logoutUtilizador = logoutUtilizador; } catch (_) {}
 try { window.irHomeCanais = irHomeCanais; } catch (_) {}
 try { window.mostrarLoginModal = mostrarLoginModal; } catch (_) {}
+try { window.loginEnviarCodigo = loginEnviarCodigo; } catch (_) {}
+try { window.loginVerificarCodigo = loginVerificarCodigo; } catch (_) {}
+try { window.loginVoltarEmail = loginVoltarEmail; } catch (_) {}
+try { window.confirmarLogin = confirmarLogin; } catch (_) {}
+try { window.confirmarLoginComNome = confirmarLoginComNome; } catch (_) {}
 
 /** Clique/toque delegado — à prova de SW antigo / onclick engolido no tablet */
 (function bindMudarUtilizadorDelegado() {
@@ -49884,7 +50125,7 @@ async function exportATHistoricoExcel() {
 
 // ─── INIT ────────────────────────────────────────────
 window.addEventListener('DOMContentLoaded', async () => {
-  initLogin();
+  try { await initLogin(); } catch (e) { console.warn('initLogin', e); try { mostrarLoginModal(); } catch (_) {} }
   if (typeof pvAplicarMesInicial === 'function') pvAplicarMesInicial();
   voltarHome(); // abre na seleção de canais (+ Dados)
   if (typeof tentarAbrirComissaoRcDeepLink === 'function') tentarAbrirComissaoRcDeepLink();
@@ -49925,12 +50166,12 @@ window.addEventListener('DOMContentLoaded', async () => {
 });
 </script>
 <script>
-// v2026-12-02-portal-rc-div: Portal RC (vendas + NF por RC)
+// v2026-12-02-auth-ratelimit: Portal RC (vendas + NF por RC)
 (function registerSwSafe() {
   if (!('serviceWorker' in navigator)) return;
   var SW_URL = '/delta-foods-equipamentos-app/sw.js';
   var SW_SCOPE = '/delta-foods-equipamentos-app/';
-  var CACHE_KEEP = 'v2026-12-02-portal-rc-div';
+  var CACHE_KEEP = 'v2026-12-02-auth-ratelimit';
 
   function tryRegister() {
     try {

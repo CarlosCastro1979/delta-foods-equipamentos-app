@@ -9,11 +9,10 @@ import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
-const CACHE = 'v2026-11-16-outlook-anexo-eml';
 const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
 const sw = fs.readFileSync(path.join(root, 'sw.js'), 'utf8');
-
-assert.ok(sw.includes(CACHE), 'sw.js tem ' + CACHE);
+const CACHE = (sw.match(/const CACHE = '([^']+)'/) || [])[1] || '';
+assert.ok(CACHE, 'sw.js define CACHE');
 assert.ok(html.includes(CACHE), 'index.html tem ' + CACHE);
 assert.ok(sw.includes('network-first') || sw.includes('cache: \'no-store\'') || sw.includes('mode === \'navigate\''), 'SW network-first para navegação/index');
 assert.ok(
@@ -26,7 +25,7 @@ assert.ok(
   'botão Mudar chama logoutUtilizador'
 );
 assert.ok(!html.includes('onclick="irHomeCanais()" title="Voltar ao menu inicial">Mudar'), 'Mudar já não só volta à home');
-assert.ok(html.includes('Quem és tu?'), 'ecrã Quem és tu?');
+assert.ok(html.includes('id="login-email"') && html.includes('loginEnviarCodigo'), 'login por email OTP');
 assert.ok(/z-index:\s*10050/.test(html), 'login-overlay acima de tudo');
 assert.ok(html.includes('bindMudarUtilizadorDelegado') || html.includes('data-action="mudar-utilizador"'), 'listener delegado');
 assert.ok(/\.user-pill[\s\S]{0,400}pointer-events:\s*auto/.test(html), 'user-pill pointer-events auto');
@@ -84,7 +83,13 @@ const els = {
     scrollIntoView() {},
   },
   'login-select': { value: 'Daniela Santos' },
-  'login-erro': { style: { display: 'block' } },
+  'login-email': { value: 'daniela.silva@deltafoodsbrasil.com.br' },
+  'login-otp': { value: '' },
+  'login-step-email': { style: { display: '' } },
+  'login-step-otp': { style: { display: 'none' } },
+  'login-title': { textContent: 'Entrar' },
+  'login-desc': { textContent: '' },
+  'login-erro': { style: { display: 'block' }, textContent: '' },
   'user-bar': { style: { display: 'inline-flex' } },
   'home-user-name': { textContent: 'Daniela Santos' },
   'canal-pin-overlay': { style: { display: 'flex' }, classList: classListFactory() },
@@ -99,6 +104,7 @@ const listeners = [];
 const context = {
   console,
   window: { scrollTo() {} },
+  setTimeout(fn) { try { fn(); } catch (_) {} },
   location: { pathname: '/delta-foods-equipamentos-app/', search: '' },
   history: { replaceState() {} },
   Date,
@@ -123,6 +129,11 @@ const context = {
   clearSessionDataCaches() { clearSessionCalls++; },
   voltarHome() { voltarHomeCalls++; },
   atualizarHomeCanais() { atualizarHomeCalls++; },
+  limparSessaoAuth() { store.delete('dfb_supa_auth_session_v1'); },
+  _portalRcActivo: 'x',
+  _portalRcMapa: {},
+  _portalRcCodSet: {},
+  _portalRcGen: 0,
 };
 context.limparUserPinSessao = function limparUserPinSessao() {
   context._canalPinOk = null;
@@ -130,6 +141,8 @@ context.limparUserPinSessao = function limparUserPinSessao() {
   try { context.sessionStorage.removeItem(context.USER_PIN_SESSAO_KEY); } catch (_) {}
 };
 vm.createContext(context);
+vm.runInContext(extractFn(html, 'loginHideErro'), context);
+vm.runInContext(extractFn(html, 'loginMostrarPasso'), context);
 vm.runInContext(extractFn(html, 'mostrarLoginModal'), context);
 vm.runInContext(extractFn(html, 'logoutUtilizador'), context);
 vm.runInContext(extractFn(html, 'getUtilizadorAtual'), context);
@@ -143,7 +156,7 @@ assert.equal(context.getUtilizadorAtual(), 'Daniela Santos');
 context.logoutUtilizador();
 assert.equal(context.getUtilizadorAtual(), '', 'logout limpa dfb_utilizador');
 assert.equal(store.has('dfb_utilizador'), false, 'chave removida do localStorage');
-assert.equal(els['login-overlay'].style.display, 'flex', 'mostra overlay Quem és tu?');
+assert.equal(els['login-overlay'].style.display, 'flex', 'mostra overlay de login');
 assert.ok(els['login-overlay'].classList.contains('open'), 'classe open no overlay');
 assert.equal(els['login-overlay'].style.zIndex, '10050', 'z-index forçado');
 assert.equal(els['user-bar'].style.display, 'none', 'esconde barra utilizador');
