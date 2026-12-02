@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- dfb-build: v2026-12-02-contratos-cache-algo cache Contratos v4 + algo REAL -->
+<!-- dfb-build: v2026-12-02-lista-sap-tel-cpgt Lista SAP Telefone 1 + CPgt cadastro -->
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
@@ -2214,11 +2214,11 @@ var _unused_placeholder = 1;
 </script>
 <script src="simulador-template.js"></script>
 <script src="pdf-lib.min.js"></script>
-<script src="nfe-emitidas.js?v=2026-12-02-contratos-cache-algo"></script>
+<script src="nfe-emitidas.js?v=2026-12-02-lista-sap-tel-cpgt"></script>
 <script src="comissao-rc-mapa.js"></script>
-<script src="comissao-rc.js?v=2026-12-02-contratos-cache-algo"></script>
-<script src="portal-rc.js?v=2026-12-02-contratos-cache-algo"></script>
-<script src="auth-delta.js?v=2026-12-02-contratos-cache-algo"></script>
+<script src="comissao-rc.js?v=2026-12-02-lista-sap-tel-cpgt"></script>
+<script src="portal-rc.js?v=2026-12-02-lista-sap-tel-cpgt"></script>
+<script src="auth-delta.js?v=2026-12-02-lista-sap-tel-cpgt"></script>
 <script src="premios-equipa.js?v=2026-11-24-total-pagar"></script>
 <script src="vendas-volume-familias.js"></script>
 <script src="validades-stock.js"></script>
@@ -11750,9 +11750,17 @@ async function carregarListaSAP(event) {
   const iCidade = findH(/^(cid|cidade|localidade|municipio|local)\b/);
   const iUF     = findH(/^(uf|regiao|estado|rg)\b/);
   const iEmail  = findH(/e-?mail|mail|correo/);
-  const _telIdx = findAll(/tel|fone|celular|telefone|phone/);
-  const iTel1   = _telIdx[0] != null ? _telIdx[0] : -1;
-  const iTel2   = _telIdx[1] != null ? _telIdx[1] : -1;
+  // Preferir «Telefone 1» / «Telefone 2» do export SAP BR (última coluna da lista nova)
+  let iTel1 = findH(/^telefone\s*1$|^tel\.?\s*1$|^telefone$|^tel$/);
+  let iTel2 = findH(/^telefone\s*2$|^tel\.?\s*2$/);
+  if (iTel1 < 0 || iTel2 < 0) {
+    const _telIdx = findAll(/(^|[_\s])(tel|fone|celular|telefone|phone)\b/);
+    if (iTel1 < 0) iTel1 = _telIdx[0] != null ? _telIdx[0] : -1;
+    if (iTel2 < 0) {
+      const resto = _telIdx.filter(i => i !== iTel1);
+      iTel2 = resto[0] != null ? resto[0] : -1;
+    }
+  }
   const iIE     = findH(/inscr.*estad|^ie$|insc\.?\s*est|i\.?\s*e\.?$/);
   // Rota do vendedor (export SAP BR: coluna ZD)
   const iZD     = findH(/^zd$|^z\.?\s*d\.?$|zona\s*de\s*distrib|rota\s*(zd|sap)?$/);
@@ -11979,13 +11987,24 @@ function mesclarSapNoCadastro(cadOrig, sap, opts) {
   set('supl', sap.supl, 'Complemento');
   set('cidade', sap.cidade, 'Cidade');
   set('email', (sap.email || '').toLowerCase(), 'Email');
-  set('tel1', sap.tel1, 'Tel 1');
-  set('tel2', sap.tel2, 'Tel 2');
+  // Tel + CPgt: o SAP é fonte de verdade quando traz valor (mesmo em onlyEmpty —
+  // evita ficar com telefone vazio / prazo default errado após nova coluna no Excel).
+  const setSapGanha = (k, v, label) => {
+    if (v == null) return;
+    const nv = String(v).trim();
+    if (nv === '') return;
+    const atual = String(cad[k] == null ? '' : cad[k]).trim();
+    const cod = (s) => String(s || '').trim().split(/\s+/)[0].toUpperCase();
+    const same = (k === 'pagto') ? (cod(atual) === cod(nv)) : (atual === nv);
+    if (!same) { cad[k] = nv; campos.push(label || k); }
+  };
+  setSapGanha('tel1', sap.tel1, 'Tel 1');
+  setSapGanha('tel2', sap.tel2, 'Tel 2');
   set('ie', sap.ie, 'IE');
   set('canal', pgCanalFromSap(sap.canal), 'Canal');
   set('vendedor', pgVendedorSapFromNome(sap.vendedor), 'Vendedor');
   set('regiao', pgRegiaoFromCep(sap.cep), 'Região');
-  set('pagto', sap.pagto, 'Cond. Pagamento');
+  setSapGanha('pagto', sap.pagto, 'Cond. Pagamento');
   return { cad, changed: campos.length > 0, campos };
 }
 
@@ -44860,14 +44879,20 @@ const PRAZOS_PAGAMENTO = {
   BRD5: '60 DIAS', BRD6: '90 DIAS', BRD7: '120 DIAS', BRD9: '14/21/28',
   BRE1: '30/60/90', BRE2: '60/90', BRE3: '60/90/120',
   BR30: '30 DIAS', BR45: '45 DIAS', BR60: '60 DIAS', BR90: '90 DIAS', BR120: '120 DIAS',
+  // Códigos frequentes no export Lista SAP (coluna CPgt)
+  '01AT': 'À vista',
+  '00GN': 'Grupo Nabeiro', '04GN': 'Grupo Nabeiro', '05GN': 'Grupo Nabeiro',
+  '08GN': 'Grupo Nabeiro', '14GN': 'Grupo Nabeiro', '26GN': 'Grupo Nabeiro',
+  '59GN': 'Grupo Nabeiro', '64GN': 'Grupo Nabeiro', '66GN': 'Grupo Nabeiro',
+  '72GN': 'Grupo Nabeiro', '115N': 'Grupo Nabeiro',
 };
 
 const PRAZOS_POR_CANAL = {
-  '00': ['BR00', 'BR30', 'BR45', 'BR60', 'BR90', 'BR120'],
-  '01': ['BR00', 'BR30', 'BR45', 'BR60', 'BR90', 'BR120'],
-  '03': ['BR00', 'BRD1', 'BRD2', 'BRD3', 'BRD4', 'BRD9', 'BRE1'],
-  '04': ['BR00', 'BRD1', 'BRD2', 'BRD3', 'BRD4', 'BRD9', 'BRE1'],
-  '13': ['BR00', 'BRD3', 'BRD4', 'BRD5', 'BRD6', 'BRD7', 'BRE1', 'BRE2', 'BRE3'],
+  '00': ['BR00', 'BR30', 'BR45', 'BR60', 'BR90', 'BR120', '01AT'],
+  '01': ['BR00', 'BR30', 'BR45', 'BR60', 'BR90', 'BR120', 'BRD1', 'BRD2', 'BRD3', 'BRD4', 'BRD5', 'BRD7', '01AT'],
+  '03': ['BR00', 'BRD1', 'BRD2', 'BRD3', 'BRD4', 'BRD9', 'BRE1', '01AT'],
+  '04': ['BR00', 'BRD1', 'BRD2', 'BRD3', 'BRD4', 'BRD5', 'BRD9', 'BRE1', '01AT'],
+  '13': ['BR00', 'BRD3', 'BRD4', 'BRD5', 'BRD6', 'BRD7', 'BRE1', 'BRE2', 'BRE3', '01AT'],
 };
 
 const PRAZO_PAGTO_LEGACY = {
@@ -44875,8 +44900,16 @@ const PRAZO_PAGTO_LEGACY = {
   BR42: 'BRD4', BRZ2: 'BRE1', BRZ3: 'BRE1',
 };
 
+function prazoPagtoCode(pagto) {
+  return String(pagto == null ? '' : pagto).trim().split(/\s+/)[0].toUpperCase();
+}
+
 function prazoPagtoLabel(code) {
-  return `${code} - ${PRAZOS_PAGAMENTO[code] || code}`;
+  const c = prazoPagtoCode(code);
+  if (!c) return '';
+  if (PRAZOS_PAGAMENTO[c]) return `${c} - ${PRAZOS_PAGAMENTO[c]}`;
+  if (/GN$/i.test(c) || /N$/i.test(c)) return `${c} - Grupo Nabeiro`;
+  return `${c} - ${c}`;
 }
 
 function prosCanalCodFromSelect(val) {
@@ -44950,24 +44983,28 @@ function prosDefaultPagtoForCanal(canalCod) {
 function prosResolvePagtoForCanal(savedPagto, canalCod) {
   const codes = PRAZOS_POR_CANAL[canalCod] || PRAZOS_POR_CANAL['04'];
   if (!savedPagto) return prosDefaultPagtoForCanal(canalCod);
-  const savedCode = String(savedPagto).trim().split(/\s+/)[0];
+  const savedCode = prazoPagtoCode(savedPagto);
+  if (!savedCode) return prosDefaultPagtoForCanal(canalCod);
   if (codes.includes(savedCode)) return prazoPagtoLabel(savedCode);
   const mapped = PRAZO_PAGTO_LEGACY[savedCode];
-  if (mapped && codes.includes(mapped)) return prazoPagtoLabel(mapped);
-  return prosDefaultPagtoForCanal(canalCod);
+  if (mapped) return prazoPagtoLabel(mapped);
+  // CPgt do SAP (ex.: 01AT, BRD1 noutro canal) — nunca substituir pelo default do canal
+  return prazoPagtoLabel(savedCode);
 }
 
 function prosRefreshPagtoDropdown(canalCod, selectedPagto) {
   const sel = document.getElementById('pg-pagto');
   if (!sel) return;
-  const codes = PRAZOS_POR_CANAL[canalCod] || PRAZOS_POR_CANAL['04'];
+  const codes = (PRAZOS_POR_CANAL[canalCod] || PRAZOS_POR_CANAL['04']).slice();
   const pick = prosResolvePagtoForCanal(selectedPagto, canalCod);
+  const pickCode = prazoPagtoCode(pick);
+  if (pickCode && codes.indexOf(pickCode) < 0) codes.push(pickCode);
   sel.innerHTML = codes.map(c => {
     const label = prazoPagtoLabel(c);
     return `<option value="${label}">${label}</option>`;
   }).join('');
   for (const opt of sel.options) {
-    if (opt.value === pick) { sel.value = pick; return; }
+    if (opt.value === pick || prazoPagtoCode(opt.value) === pickCode) { sel.value = opt.value; return; }
   }
   if (sel.options.length) sel.selectedIndex = 0;
 }
@@ -46586,14 +46623,16 @@ function mc00Get(id) { return (document.getElementById(id)?.value || '').trim();
 function mc00RefreshPagtoDropdown(canalCod, selectedPagto) {
   const sel = document.getElementById('mc00-prazo');
   if (!sel) return;
-  const codes = PRAZOS_POR_CANAL[canalCod] || PRAZOS_POR_CANAL['04'];
+  const codes = (PRAZOS_POR_CANAL[canalCod] || PRAZOS_POR_CANAL['04']).slice();
   const pick = prosResolvePagtoForCanal(selectedPagto, canalCod);
+  const pickCode = prazoPagtoCode(pick);
+  if (pickCode && codes.indexOf(pickCode) < 0) codes.push(pickCode);
   sel.innerHTML = codes.map(c => {
     const label = prazoPagtoLabel(c);
     return `<option value="${label}">${label}</option>`;
   }).join('');
   for (const opt of sel.options) {
-    if (opt.value === pick) { sel.value = pick; return; }
+    if (opt.value === pick || prazoPagtoCode(opt.value) === pickCode) { sel.value = opt.value; return; }
   }
   if (sel.options.length) sel.selectedIndex = 0;
 }
@@ -47466,6 +47505,9 @@ async function preencherFichaCadastro(r) {
   if (!cad.tel2) cad.tel2 = sap.tel2 || '';
   if (!cad.ie) cad.ie = sap.ie || '';
   if (!cad.canal) cad.canal = pgCanalFromSap(sap.canal);
+  // CPgt da Lista SAP → Cond. Pagamento (antes ficava o default do canal)
+  if (sap.pagto && String(sap.pagto).trim()) cad.pagto = String(sap.pagto).trim();
+  else if (!cad.pagto) cad.pagto = '';
   if (!cad.regiao) cad.regiao = pgRegiaoFromCep(cad.cep || r.cep || sap.cep);
   if (!cad.regiao && sap.uf) {
     const _sel = document.getElementById('pg-regiao');
@@ -51267,12 +51309,12 @@ window.addEventListener('DOMContentLoaded', async () => {
 });
 </script>
 <script>
-// v2026-12-02-contratos-cache-algo: Portal RC + Auth RLS
+// v2026-12-02-lista-sap-tel-cpgt: Portal RC + Auth RLS
 (function registerSwSafe() {
   if (!('serviceWorker' in navigator)) return;
   var SW_URL = '/delta-foods-equipamentos-app/sw.js';
   var SW_SCOPE = '/delta-foods-equipamentos-app/';
-  var CACHE_KEEP = 'v2026-12-02-contratos-cache-algo';
+  var CACHE_KEEP = 'v2026-12-02-lista-sap-tel-cpgt';
 
   function tryRegister() {
     try {
