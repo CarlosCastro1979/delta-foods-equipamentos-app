@@ -1,0 +1,150 @@
+/**
+ * Portal RC — login privado, vendas mês/ano (só ≠0), NF e dívida dos clientes do mapa.
+ */
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import vm from 'node:vm';
+import { fileURLToPath } from 'node:url';
+import { createRequire } from 'node:module';
+
+const root = path.dirname(fileURLToPath(import.meta.url));
+const require = createRequire(import.meta.url);
+const CACHE = 'v2026-12-02-portal-rc-div';
+const CACHE_QS = '2026-12-02-portal-rc-div';
+
+const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+const sw = fs.readFileSync(path.join(root, 'sw.js'), 'utf8');
+
+assert.ok(html.includes(CACHE), 'index cache bump portal-rc');
+assert.ok(sw.includes(CACHE), 'sw cache bump portal-rc');
+assert.ok(html.includes('portal-rc.js?v=' + CACHE_QS), 'script portal-rc');
+assert.ok(html.includes('optgroup label="RC"') || html.includes('label="RC"'), 'login tem grupo RC');
+assert.ok(html.includes('id="home-portal-rc-card"'), 'cartão Portal RC na home');
+assert.ok(html.includes('id="panel-portal-rc"'), 'painel Portal RC');
+assert.ok(html.includes('abrirPortalRcHome'), 'entrada Portal RC');
+assert.ok(html.includes("portalRcShowSub('vendas-mes')"), 'submenu Vendas mês');
+assert.ok(html.includes("portalRcShowSub('vendas-ano')"), 'submenu Vendas ano');
+assert.ok(html.includes("portalRcShowSub('notas')"), 'menu Notas fiscais');
+assert.ok(html.includes("portalRcShowSub('divida')"), 'menu Dívida');
+assert.ok(html.includes('id="portal-rc-pane-divida"'), 'painel dívida');
+assert.ok(html.includes('id="home-portal-rc-title"'), 'título do cartão Portal RC');
+assert.ok(html.includes('id="portal-rc-titulo"'), 'título do painel Portal RC');
+assert.ok(html.includes("Portal RC — '"), 'nome do RC no título');
+assert.ok(/view-portal-rc/.test(html), 'view portal-rc');
+
+const portal = require('./portal-rc.js');
+assert.equal(portal.isRcUser('Jocinei Neves'), true);
+assert.equal(portal.isRcUser('Álvaro Mesquita'), true);
+assert.equal(portal.isRcUser('Carlos Castro'), false);
+assert.equal(portal.rcLoginCanonico('jocinei neves'), 'Jocinei Neves');
+
+const mapa = {
+  rcs: [
+    {
+      nome: 'JOCINEI NEVES',
+      clientes: [
+        { cod: '123', nome: 'Cliente A' },
+        { cod: '00456', nome: 'Cliente B' },
+      ],
+    },
+    {
+      nome: 'RICARDO MIRANDA',
+      clientes: [{ cod: '999', nome: 'Outro' }],
+    },
+  ],
+};
+
+const cods = portal.codigosClientesDoRc(mapa, 'Jocinei Neves');
+assert.equal(cods['123'], 1);
+assert.equal(cods['456'], 1);
+assert.ok(!cods['999'], 'não mistura clientes de outro RC');
+
+const notas = [
+  { chave: '1', cod: '123', cliente: 'A', valor: 10 },
+  { chave: '2', codigos: ['00456'], cliente: 'B', valor: 20 },
+  { chave: '3', cod: '999', cliente: 'X', valor: 30 },
+];
+const filtradas = portal.filtrarNotasDoRc(notas, cods);
+assert.equal(filtradas.length, 2);
+assert.deepEqual(filtradas.map(n => n.chave), ['1', '2']);
+
+assert.equal(portal.podeAcederPortalRc('Jocinei Neves', () => false), true);
+assert.equal(portal.podeAcederPortalRc('Marcio Gorga', () => false), false);
+assert.equal(portal.podeAcederPortalRc('Marcio Gorga', () => true), true);
+assert.equal(portal.podeVerRc('Jocinei Neves', 'Ricardo Miranda', () => false), false);
+assert.equal(portal.podeVerRc('Jocinei Neves', 'Jocinei Neves', () => false), true);
+assert.equal(portal.podeVerRc('Carlos Castro', 'Ricardo Miranda', () => true), true);
+
+const ctx = {
+  console,
+  normalizarMapaComissaoRc(raw) {
+    return raw;
+  },
+  nomesRcIguais(a, b) {
+    return String(a || '').toUpperCase() === String(b || '').toUpperCase();
+  },
+  normCodRc(cod) {
+    const s = String(cod == null ? '' : cod).trim();
+    return s.replace(/^0+/, '') || s;
+  },
+  calcularComissaoRc(mapaIn, mes) {
+    const ym = mes && mes.__ym;
+    const clientes = (mapaIn.rcs[0].clientes || []).map(c => {
+      let fat = 0;
+      if (c.cod === '123' && ym === '2026-01') fat = 100;
+      if (c.cod === '123' && ym === '2026-03') fat = 50;
+      if (c.cod === '00456' && ym === '2026-03') fat = 20;
+      return {
+        cod: c.cod,
+        nome: c.nome,
+        faturacao: fat,
+        comissao: fat * 0.04,
+        tem: fat !== 0,
+      };
+    });
+    const fatTotal = clientes.reduce((s, c) => s + c.faturacao, 0);
+    return {
+      linhas: [{
+        nome: 'JOCINEI NEVES',
+        nClientes: clientes.length,
+        faturacao: fatTotal,
+        comissao: fatTotal * 0.04,
+        clientes,
+      }],
+    };
+  },
+};
+vm.createContext(ctx);
+vm.runInContext(fs.readFileSync(path.join(root, 'portal-rc.js'), 'utf8'), ctx);
+
+const linhasMes = ctx.linhasVendasRcMes(mapa, { __ym: '2026-01', clientes: {} }, 'Jocinei Neves');
+assert.equal(linhasMes.clientes.length, 1, 'mês esconde zeros');
+assert.equal(linhasMes.faturacao, 100);
+
+const linhasComZero = ctx.linhasVendasRcMes(mapa, { __ym: '2026-01', clientes: {} }, 'Jocinei Neves', { incluirZeros: true });
+assert.equal(linhasComZero.clientes.length, 2);
+
+const store = {
+  meses: {
+    '2026-01': { __ym: '2026-01', clientes: {} },
+    '2026-02': { __ym: '2026-02', clientes: {} },
+    '2026-03': { __ym: '2026-03', clientes: {} },
+  },
+};
+const quadro = ctx.quadroVendasRcAno(mapa, store, 'Jocinei Neves', 2026);
+assert.equal(Array.from(quadro.meses).join(','), '2026-01,2026-03', 'só meses com venda');
+assert.equal(quadro.clientes.length, 2);
+assert.equal(quadro.clientes[0].cod, '123');
+assert.equal(quadro.clientes[0].total, 150);
+assert.equal(quadro.total, 170);
+
+const dividas = ctx.filtrarDividasDoRc({
+  '123': { nome: 'A', saldoTotal: 10, saldoVencido: 5, vencido120: 1 },
+  '999': { nome: 'X', saldoTotal: 99, saldoVencido: 99, vencido120: 0 },
+  '456': { nome: 'B', saldoTotal: 0, saldoVencido: 0, vencido120: 0 },
+}, cods);
+assert.equal(dividas.length, 1);
+assert.equal(dividas[0].cod, '123');
+
+console.log('test-portal-rc: ok');
