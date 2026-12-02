@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- dfb-build: v2026-12-02-nfe-pdf-recarga a carga volta a gravar o PDF que falta na nuvem -->
+<!-- dfb-build: v2026-12-02-nfe-marcas-pdf tira marca de PDF sem ficheiro na nuvem -->
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
@@ -2207,9 +2207,9 @@ var _unused_placeholder = 1;
 </script>
 <script src="simulador-template.js"></script>
 <script src="pdf-lib.min.js"></script>
-<script src="nfe-emitidas.js?v=2026-12-02-nfe-pdf-recarga"></script>
+<script src="nfe-emitidas.js?v=2026-12-02-nfe-marcas-pdf"></script>
 <script src="comissao-rc-mapa.js"></script>
-<script src="comissao-rc.js?v=2026-12-01-nfe-pdf-recarga"></script>
+<script src="comissao-rc.js?v=2026-12-01-nfe-marcas-pdf"></script>
 <script src="premios-equipa.js?v=2026-11-24-total-pagar"></script>
 <script src="vendas-volume-familias.js"></script>
 <script src="validades-stock.js"></script>
@@ -16077,9 +16077,20 @@ async function nfeHidrateMeta(opts) {
       await idbSet(NFE_IDB_KEY, { notas: leves, ts: new Date().toISOString() });
     } catch (_) {}
   }
-  nfeAplicarHotPath(leves);
   if (remote != null || _nfeChunksConhecidos) _nfeMetaPronta = true;
   try { await nfeLerIndicePdfNuvem(); } catch (_) {}
+  if (typeof nfeAplicarIndicePdfNasNotas === 'function' && typeof _nfeIndicePdfMem !== 'undefined' && _nfeIndicePdfMem && _nfeIndicePdfMem.map) {
+    const sync = nfeAplicarIndicePdfNasNotas(leves, _nfeIndicePdfMem.map);
+    if (sync && Array.isArray(sync.notas)) {
+      leves = sync.notas;
+      if (sync.limpas > 0) {
+        try {
+          await idbSet(NFE_IDB_KEY, { notas: leves, ts: new Date().toISOString() });
+        } catch (_) {}
+      }
+    }
+  }
+  nfeAplicarHotPath(leves);
   try { await nfeArquivarPdfsForaDaJanela(base); } catch (_) {}
 }
 
@@ -16199,8 +16210,13 @@ async function nfeOnFiles(ev) {
     }
     /* Sem índice confirmado, {} faz entrar outra vez o PDF que só tem marca. */
     const indicePdf = (typeof _nfeIndicePdfMem !== 'undefined' && _nfeIndicePdfMem && _nfeIndicePdfMem.map) ? _nfeIndicePdfMem.map : {};
+    let notasParaPdf = primeiro.notas;
+    if (typeof nfeAplicarIndicePdfNasNotas === 'function') {
+      const syncPdf = nfeAplicarIndicePdfNasNotas(primeiro.notas, indicePdf);
+      if (syncPdf && Array.isArray(syncPdf.notas)) notasParaPdf = syncPdf.notas;
+    }
     const filtro = typeof nfePdfsPorTratar === 'function'
-      ? nfePdfsPorTratar(primeiro.notas, pdfs, { naNuvem: indicePdf })
+      ? nfePdfsPorTratar(notasParaPdf, pdfs, { naNuvem: indicePdf })
       : { pdfs: [], chaves: [], soltosPdf: 0, soltosBoleto: 0 };
     const chavesNovas = new Set(filtro.chaves || []);
     let associado = { notas: [], ligados: 0, soltos: 0 };
@@ -16209,7 +16225,7 @@ async function nfeOnFiles(ev) {
     if (chavesNovas.size) {
       _nfeStatusMsg = 'A juntar NF e boleto…';
       nfeSyncVistas();
-      const trabalho = primeiro.notas.filter(n => n && chavesNovas.has(String(n.chave)));
+      const trabalho = notasParaPdf.filter(n => n && chavesNovas.has(String(n.chave)));
       associado = typeof nfeAssociarPdfs === 'function'
         ? nfeAssociarPdfs(trabalho, filtro.pdfs)
         : { notas: trabalho, ligados: 0, soltos: (filtro.pdfs || []).length };
@@ -16220,7 +16236,7 @@ async function nfeOnFiles(ev) {
         ? await nfeAnexarDocsJuntos(comBoleto.notas)
         : { notas: comBoleto.notas, juntos: 0, falhas: 0 };
     }
-    const merged = nfeMergeNotas(primeiro.notas, junto.notas);
+    const merged = nfeMergeNotas(notasParaPdf, junto.notas);
     const reap = nfeAplicarRegraGuardada(merged.notas, catalogoNomes);
     if (primeiro.novas > 0 || reap.alteradas > 0 || chavesNovas.size) {
       _nfeStatusMsg = 'A gravar as notas novas…';
@@ -16276,7 +16292,9 @@ async function nfeOnFiles(ev) {
                 : 'CPF sem vendedor ficou no Marcio Gorga (Ecommerce).')
               : (pdfs.length && !parsed.length && semNota
                 ? 'O PDF não corresponde a nenhuma nota já carregada.'
-                : 'Nenhuma nota nova — estas chaves já estavam guardadas.')))));
+                : (pdfs.length && !chavesNovas.size
+                  ? 'O ZIP não trouxe PDF novo. Confirma que o ficheiro da TTI leva XML e PDF.'
+                  : 'Nenhuma nota nova — estas chaves já estavam guardadas.')))));
     }
   } catch (e) {
     console.error(e);
@@ -49166,12 +49184,12 @@ window.addEventListener('DOMContentLoaded', async () => {
 });
 </script>
 <script>
-// v2026-12-02-nfe-pdf-recarga: a carga grava o PDF que ainda não está na nuvem
+// v2026-12-02-nfe-marcas-pdf: marca sem ficheiro na nuvem é limpa
 (function registerSwSafe() {
   if (!('serviceWorker' in navigator)) return;
   var SW_URL = '/delta-foods-equipamentos-app/sw.js';
   var SW_SCOPE = '/delta-foods-equipamentos-app/';
-  var CACHE_KEEP = 'v2026-12-02-nfe-pdf-recarga';
+  var CACHE_KEEP = 'v2026-12-02-nfe-marcas-pdf';
 
   function tryRegister() {
     try {

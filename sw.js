@@ -1,6 +1,6 @@
-// Service Worker v2026-12-02-nfe-pdf-recarga — a carga grava o PDF em falta
+// Service Worker v2026-12-02-nfe-marcas-pdf — marca sem PDF na nuvem é limpa
 // Mantém-se registado (obrigatório para «Instalar aplicação» / PWA standalone).
-const CACHE = 'v2026-12-02-nfe-pdf-recarga';
+const CACHE = 'v2026-12-02-nfe-marcas-pdf';
 
 self.addEventListener('install', e => {
   self.skipWaiting();
