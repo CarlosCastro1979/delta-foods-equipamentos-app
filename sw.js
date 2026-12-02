@@ -1,6 +1,6 @@
-// Service Worker v2026-12-02-contratos-consumo-dedup — consumo REAL dedup
+// Service Worker v2026-12-02-contratos-cache-algo — cache Contratos v4 + algo REAL
 // Mantém-se registado (obrigatório para «Instalar aplicação» / PWA standalone).
-const CACHE = 'v2026-12-02-contratos-consumo-dedup';
+const CACHE = 'v2026-12-02-contratos-cache-algo';
 
 self.addEventListener('install', e => {
   self.skipWaiting();

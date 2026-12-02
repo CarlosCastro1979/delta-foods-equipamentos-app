@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- dfb-build: v2026-12-02-contratos-consumo-dedup consumo REAL dedup + chávenas OUTRO -->
+<!-- dfb-build: v2026-12-02-contratos-cache-algo cache Contratos v4 + algo REAL -->
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
@@ -2214,11 +2214,11 @@ var _unused_placeholder = 1;
 </script>
 <script src="simulador-template.js"></script>
 <script src="pdf-lib.min.js"></script>
-<script src="nfe-emitidas.js?v=2026-12-02-contratos-consumo-dedup"></script>
+<script src="nfe-emitidas.js?v=2026-12-02-contratos-cache-algo"></script>
 <script src="comissao-rc-mapa.js"></script>
-<script src="comissao-rc.js?v=2026-12-02-contratos-consumo-dedup"></script>
-<script src="portal-rc.js?v=2026-12-02-contratos-consumo-dedup"></script>
-<script src="auth-delta.js?v=2026-12-02-contratos-consumo-dedup"></script>
+<script src="comissao-rc.js?v=2026-12-02-contratos-cache-algo"></script>
+<script src="portal-rc.js?v=2026-12-02-contratos-cache-algo"></script>
+<script src="auth-delta.js?v=2026-12-02-contratos-cache-algo"></script>
 <script src="premios-equipa.js?v=2026-11-24-total-pagar"></script>
 <script src="vendas-volume-familias.js"></script>
 <script src="validades-stock.js"></script>
@@ -37545,8 +37545,10 @@ function loadContratos(prefix, contratos = []) {
 }
 
 let contratosCache = null; // HTML legado; a fonte de verdade é _contratosAllRows + IndexedDB
-// v3: cache por canal (Dist ≠ Horeca) — evita pintar Paulo/Hélcio/Daniela na aba Distribuidores
-const CONTRATOS_TAB_IDB_KEY = 'delta_contratos_tab_v3';
+// v4: invalida cache com REAL antigo (antes do dedup ISO/dd.mm + chávenas OUTRO)
+const CONTRATOS_TAB_IDB_KEY = 'delta_contratos_tab_v4';
+/** Muda isto quando a fórmula do REAL mudar — força recálculo mesmo com as mesmas vendas. */
+const CONTRATOS_CONSUMO_ALGO = 'dedup-v1';
 
 /** Id do canal para a cache de Contratos Registados ('' se sem canal). */
 function contratosCanalCacheKey() {
@@ -37628,6 +37630,7 @@ function contratosSigFromRegistos(registos) {
 
 function contratosFpIgual(a, b) {
   if (!a || !b) return false;
+  if ((a.algo || '') !== (b.algo || '')) return false;
   if ((a.canalId || '') !== (b.canalId || '')) return false;
   if (a.ym !== b.ym) return false;
   if (a.vendasCarga && b.vendasCarga && a.vendasCarga !== b.vendasCarga) return false;
@@ -37755,7 +37758,15 @@ async function contratosLiveFingerprint() {
       }
     } catch (_) {}
   }
-  return { ym, canalId, vendasN, nRegs, sig, vendasCarga };
+  return {
+    ym,
+    canalId,
+    vendasN,
+    nRegs,
+    sig,
+    vendasCarga,
+    algo: (typeof CONTRATOS_CONSUMO_ALGO !== 'undefined' ? CONTRATOS_CONSUMO_ALGO : ''),
+  };
 }
 
 function contratosEnsureResumoListener(cont) {
@@ -37812,7 +37823,10 @@ async function loadContratosTab(forceRefresh = false) {
   if (!forceRefresh) {
     try {
       const packed = typeof idbGet === 'function' ? await idbGet(CONTRATOS_TAB_IDB_KEY) : null;
+      const algoOk = packed && packed.fp
+        && String(packed.fp.algo || '') === String(typeof CONTRATOS_CONSUMO_ALGO !== 'undefined' ? CONTRATOS_CONSUMO_ALGO : '');
       if (packed && Array.isArray(packed.rows) && packed.rows.length && packed.fp && packed.fp.ym === contratosYmKey()
+          && algoOk
           && contratosTabApplyPacked(packed)) {
         contratosTabPaint();
         contratosRevalidateBg();
@@ -39151,9 +39165,12 @@ function clearContratosCache() {
   try {
     if (typeof idbSet === 'function') idbSet(CONTRATOS_TAB_IDB_KEY, null).catch(() => {});
   } catch (_) {}
-  // Limpar chave legada v2 (sem canal) para não ressuscitar dados Horeca no Dist
+  // Limpar chaves legadas (v2 sem canal; v3 sem algo de consumo)
   try {
-    if (typeof idbSet === 'function') idbSet('delta_contratos_tab_v2', null).catch(() => {});
+    if (typeof idbSet === 'function') {
+      idbSet('delta_contratos_tab_v2', null).catch(() => {});
+      idbSet('delta_contratos_tab_v3', null).catch(() => {});
+    }
   } catch (_) {}
 }
 
@@ -51250,12 +51267,12 @@ window.addEventListener('DOMContentLoaded', async () => {
 });
 </script>
 <script>
-// v2026-12-02-contratos-consumo-dedup: Portal RC + Auth RLS
+// v2026-12-02-contratos-cache-algo: Portal RC + Auth RLS
 (function registerSwSafe() {
   if (!('serviceWorker' in navigator)) return;
   var SW_URL = '/delta-foods-equipamentos-app/sw.js';
   var SW_SCOPE = '/delta-foods-equipamentos-app/';
-  var CACHE_KEEP = 'v2026-12-02-contratos-consumo-dedup';
+  var CACHE_KEEP = 'v2026-12-02-contratos-cache-algo';
 
   function tryRegister() {
     try {
