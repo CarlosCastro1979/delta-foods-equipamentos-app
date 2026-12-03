@@ -1,6 +1,6 @@
-// Service Worker v2026-12-03-auth-codigo-manual — Auth código acesso manual
+// Service Worker v2026-12-03-nfe-pdf-jwt — NF PDF JWT refresh
 // Mantém-se registado (obrigatório para «Instalar aplicação» / PWA standalone).
-const CACHE = 'v2026-12-03-auth-codigo-manual';
+const CACHE = 'v2026-12-03-nfe-pdf-jwt';
 
 self.addEventListener('install', e => {
   self.skipWaiting();

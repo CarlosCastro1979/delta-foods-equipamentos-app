@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- dfb-build: v2026-12-03-auth-codigo-manual Auth código acesso manual -->
+<!-- dfb-build: v2026-12-03-nfe-pdf-jwt NF PDF JWT refresh -->
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
@@ -2218,7 +2218,7 @@ var _unused_placeholder = 1;
 <script src="comissao-rc-mapa.js"></script>
 <script src="comissao-rc.js?v=2026-12-02-lista-sap-tel-cpgt"></script>
 <script src="portal-rc.js?v=2026-12-02-lista-sap-tel-cpgt"></script>
-<script src="auth-delta.js?v=2026-12-03-auth-codigo-manual"></script>
+<script src="auth-delta.js?v=2026-12-03-nfe-pdf-jwt"></script>
 <script src="premios-equipa.js?v=2026-11-24-total-pagar"></script>
 <script src="vendas-volume-familias.js"></script>
 <script src="validades-stock.js"></script>
@@ -5073,16 +5073,44 @@ var _unused_placeholder = 1;
 <script>
 const SUPA_URL = 'https://qnscwppgljobelplgbkp.supabase.co/rest/v1/registos';
 const SUPA_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InFuc2N3cHBnbGpvYmVscGxnYmtwIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzYxMDc3NzgsImV4cCI6MjA5MTY4Mzc3OH0.9ysq0ibsn3qDPHe5WYF-yyq9-vEKjc_hIn9BNKZccYY';
-/** Bearer: JWT Auth se a sessão existir; senão anon (só até aplicar SQL RLS Fase 2). */
+/** Bearer: JWT Auth se a sessão existir; senão anon (só útil sem RLS). */
 function authBearerToken() {
   try {
     if (typeof accessTokenAuth === 'function') {
       const t = accessTokenAuth();
       if (t) return t;
     }
+    // Sessão expirada: NÃO cair no anon (RLS → 401 «permission denied» nos PDF).
+    // Manda o access_token antigo; o caller deve refrescar com ensureAuthAccessToken().
+    if (typeof lerSessaoAuth === 'function') {
+      const s = lerSessaoAuth();
+      if (s && s.access_token) return s.access_token;
+    }
   } catch (_) {}
   return SUPA_KEY;
 }
+
+/** Garante JWT utilizável (refresca se expirou). Devolve o token ou ''. */
+async function ensureAuthAccessToken() {
+  try {
+    if (typeof accessTokenAuth === 'function') {
+      const t = accessTokenAuth();
+      if (t) return t;
+    }
+    if (typeof refrescarSessaoAuth === 'function' && typeof lerSessaoAuth === 'function' && lerSessaoAuth()) {
+      const r = await refrescarSessaoAuth();
+      if (r && r.ok && typeof accessTokenAuth === 'function') {
+        const t2 = accessTokenAuth();
+        if (t2) return t2;
+      }
+    }
+  } catch (e) {
+    console.warn('ensureAuthAccessToken', e);
+  }
+  return '';
+}
+try { window.ensureAuthAccessToken = ensureAuthAccessToken; } catch (_) {}
+
 /** Headers API/Storage com JWT quando disponível. */
 function dataApiHeaders(extra) {
   if (typeof registosReadHeaders === 'function') {
@@ -18121,14 +18149,40 @@ function nfeGuardarHitNoIdb(ch, hit) {
 }
 
 async function nfeFetchJsonPdf(url) {
-  const headers = typeof dataApiHeaders === 'function'
-    ? dataApiHeaders({ Accept: 'application/json' })
-    : { apikey: SUPA_KEY, Authorization: 'Bearer ' + authBearerToken(), Accept: 'application/json' };
-  const res = await fetch(url, {
-    headers,
-    cache: 'no-store',
-  });
+  try {
+    if (typeof ensureAuthAccessToken === 'function') await ensureAuthAccessToken();
+  } catch (_) {}
+  const bearerPdf = () => {
+    try {
+      if (typeof authBearerToken === 'function') return authBearerToken();
+    } catch (_) {}
+    return (typeof SUPA_KEY === 'string') ? SUPA_KEY : '';
+  };
+  const headersFn = () => {
+    if (typeof dataApiHeaders === 'function') {
+      try { return dataApiHeaders({ Accept: 'application/json' }); } catch (_) {}
+    }
+    return {
+      apikey: (typeof SUPA_KEY === 'string') ? SUPA_KEY : '',
+      Authorization: 'Bearer ' + bearerPdf(),
+      Accept: 'application/json',
+    };
+  };
+  let res = await fetch(url, { headers: headersFn(), cache: 'no-store' });
+  if ((res.status === 401 || res.status === 403) && typeof refrescarSessaoAuth === 'function') {
+    try {
+      const r = await refrescarSessaoAuth();
+      if (r && r.ok) {
+        res = await fetch(url, { headers: headersFn(), cache: 'no-store' });
+      }
+    } catch (_) {}
+  }
   if (!res.ok) {
+    if (res.status === 401 || res.status === 403) {
+      const err = new Error('HTTP ' + res.status + ' — sessão Auth em falta ou expirada. Sai (Mudar) e volta a entrar com o código de acesso.');
+      err.status = res.status;
+      throw err;
+    }
     const err = new Error('HTTP ' + res.status);
     err.status = res.status;
     throw err;
@@ -18377,7 +18431,7 @@ async function nfePdfResolvido(chave) {
     if (hit && hit.ok && hit.pdfBase64) return { nota, hit };
   }
   if (nuvem && nuvem.erro && nfeNotaTemMarcaPdf(nota)) {
-    return { nota, hit: { ok: false, msg: 'Não consegui ler o PDF na nuvem. Tenta outra vez.' } };
+    return { nota, hit: { ok: false, msg: 'Não consegui ler o PDF na nuvem. Se continuar, sai com Mudar, volta a entrar e tenta outra vez.' } };
   }
   if (nuvem && !nuvem.erro && !nuvem.semLigacao && nfeNotaTemMarcaPdf(nota)) {
     return { nota, hit: { ok: false, msg: 'Esta NF não tem o PDF na nuvem. No PC, carrega outra vez o ZIP de XML e PDF da TTI.' } };
@@ -51621,12 +51675,12 @@ window.addEventListener('DOMContentLoaded', async () => {
 });
 </script>
 <script>
-// v2026-12-03-auth-codigo-manual: Auth código acesso manual
+// v2026-12-03-nfe-pdf-jwt: NF PDF JWT refresh
 (function registerSwSafe() {
   if (!('serviceWorker' in navigator)) return;
   var SW_URL = '/delta-foods-equipamentos-app/sw.js';
   var SW_SCOPE = '/delta-foods-equipamentos-app/';
-  var CACHE_KEEP = 'v2026-12-03-auth-codigo-manual';
+  var CACHE_KEEP = 'v2026-12-03-nfe-pdf-jwt';
 
   function tryRegister() {
     try {
