@@ -1,6 +1,6 @@
-// Service Worker v2026-12-03-nfe-pdf-jwt — NF PDF JWT refresh
+// Service Worker v2026-12-03-auth-pin-diario — Auth email+PIN diário
 // Mantém-se registado (obrigatório para «Instalar aplicação» / PWA standalone).
-const CACHE = 'v2026-12-03-nfe-pdf-jwt';
+const CACHE = 'v2026-12-03-auth-pin-diario';
 
 self.addEventListener('install', e => {
   self.skipWaiting();

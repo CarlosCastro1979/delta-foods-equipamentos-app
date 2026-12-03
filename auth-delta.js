@@ -179,7 +179,8 @@
    */
   async function entrarComSenhaAuth(email, password, emailsMap) {
     var em = normEmailAuth(email);
-    var pw = String(password == null ? '' : password);
+    // Trim: espaços no copy-paste do DF-… fazem «invalid_credentials».
+    var pw = String(password == null ? '' : password).trim();
     if (!em) return { ok: false, erro: 'Escreve o teu email.' };
     if (!pw) return { ok: false, erro: 'Escreve o código de acesso que a direcção te deu.' };
     if (!emailNaAllowlist(em, emailsMap)) {

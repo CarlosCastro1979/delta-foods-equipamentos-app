@@ -328,8 +328,8 @@ check('switchSubTab redirecciona Novo/Por Registar no Varejo via canalRegistosTa
 });
 
 check('Cache SW / dfb-build alinhados (dist-sem-equip-auto)', () => {
-  assert.ok(html.includes('v2026-12-03-nfe-pdf-jwt'));
-  assert.ok(sw.includes('v2026-12-03-nfe-pdf-jwt'));
+  assert.ok(html.includes('v2026-12-03-auth-pin-diario'));
+  assert.ok(sw.includes('v2026-12-03-auth-pin-diario'));
   assert.ok(/<!--\s*dfb-build:[^>]*portal-rc[^>]*-->/.test(html.slice(0, 300)));
 });
 
