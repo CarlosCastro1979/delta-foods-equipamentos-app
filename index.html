@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- dfb-build: v2026-12-03-auth-pin-diario Auth email+PIN diário -->
+<!-- dfb-build: v2026-12-03-nfe-pdf-jwt-carga PDF índice + JWT dist_carga -->
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
@@ -5123,6 +5123,39 @@ async function ensureAuthAccessToken() {
   return '';
 }
 try { window.ensureAuthAccessToken = ensureAuthAccessToken; } catch (_) {}
+
+/**
+ * fetch REST com JWT fresco + 1 retry em 401/403 (RLS Fase2).
+ * Sem isto, carga cedo (ex. dist_equip_carga) usa token expirado → 401 na consola.
+ */
+async function fetchComAuthRetry(url, opts) {
+  const base = opts && typeof opts === 'object' ? Object.assign({}, opts) : {};
+  const method = String(base.method || 'GET').toUpperCase();
+  const buildHeaders = () => {
+    const extra = base.headers && typeof base.headers === 'object' ? base.headers : {};
+    if (typeof dataApiHeaders === 'function') {
+      try { return Object.assign({}, dataApiHeaders(), extra); } catch (_) {}
+    }
+    return Object.assign(
+      { apikey: SUPA_KEY, Authorization: 'Bearer ' + authBearerToken() },
+      extra
+    );
+  };
+  try {
+    if (typeof ensureAuthAccessToken === 'function') await ensureAuthAccessToken();
+  } catch (_) {}
+  let res = await fetch(url, Object.assign({}, base, { headers: buildHeaders() }));
+  if ((res.status === 401 || res.status === 403) && typeof refrescarSessaoAuth === 'function') {
+    try {
+      const r = await refrescarSessaoAuth();
+      if (r && r.ok) {
+        res = await fetch(url, Object.assign({}, base, { headers: buildHeaders() }));
+      }
+    } catch (_) {}
+  }
+  return res;
+}
+try { window.fetchComAuthRetry = fetchComAuthRetry; } catch (_) {}
 
 /** Headers API/Storage com JWT quando disponível. */
 function dataApiHeaders(extra) {
@@ -16203,10 +16236,10 @@ async function nfeLimparChunksPdf(keep) {
 }
 
 async function nfeLoadRemote(opts) {
-  const res = await fetch(
-    `${LISTA_CLIENTES_SUPA_URL}?id=eq.${NFE_STORE_ID}&select=data,atualizado_em`,
-    { headers: { apikey: SUPA_KEY, Authorization: 'Bearer ' + authBearerToken() } }
-  );
+  const url = `${LISTA_CLIENTES_SUPA_URL}?id=eq.${NFE_STORE_ID}&select=data,atualizado_em`;
+  const res = (typeof fetchComAuthRetry === 'function')
+    ? await fetchComAuthRetry(url, { cache: 'no-store' })
+    : await fetch(url, { headers: { apikey: SUPA_KEY, Authorization: 'Bearer ' + authBearerToken() }, cache: 'no-store' });
   if (!res.ok) throw new Error('HTTP ' + res.status);
   const rows = await res.json();
   const data = rows && rows[0] && rows[0].data;
@@ -18379,13 +18412,12 @@ async function nfeCarregarPdfDaNuvem(ch) {
       chunkId = nfePrefixPdfNuvem() + indice.map[ch];
     }
     if (!chunkId) {
+      // Chave fora do mapa: varrer os blocos. Índice «coberto» sem a chave
+      // (desactualizado) saltava a busca e mentia «não tem PDF».
       const total = await nfeLimiteChunksPdf();
-      const ate = indice && Number.isFinite(Number(indice.ate)) ? Number(indice.ate) : -1;
-      const coberto = !!(indice && ate >= 0 && total > 0 && total <= ate + 1);
-      if (!coberto && total > 0) {
-        const desde = ate >= 0 ? ate + 1 : 0;
-        if (total > desde) chunkId = await nfeProcurarChunkPdf(ch, desde, total);
-      } else if (!coberto && total === 0) {
+      if (total > 0) {
+        chunkId = await nfeProcurarChunkPdf(ch, 0, total);
+      } else {
         const filtro = encodeURIComponent(JSON.stringify([{ chave: ch }]));
         const url = base + '?id=like.' + nfePrefixPdfNuvem() + '*&select=data&data-%3Epdfs=cs.' + filtro;
         try {
@@ -18443,13 +18475,18 @@ async function nfePdfResolvido(chave) {
       : hit;
     if (hit && hit.ok && hit.pdfBase64) return { nota, hit };
   }
-  if (nuvem && nuvem.erro && nfeNotaTemMarcaPdf(nota)) {
+  if (nuvem && nuvem.erro) {
     return { nota, hit: { ok: false, msg: 'Não consegui ler o PDF na nuvem. Se continuar, sai com Mudar, volta a entrar e tenta outra vez.' } };
   }
   if (nuvem && !nuvem.erro && !nuvem.semLigacao && nfeNotaTemMarcaPdf(nota)) {
     return { nota, hit: { ok: false, msg: 'Esta NF não tem o PDF na nuvem. No PC, carrega outra vez o ZIP de XML e PDF da TTI.' } };
   }
-  if (!hit || hit.ok) hit = { ok: false, msg: 'Esta NF não tem PDF.' };
+  if (!hit || hit.ok) {
+    hit = {
+      ok: false,
+      msg: 'Esta NF não tem PDF. No PC, carrega o ZIP da TTI com XML e PDF (não só XML).',
+    };
+  }
   return { nota, hit };
 }
 
@@ -51830,12 +51867,12 @@ window.addEventListener('DOMContentLoaded', async () => {
 });
 </script>
 <script>
-// v2026-12-03-auth-pin-diario: Auth email+PIN diário
+// v2026-12-03-nfe-pdf-jwt-carga: PDF índice + JWT dist_carga
 (function registerSwSafe() {
   if (!('serviceWorker' in navigator)) return;
   var SW_URL = '/delta-foods-equipamentos-app/sw.js';
   var SW_SCOPE = '/delta-foods-equipamentos-app/';
-  var CACHE_KEEP = 'v2026-12-03-auth-pin-diario';
+  var CACHE_KEEP = 'v2026-12-03-nfe-pdf-jwt-carga';
 
   function tryRegister() {
     try {
@@ -55243,12 +55280,18 @@ async function distCargaLoadAll(force) {
   const local = distCargaGetLocal();
   let remote = [];
   try {
-    const res = await fetch(SUPA_DIST_EQUIP_CARGA + '?select=*&order=importado_em.desc&limit=50000', {
-      headers: { 'apikey': SUPA_KEY, 'Authorization': 'Bearer ' + authBearerToken() },
-    });
+    const url = SUPA_DIST_EQUIP_CARGA + '?select=*&order=importado_em.desc&limit=50000';
+    const res = (typeof fetchComAuthRetry === 'function')
+      ? await fetchComAuthRetry(url, { cache: 'no-store' })
+      : await fetch(url, {
+        headers: { 'apikey': SUPA_KEY, 'Authorization': 'Bearer ' + authBearerToken() },
+        cache: 'no-store',
+      });
     if (res.ok) {
       const data = await res.json();
       if (Array.isArray(data)) remote = data;
+    } else if (res.status === 401 || res.status === 403) {
+      console.warn('dist_equip_carga: sessão Auth em falta ou expirada (HTTP ' + res.status + '). Sai com Mudar e volta a entrar.');
     }
   } catch (e) { /* fallback local */ }
   _distCargaCache = distCargaMergeRows(local, remote).map(distRepairCargaRow);
@@ -55939,17 +55982,25 @@ async function distCargaEquipConfirmMap() {
     });
     for (const c of codVariants) {
       try {
-        await fetch(
-          SUPA_DIST_EQUIP_CARGA + '?cod_cliente=eq.' + encodeURIComponent(c),
-          { method: 'DELETE', headers: { ...HEADERS, Prefer: 'return=minimal' } }
-        );
+        const delUrl = SUPA_DIST_EQUIP_CARGA + '?cod_cliente=eq.' + encodeURIComponent(c);
+        if (typeof fetchComAuthRetry === 'function') {
+          await fetchComAuthRetry(delUrl, { method: 'DELETE', headers: { Prefer: 'return=minimal' } });
+        } else {
+          await fetch(delUrl, { method: 'DELETE', headers: { ...HEADERS, Prefer: 'return=minimal' } });
+        }
       } catch (_) { /* continua — insert ainda ajuda via merge lógico */ }
     }
-    const res = await fetch(SUPA_DIST_EQUIP_CARGA, {
-      method: 'POST',
-      headers: { ...HEADERS, Prefer: 'return=minimal' },
-      body: JSON.stringify(parsed.map(({ id, ...rest }) => rest)),
-    });
+    const res = (typeof fetchComAuthRetry === 'function')
+      ? await fetchComAuthRetry(SUPA_DIST_EQUIP_CARGA, {
+        method: 'POST',
+        headers: { Prefer: 'return=minimal' },
+        body: JSON.stringify(parsed.map(({ id, ...rest }) => rest)),
+      })
+      : await fetch(SUPA_DIST_EQUIP_CARGA, {
+        method: 'POST',
+        headers: { ...HEADERS, Prefer: 'return=minimal' },
+        body: JSON.stringify(parsed.map(({ id, ...rest }) => rest)),
+      });
     remoteOk = res.ok;
     if (!res.ok) {
       const t = await res.text().catch(() => '');
