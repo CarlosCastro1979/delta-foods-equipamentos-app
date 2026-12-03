@@ -27,11 +27,11 @@ assert.ok(/ordem/i.test(md) && md.includes('supabase-rls-fase2.sql'), 'doc ordem
 assert.ok(html.includes('sincronizarDadosPosAuth'), 'sync só pós-Auth');
 assert.ok(html.includes('dataApiHeaders'), 'helper headers JWT');
 assert.ok(
-  html.includes('auth-rls') || html.includes('portal-rc-auth-rls') || html.includes('contratos-cache-algo') || html.includes('lista-sap-tel-cpgt'),
+  html.includes('auth-otp-codigo') || html.includes('auth-rls') || html.includes('portal-rc-auth-rls') || html.includes('contratos-cache-algo') || html.includes('lista-sap-tel-cpgt'),
   'cache bump html'
 );
 assert.ok(
-  sw.includes('auth-rls') || sw.includes('portal-rc-auth-rls') || sw.includes('contratos-cache-algo') || sw.includes('lista-sap-tel-cpgt'),
+  sw.includes('auth-otp-codigo') || sw.includes('auth-rls') || sw.includes('portal-rc-auth-rls') || sw.includes('contratos-cache-algo') || sw.includes('lista-sap-tel-cpgt'),
   'cache bump sw'
 );
 assert.ok(!html.includes('object/public/contratos'), 'sem URLs Storage públicas');

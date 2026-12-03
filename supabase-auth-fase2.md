@@ -5,7 +5,7 @@ Bloquear leituras/escritas anónimas nas tabelas e no Storage `contratos`. Só J
 
 ## Ordem (não inverter)
 1. **Mergir / publicar a app** desta branch (headers com JWT; sync só após Auth; Storage autenticado).
-2. Confirmar que a equipa consegue entrar com magic link e ver dados (ainda com policies antigas).
+2. Confirmar que a equipa consegue entrar com código de email e ver dados (ainda com policies antigas).
 3. No Supabase SQL Editor, correr `supabase-rls-fase2.sql`.
 4. Testar: sem login → API anon falha; com login → dados e anexos OK.
 
@@ -23,7 +23,7 @@ Se correres o SQL **antes** de publicar a app, browsers antigos (só anon) deixa
 2. SQL Editor → colar `supabase-rls-fase2.sql` → Run.
 3. Table Editor → `delta_equipa` → confirmar emails activos.
 4. Storage → bucket `contratos` → Public = **off**.
-5. (Opcional) Authentication → Users: confirmar contas criadas pelos magic links.
+5. (Opcional) Authentication → Users: confirmar contas criadas pelos código de emails.
 
 ## App
 - `supaAuthHeaders` / `authBearerToken` / `HEADERS` usam JWT quando há sessão.
@@ -34,7 +34,7 @@ Se correres o SQL **antes** de publicar a app, browsers antigos (só anon) deixa
 ## Novos colegas
 1. Acrescentar email em `UTILIZADOR_EMAILS` na app.
 2. `insert into delta_equipa (email, nome, papel) values (…) on conflict …`.
-3. Pedir magic link.
+3. Pedir código de email.
 
 ## Limitações conscientes
 - Qualquer email em `delta_equipa` vê **todas** as linhas (ainda sem RLS por vendedor).
