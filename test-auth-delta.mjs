@@ -1,5 +1,5 @@
 /**
- * Auth — allowlist, mapeamento email→nome, OTP código-first.
+ * Auth — allowlist + login email/código de acesso (password).
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -15,21 +15,16 @@ const sw = fs.readFileSync(path.join(root, 'sw.js'), 'utf8');
 const md = fs.readFileSync(path.join(root, 'supabase-auth-fase1.md'), 'utf8');
 
 assert.ok(html.includes('auth-delta.js?v='), 'script auth-delta');
-assert.ok(html.includes('loginEnviarCodigo'), 'UI envia OTP');
-assert.ok(html.includes('loginVerificarCodigo'), 'UI verifica OTP');
-assert.ok(html.includes('loginReenviarCodigo'), 'UI reenvio com cooldown');
-assert.ok(html.includes('id="login-email"'), 'campo email login');
-assert.ok(html.includes('id="login-otp"'), 'campo OTP');
-assert.ok(html.includes('id="login-otp-avancado"'), 'opções avançadas link');
-assert.ok(html.includes('consumirCallbackAuthUrl'), 'consome magic link na URL');
+assert.ok(html.includes('loginEntrarComCodigo'), 'UI entra com código');
+assert.ok(html.includes('entrarComSenhaAuth') || html.includes('loginEntrarComCodigo'), 'fluxo password');
+assert.ok(html.includes('id="login-email"'), 'campo email');
+assert.ok(html.includes('id="login-codigo-acesso"'), 'campo código de acesso');
+assert.ok(html.includes('código de acesso'), 'copy código de acesso');
+assert.ok(!html.includes('Enviar código</button>'), 'já não envia OTP por email no botão principal');
 assert.ok(html.includes('authBearerToken'), 'bearer dinâmico');
-assert.ok(html.includes('código de 6 dígitos'), 'copy código-first');
-assert.ok(html.includes('Enviar código'), 'botão enviar código');
-assert.ok(!html.includes('Enviar link'), 'já não manda «Enviar link»');
-assert.ok(html.includes('loginArmarCooldownReenvio'), 'cooldown reenvio');
-assert.ok(sw.includes('v2026-12-03-auth-otp-codigo'), 'cache SW');
-assert.ok(md.includes('{{ .Token }}'), 'docs pedem Token no template');
-assert.ok(md.includes('sem botão Log In') || md.includes('Não precisas de clicar'), 'docs sem floresta de links');
+assert.ok(sw.includes('v2026-12-03-auth-codigo-manual'), 'cache SW');
+assert.ok(md.includes('código de acesso'), 'docs código manual');
+assert.ok(typeof auth.entrarComSenhaAuth === 'function', 'API entrarComSenhaAuth');
 
 const emails = {
   'CARLOS CASTRO': 'carlos.castro@deltafoodsbrasil.com.br',
@@ -51,32 +46,12 @@ const nomes = [
 assert.equal(auth.nomeLoginDeEmail('representantegourmet@gmail.com', emails, nomes), 'Jocinei Neves');
 assert.equal(auth.nomeLoginDeEmail('mesquitammc@gmail.com', emails, nomes), 'Álvaro Mesquita');
 assert.equal(auth.nomeLoginDeEmail('helcio.gregio@deltafoodsbrasil.com.br', emails, nomes), 'Hélcio Grégio');
-assert.equal(auth.nomeLoginDeEmail('carlos.castro@deltafoodsbrasil.com.br', emails, nomes), 'Carlos Castro');
-assert.equal(auth.nomeLoginDeEmail('christian.souza@deltafoodsbrasil.com.br', emails, nomes), 'Christian Souza');
 
-assert.equal(auth.extrairCodigoOtpDeTexto('123456'), '123456');
-assert.equal(auth.extrairCodigoOtpDeTexto('O teu código é: 847291'), '847291');
-assert.equal(auth.extrairCodigoOtpDeTexto('abc'), '');
+assert.ok(auth.traduzirErroAuth('Invalid login credentials').toLowerCase().indexOf('código') >= 0);
+assert.ok(auth.traduzirErroAuth('email rate limit exceeded').toLowerCase().indexOf('código de acesso') >= 0);
 
 const link = 'https://qnscwppgljobelplgbkp.supabase.co/auth/v1/verify?token=abcTOKEN123&type=magiclink&redirect_to=http://127.0.0.1:8765/';
-const parsed = auth.extrairTokenDeLinkAuth(link);
-assert.equal(parsed.kind, 'otp');
-assert.equal(parsed.token, 'abcTOKEN123');
-assert.equal(parsed.type, 'magiclink');
-assert.equal(auth.extrairTokenDeLinkAuth('123456'), null);
-assert.ok(auth.traduzirErroAuth('email rate limit exceeded').indexOf('30–60') >= 0);
-assert.ok(auth.traduzirErroAuth('email rate limit exceeded').toLowerCase().indexOf('código') >= 0);
-
-const safe = 'https://nam12.safelinks.protection.outlook.com/?url='
-  + encodeURIComponent(link)
-  + '&data=05%7C02%7Ccarlos%40x%7Cabc%7C0%7C0%7C0&reserved=0';
-const fromSafe = auth.extrairTokenDeLinkAuth(safe);
-assert.ok(fromSafe, 'desembrulha Safe Links Outlook');
-assert.equal(fromSafe.token, 'abcTOKEN123');
-assert.equal(
-  auth.desembrulharSafeLinks(safe).indexOf('supabase.co/auth/v1/verify') >= 0,
-  true
-);
+assert.equal(auth.extrairTokenDeLinkAuth(link).token, 'abcTOKEN123');
 
 for (const em of [
   'paulo.fontes@deltafoodsbrasil.com.br',

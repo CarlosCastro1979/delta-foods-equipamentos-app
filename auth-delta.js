@@ -1,6 +1,8 @@
 /**
- * Auth Supabase (email magic link / OTP) para toda a equipa.
- * Fase 1: UI gated + JWT preferido nos headers.
+ * Auth Supabase para toda a equipa.
+ * Fluxo principal: email + código de acesso (password Auth) — sem email OTP
+ * (o SMTP free do Supabase só deixa ~2 emails/hora; com 12+ pessoas não serve).
+ * OTP/magic link mantém-se só como recurso avançado/legado.
  * Fase 2: RLS exige JWT + email em delta_equipa; anon deixa de ler/escrever.
  * Allowlist UI = UTILIZADOR_EMAILS; allowlist API = tabela delta_equipa (SQL).
  */
@@ -152,16 +154,61 @@
     var low = s.toLowerCase();
     if (!s) return 'Erro de autenticação.';
     if (low.indexOf('rate limit') >= 0 || low.indexOf('over_email_send_rate_limit') >= 0) {
-      return 'Demasiados emails seguidos (limite do Supabase). Espera 30–60 minutos e não peças mais códigos entretanto.';
+      return 'Limite de emails do Supabase. Usa o código de acesso que a direcção te deu (não precisas de email).';
     }
-    if (low.indexOf('email not confirmed') >= 0) return 'Email ainda não confirmado. Pede um código novo.';
+    if (low.indexOf('invalid login') >= 0 || low.indexOf('invalid_credentials') >= 0
+        || (low.indexOf('invalid') >= 0 && low.indexOf('password') >= 0)
+        || low.indexOf('invalid email or password') >= 0) {
+      return 'Email ou código de acesso incorrecto. Confirma com a direcção.';
+    }
+    if (low.indexOf('email not confirmed') >= 0) {
+      return 'Email ainda não confirmado no Supabase. A direcção tem de criar/activar a conta.';
+    }
     if (low.indexOf('invalid') >= 0 && (low.indexOf('token') >= 0 || low.indexOf('otp') >= 0)) {
-      return 'Código inválido ou expirado. Confirma os 6 dígitos ou pede um código novo (depois do limite).';
+      return 'Código inválido ou expirado.';
     }
     if (low.indexOf('otp_expired') >= 0 || low.indexOf('expired') >= 0) {
-      return 'Código expirado. Pede um código novo quando o limite deixar.';
+      return 'Código expirado.';
     }
     return s;
+  }
+
+  /**
+   * Entrar com email + código de acesso (password Auth).
+   * Sem envio de email — serve para a equipa toda no mesmo dia.
+   */
+  async function entrarComSenhaAuth(email, password, emailsMap) {
+    var em = normEmailAuth(email);
+    var pw = String(password == null ? '' : password);
+    if (!em) return { ok: false, erro: 'Escreve o teu email.' };
+    if (!pw) return { ok: false, erro: 'Escreve o código de acesso que a direcção te deu.' };
+    if (!emailNaAllowlist(em, emailsMap)) {
+      return { ok: false, erro: 'Este email não está na lista da equipa Delta Foods.' };
+    }
+    var key = anonKey();
+    if (!key) return { ok: false, erro: 'Configuração Auth em falta.' };
+    try { localStorage.setItem(AUTH_EMAIL_LS, em); } catch (_) {}
+    var res = await fetch(authBaseUrl() + '/token?grant_type=password', {
+      method: 'POST',
+      headers: authApiHeaders(),
+      body: JSON.stringify({ email: em, password: pw }),
+    });
+    var bodyText = '';
+    try { bodyText = await res.text(); } catch (_) {}
+    var body = null;
+    try { body = bodyText ? JSON.parse(bodyText) : null; } catch (_) {}
+    if (!res.ok || !body || !body.access_token) {
+      var msg = (body && (body.msg || body.error_description || body.error || body.error_code)) || ('HTTP ' + res.status);
+      return { ok: false, erro: traduzirErroAuth(msg) };
+    }
+    var sess = sessaoDeRespostaVerify(body, em);
+    if (!sess) return { ok: false, erro: 'Resposta Auth inválida.' };
+    if (emailsMap && sess.email && !emailNaAllowlist(sess.email, emailsMap)) {
+      limparSessaoAuth();
+      return { ok: false, erro: 'Este email não está na lista da equipa Delta Foods.' };
+    }
+    gravarSessaoAuth(sess);
+    return { ok: true, session: sess, email: sess.email || em };
   }
 
   /** Extrai código 6–8 dígitos de texto solto ou email colado. */
@@ -583,6 +630,7 @@
     authRedirectUrl: authRedirectUrl,
     desembrulharSafeLinks: desembrulharSafeLinks,
     extrairTokenDeLinkAuth: extrairTokenDeLinkAuth,
+    entrarComSenhaAuth: entrarComSenhaAuth,
     enviarOtpEmailAuth: enviarOtpEmailAuth,
     verificarOtpEmailAuth: verificarOtpEmailAuth,
     consumirCallbackAuthUrl: consumirCallbackAuthUrl,

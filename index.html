@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- dfb-build: v2026-12-03-auth-otp-codigo Auth OTP código 6 dígitos -->
+<!-- dfb-build: v2026-12-03-auth-codigo-manual Auth código acesso manual -->
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
@@ -2218,7 +2218,7 @@ var _unused_placeholder = 1;
 <script src="comissao-rc-mapa.js"></script>
 <script src="comissao-rc.js?v=2026-12-02-lista-sap-tel-cpgt"></script>
 <script src="portal-rc.js?v=2026-12-02-lista-sap-tel-cpgt"></script>
-<script src="auth-delta.js?v=2026-12-03-auth-otp-codigo"></script>
+<script src="auth-delta.js?v=2026-12-03-auth-codigo-manual"></script>
 <script src="premios-equipa.js?v=2026-11-24-total-pagar"></script>
 <script src="vendas-volume-familias.js"></script>
 <script src="validades-stock.js"></script>
@@ -2258,32 +2258,32 @@ var _unused_placeholder = 1;
   <div class="login-card">
     <div class="login-icon">👤</div>
     <h2 class="login-title" id="login-title">Entrar</h2>
-    <p class="login-desc" id="login-desc">Usa o teu email da equipa. Enviamos um <b>código de 6 dígitos</b> — sem clicar em links.</p>
+    <p class="login-desc" id="login-desc">Email da equipa + <b>código de acesso</b> que a direcção te deu. Depois crias o teu PIN de 4 dígitos (só na 1.ª vez).</p>
     <div id="login-step-email">
       <label class="login-desc" style="display:block;margin-bottom:8px;">Email
         <input type="email" id="login-email" class="form-input login-select" placeholder="teu@email.com" autocomplete="username"
           style="margin-top:6px;text-align:left;font-size:14px;letter-spacing:normal;"
-          onkeydown="if(event.key==='Enter'){event.preventDefault();loginEnviarCodigo();}">
+          onkeydown="if(event.key==='Enter'){event.preventDefault();document.getElementById('login-codigo-acesso')?.focus();}">
       </label>
-      <button type="button" class="btn btn-primary login-btn" id="login-btn-enviar" onclick="loginEnviarCodigo()">Enviar código</button>
+      <label class="login-desc" style="display:block;margin-bottom:8px;">Código de acesso
+        <input type="password" id="login-codigo-acesso" class="form-input login-select" placeholder="DF-XXXX-XXXX"
+          autocomplete="current-password"
+          style="margin-top:6px;text-align:center;font-size:16px;letter-spacing:2px;"
+          onkeydown="if(event.key==='Enter'){event.preventDefault();loginEntrarComCodigo();}">
+      </label>
+      <button type="button" class="btn btn-primary login-btn" id="login-btn-entrar" onclick="loginEntrarComCodigo()">Entrar</button>
     </div>
     <div id="login-step-otp" style="display:none;">
-      <p class="login-desc" id="login-otp-hint" style="margin-bottom:8px;">Email enviado. Escreve o <b>código de 6 dígitos</b> que recebeste.</p>
+      <p class="login-desc" id="login-otp-hint" style="margin-bottom:8px;">Recurso legado (email OTP). O normal é o código de acesso acima.</p>
       <input type="text" id="login-otp" class="form-input login-select" inputmode="numeric" autocomplete="one-time-code"
-        maxlength="8" placeholder="Código de 6 dígitos"
+        maxlength="8" placeholder="OTP 6 dígitos (legado)"
         style="text-align:center;font-size:22px;letter-spacing:6px;"
         oninput="loginOtpOnInput(this)"
         onkeydown="if(event.key==='Enter'){event.preventDefault();loginVerificarCodigo();}">
-      <button type="button" class="btn btn-primary login-btn" id="login-btn-verificar" onclick="loginVerificarCodigo()" style="margin-top:12px;">Entrar</button>
-      <button type="button" class="btn btn-secondary login-btn" style="margin-top:8px;" onclick="loginVoltarEmail()">Voltar / outro email</button>
-      <button type="button" class="btn btn-secondary login-btn" id="login-btn-reenviar" style="margin-top:8px;font-size:12px;" onclick="loginReenviarCodigo()">Reenviar código</button>
-      <details id="login-otp-avancado" style="margin-top:14px;font-size:12px;color:var(--muted);">
-        <summary style="cursor:pointer;">Não chegou o código? (avançado)</summary>
-        <p style="margin:8px 0 6px;line-height:1.4;">Só se o email ainda trouxer um botão «Log In»: cola o link abaixo. O normal é usar o código.</p>
-        <textarea id="login-otp-link" class="form-input login-select" rows="2" placeholder="Cola aqui o link do email (último recurso)"
-          style="text-align:left;font-size:12px;letter-spacing:normal;resize:vertical;"
-          onkeydown="if(event.key==='Enter' && !event.shiftKey){event.preventDefault();loginVerificarCodigo();}"></textarea>
-      </details>
+      <button type="button" class="btn btn-primary login-btn" id="login-btn-verificar" onclick="loginVerificarCodigo()" style="margin-top:12px;">Confirmar OTP</button>
+      <button type="button" class="btn btn-secondary login-btn" style="margin-top:8px;" onclick="loginVoltarEmail()">Voltar</button>
+      <textarea id="login-otp-link" class="form-input login-select" rows="2" placeholder="Link legado (opcional)"
+        style="margin-top:8px;text-align:left;font-size:12px;letter-spacing:normal;resize:vertical;display:none;"></textarea>
     </div>
     <!-- Lista de nomes mantida (mapeamento email→nome); já não se escolhe à mão. -->
     <select id="login-select" class="form-input login-select" style="display:none;" aria-hidden="true" tabindex="-1">
@@ -41770,11 +41770,13 @@ function loginMostrarPasso(passo) {
   const title = document.getElementById('login-title');
   const desc = document.getElementById('login-desc');
   if (passo === 'otp') {
-    if (title) title.textContent = 'Código do email';
-    if (desc) desc.textContent = 'Escreve o código de 6 dígitos. Não precisas de clicar em links.';
+    if (title) title.textContent = 'OTP legado';
+    if (desc) desc.textContent = 'Só para suporte. O normal é email + código de acesso.';
   } else {
     if (title) title.textContent = 'Entrar';
-    if (desc) desc.innerHTML = 'Usa o teu email da equipa. Enviamos um <b>código de 6 dígitos</b> — sem clicar em links.';
+    if (desc) {
+      desc.innerHTML = 'Email da equipa + <b>código de acesso</b> que a direcção te deu. Depois crias o teu PIN de 4 dígitos (só na 1.ª vez).';
+    }
   }
 }
 
@@ -41814,7 +41816,11 @@ function mostrarLoginModal() {
     if (em && saved && !em.value) em.value = saved;
   } catch (_) {}
   setTimeout(() => {
-    try { document.getElementById('login-email')?.focus(); } catch (_) {}
+    try {
+      const em = document.getElementById('login-email');
+      if (em && em.value) document.getElementById('login-codigo-acesso')?.focus();
+      else em?.focus();
+    } catch (_) {}
   }, 40);
 }
 
@@ -41829,56 +41835,48 @@ function loginVoltarEmail() {
   try { if (adv) adv.open = false; } catch (_) {}
 }
 
-async function loginReenviarCodigo() {
-  if (Date.now() < _loginResendUntil) {
-    loginAtualizarBotaoReenviar();
-    loginShowErro('Espera o contador antes de pedir outro código (evita o limite do Supabase).');
-    return;
-  }
-  await loginEnviarCodigo({ reenvio: true });
-}
-
-async function loginEnviarCodigo(opts) {
+async function loginEntrarComCodigo() {
   loginHideErro();
-  const reenvio = !!(opts && opts.reenvio);
-  if (reenvio && Date.now() < _loginResendUntil) {
-    loginShowErro('Espera o contador antes de pedir outro código.');
-    return;
-  }
   const emEl = document.getElementById('login-email');
+  const codEl = document.getElementById('login-codigo-acesso');
   const email = emEl ? emEl.value : '';
-  const btn = document.getElementById('login-btn-enviar');
-  const btnRe = document.getElementById('login-btn-reenviar');
+  const codigo = codEl ? codEl.value : '';
+  const btn = document.getElementById('login-btn-entrar');
   if (btn) btn.disabled = true;
-  if (btnRe) btnRe.disabled = true;
   try {
-    if (typeof enviarOtpEmailAuth !== 'function') {
+    if (typeof entrarComSenhaAuth !== 'function') {
       loginShowErro('Módulo Auth indisponível. Recarrega a página.');
       return;
     }
-    const r = await enviarOtpEmailAuth(email, UTILIZADOR_EMAILS);
+    const r = await entrarComSenhaAuth(email, codigo, UTILIZADOR_EMAILS);
     if (!r || !r.ok) {
-      loginShowErro((r && r.erro) || 'Não foi possível enviar o email.');
+      loginShowErro((r && r.erro) || 'Email ou código incorrecto.');
       return;
     }
-    const hint = document.getElementById('login-otp-hint');
-    if (hint) {
-      hint.innerHTML = 'Código enviado para <b>' + escHtml(r.email || email) + '</b>. '
-        + 'Escreve os <b>6 dígitos</b> do email — não abras links.';
+    const nome = loginResolverNomeDeEmail(r.email || email);
+    if (!nome) {
+      if (typeof limparSessaoAuth === 'function') limparSessaoAuth();
+      loginShowErro('Email validado, mas não há utilizador associado. Contacta a direcção.');
+      return;
     }
-    loginMostrarPasso('otp');
-    loginArmarCooldownReenvio(60000);
-    const otp = document.getElementById('login-otp');
-    if (otp) { otp.value = ''; otp.focus(); }
-    const linkEl = document.getElementById('login-otp-link');
-    if (linkEl) linkEl.value = '';
-    if (typeof toast === 'function') toast('Código enviado por email. Escreve os 6 dígitos na app.');
+    const sel = document.getElementById('login-select');
+    if (sel) sel.value = nome;
+    if (codEl) codEl.value = '';
+    confirmarLoginComNome(nome);
   } catch (e) {
     loginShowErro(e && e.message ? e.message : String(e));
   } finally {
     if (btn) btn.disabled = false;
-    loginAtualizarBotaoReenviar();
   }
+}
+
+/** Legado: OTP por email (só se alguém ainda tiver código antigo). */
+async function loginEnviarCodigo() {
+  loginShowErro('Já não enviamos código por email. Usa o código de acesso que a direcção te deu.');
+}
+
+async function loginReenviarCodigo() {
+  return loginEnviarCodigo();
 }
 
 async function loginVerificarCodigo() {
@@ -41918,7 +41916,7 @@ async function loginVerificarCodigo() {
   }
 }
 
-/** Entrada só depois do email OTP (ou sessão Auth já válida). */
+/** Entrada só com sessão Auth (código de acesso ou legado). */
 function confirmarLogin() {
   if (typeof sessaoAuthValida === 'function' && sessaoAuthValida()) {
     const s = typeof lerSessaoAuth === 'function' ? lerSessaoAuth() : null;
@@ -41928,7 +41926,7 @@ function confirmarLogin() {
       return;
     }
   }
-  loginShowErro('Confirma o teu email com o código antes de entrar.');
+  loginShowErro('Entra com o email e o código de acesso.');
   loginMostrarPasso('email');
 }
 
@@ -51623,12 +51621,12 @@ window.addEventListener('DOMContentLoaded', async () => {
 });
 </script>
 <script>
-// v2026-12-03-auth-otp-codigo: Auth OTP código 6 dígitos
+// v2026-12-03-auth-codigo-manual: Auth código acesso manual
 (function registerSwSafe() {
   if (!('serviceWorker' in navigator)) return;
   var SW_URL = '/delta-foods-equipamentos-app/sw.js';
   var SW_SCOPE = '/delta-foods-equipamentos-app/';
-  var CACHE_KEEP = 'v2026-12-03-auth-otp-codigo';
+  var CACHE_KEEP = 'v2026-12-03-auth-codigo-manual';
 
   function tryRegister() {
     try {
