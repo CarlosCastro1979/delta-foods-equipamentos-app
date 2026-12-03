@@ -16,6 +16,8 @@ const md = fs.readFileSync(path.join(root, 'supabase-auth-fase1.md'), 'utf8');
 
 assert.ok(html.includes('auth-delta.js?v='), 'script auth-delta');
 assert.ok(html.includes('loginEntrarComCodigo'), 'UI entra com código');
+assert.ok(html.includes('loginEntrarComPin'), 'UI entra com PIN');
+assert.ok(html.includes('Outro utilizador'), 'modo código opcional');
 assert.ok(html.includes('entrarComSenhaAuth') || html.includes('loginEntrarComCodigo'), 'fluxo password');
 assert.ok(html.includes('id="login-email"'), 'campo email');
 assert.ok(html.includes('id="login-codigo-acesso"'), 'campo código de acesso');
@@ -25,7 +27,7 @@ assert.ok(html.includes('nfeFetchJsonPdf'), 'fetch PDF');
 
 assert.ok(!html.includes('Enviar código</button>'), 'já não envia OTP por email no botão principal');
 assert.ok(html.includes('authBearerToken'), 'bearer dinâmico');
-assert.ok(sw.includes('v2026-12-03-nfe-pdf-jwt'), 'cache SW');
+assert.ok(sw.includes('v2026-12-03-auth-pin-diario'), 'cache SW');
 assert.ok(md.includes('código de acesso'), 'docs código manual');
 assert.ok(typeof auth.entrarComSenhaAuth === 'function', 'API entrarComSenhaAuth');
 

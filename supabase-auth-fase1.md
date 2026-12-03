@@ -1,46 +1,17 @@
-# Auth — email + código de acesso (sem email OTP)
+# Auth — 1.ª vez código DF-… ; dia-a-dia email + PIN
 
-## Porque mudámos
-No plano free o Supabase só envia **~2 emails Auth por hora**. Com a equipa toda (12+) no mesmo dia o OTP por email bloqueia.  
-Solução: cada pessoa recebe um **código de acesso** da direcção (password Auth). Sem email. Depois cria o **PIN** de 4 dígitos na 1.ª abertura de um canal.
+## Fluxo correcto
+1. **1.ª vez** (ou outro utilizador): email + **código de acesso** `DF-XXXX-XXXX` (password Auth no Supabase).
+2. Ao abrir um canal: criar **PIN de 4 dígitos** (uma vez).
+3. **Dia-a-dia / Mudar**: email + **PIN**. O código DF-… **não** volta a ser pedido.
+4. Só se escolheres «Outro utilizador / código de acesso» é que limpa a sessão Auth e pede DF-… outra vez.
 
-## Fluxo na app
-1. Email da equipa + código de acesso → **Entrar**
-2. Home com o nome certo (mapa `UTILIZADOR_EMAILS`)
-3. Ao abrir um canal → criar PIN (só 1.ª vez)
-4. Dias seguintes: email + código (ou sessão guardada) + PIN
+JWT Auth mantém-se em segundo plano (RLS). O PIN é o bloqueio de ecrã.
 
-JWT Auth continua; RLS Fase 2 (`delta_equipa`) mantém-se.
+## Supabase (criar users — uma vez)
+1. **Autenticação** → **Usuários** → Adicionar (ou redefinir password)
+2. Email + password = código `DF-…` (confirmação automática)
+3. Sem isto o «Entrar com código» falha
 
-## Obrigatório no Supabase (menu PT)
-
-### A. Ligar password
-1. **Autenticação** → **CONFIGURAÇÃO** → **Entrar / Fornecedores**
-2. **Email** ligado
-3. Confirma que login com **palavra-passe** / password está permitido
-
-### B. Criar cada utilizador (uma vez)
-1. **Autenticação** → **GERENCIAR** → **Usuários**
-2. **Adicionar usuário** (ou equivalente)
-3. Email = o da lista; Password = o código `DF-XXXX-XXXX` que a direcção gerou
-4. Marca **confirmação automática** / Auto Confirm (para não pedir email)
-5. **Criar**
-6. Se o email **já existir** (tentativas OTP antigas): abre o utilizador → **enviar password** / **actualizar password** com o mesmo código
-
-Repete para cada pessoa. Sem isto a app responde «email ou código incorrecto».
-
-### C. URLs (manter)
-**Configuração de URL**:
-- Site: `https://carloscastro1979.github.io/delta-foods-equipamentos-app/`
-- Redirects: localhost:8765 e Pages `/**`
-
-## Novos colegas
-1. Acrescentar email em `UTILIZADOR_EMAILS` + login-select
-2. SQL `delta_equipa` (Fase 2)
-3. Criar utilizador Auth com código novo
-4. Enviar-lhe o código por WhatsApp/SMS (não pelo GitHub)
-
-## Teste
-1. App → email + código → Entrar
-2. Abrir canal → criar PIN
-3. Mudar → voltar a entrar com o mesmo código
+## Dica se o código «não aceita»
+Cola `DF-XXXX-XXXX` **sem espaços** no início/fim (maiúsculas). Um espaço a mais = «incorrecto».

@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- dfb-build: v2026-12-03-nfe-pdf-jwt NF PDF JWT refresh -->
+<!-- dfb-build: v2026-12-03-auth-pin-diario Auth email+PIN diário -->
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
@@ -2258,20 +2258,33 @@ var _unused_placeholder = 1;
   <div class="login-card">
     <div class="login-icon">👤</div>
     <h2 class="login-title" id="login-title">Entrar</h2>
-    <p class="login-desc" id="login-desc">Email da equipa + <b>código de acesso</b> que a direcção te deu. Depois crias o teu PIN de 4 dígitos (só na 1.ª vez).</p>
+    <p class="login-desc" id="login-desc">No dia-a-dia: <b>email + PIN</b>. O código de acesso da direcção só na 1.ª vez (ou se mudares de pessoa).</p>
     <div id="login-step-email">
       <label class="login-desc" style="display:block;margin-bottom:8px;">Email
         <input type="email" id="login-email" class="form-input login-select" placeholder="teu@email.com" autocomplete="username"
           style="margin-top:6px;text-align:left;font-size:14px;letter-spacing:normal;"
-          onkeydown="if(event.key==='Enter'){event.preventDefault();document.getElementById('login-codigo-acesso')?.focus();}">
+          onkeydown="if(event.key==='Enter'){event.preventDefault();loginFocoCampoSeguinte();}">
       </label>
-      <label class="login-desc" style="display:block;margin-bottom:8px;">Código de acesso
-        <input type="password" id="login-codigo-acesso" class="form-input login-select" placeholder="DF-XXXX-XXXX"
-          autocomplete="current-password"
-          style="margin-top:6px;text-align:center;font-size:16px;letter-spacing:2px;"
-          onkeydown="if(event.key==='Enter'){event.preventDefault();loginEntrarComCodigo();}">
-      </label>
-      <button type="button" class="btn btn-primary login-btn" id="login-btn-entrar" onclick="loginEntrarComCodigo()">Entrar</button>
+      <div id="login-pin-wrap" style="display:none;">
+        <label class="login-desc" style="display:block;margin-bottom:8px;">PIN (4 dígitos)
+          <input type="password" id="login-pin" class="form-input login-select" placeholder="••••" maxlength="4" inputmode="numeric"
+            autocomplete="one-time-code"
+            style="margin-top:6px;text-align:center;font-size:20px;letter-spacing:8px;"
+            oninput="this.value=this.value.replace(/\D/g,'').slice(0,4)"
+            onkeydown="if(event.key==='Enter'){event.preventDefault();loginEntrarComPin();}">
+        </label>
+        <button type="button" class="btn btn-primary login-btn" id="login-btn-pin" onclick="loginEntrarComPin()">Entrar com PIN</button>
+        <button type="button" class="btn btn-secondary login-btn" style="margin-top:8px;font-size:12px;" onclick="loginMostrarCodigoAcesso()">Outro utilizador / código de acesso</button>
+      </div>
+      <div id="login-codigo-wrap">
+        <label class="login-desc" style="display:block;margin-bottom:8px;">Código de acesso <span style="font-weight:400;color:var(--muted);">(só 1.ª vez)</span>
+          <input type="password" id="login-codigo-acesso" class="form-input login-select" placeholder="DF-XXXX-XXXX"
+            autocomplete="current-password"
+            style="margin-top:6px;text-align:center;font-size:16px;letter-spacing:2px;"
+            onkeydown="if(event.key==='Enter'){event.preventDefault();loginEntrarComCodigo();}">
+        </label>
+        <button type="button" class="btn btn-primary login-btn" id="login-btn-entrar" onclick="loginEntrarComCodigo()">Entrar com código</button>
+      </div>
     </div>
     <div id="login-step-otp" style="display:none;">
       <p class="login-desc" id="login-otp-hint" style="margin-bottom:8px;">Recurso legado (email OTP). O normal é o código de acesso acima.</p>
@@ -41816,21 +41829,75 @@ function loginArmarCooldownReenvio(ms) {
   }, 1000);
 }
 
+function loginFocoCampoSeguinte() {
+  const pinWrap = document.getElementById('login-pin-wrap');
+  if (pinWrap && pinWrap.style.display !== 'none') {
+    document.getElementById('login-pin')?.focus();
+    return;
+  }
+  document.getElementById('login-codigo-acesso')?.focus();
+}
+
+/** Preferir PIN se já há sessão Auth (código só na 1.ª vez / outro user). */
+function loginActualizarModoEntrada(opts) {
+  const forcarCodigo = !!(opts && opts.forcarCodigo);
+  const pinWrap = document.getElementById('login-pin-wrap');
+  const codWrap = document.getElementById('login-codigo-wrap');
+  const desc = document.getElementById('login-desc');
+  const title = document.getElementById('login-title');
+  const emEl = document.getElementById('login-email');
+  let authOk = false;
+  let emailSessao = '';
+  try {
+    if (typeof ensureAuthAccessToken === 'function') {
+      /* sync path: só olha sessão actual */
+    }
+    authOk = typeof sessaoAuthValida === 'function' && sessaoAuthValida();
+    if (!authOk && typeof lerSessaoAuth === 'function' && lerSessaoAuth() && lerSessaoAuth().refresh_token) {
+      authOk = true; // refresh no Entrar com PIN
+    }
+    const s = typeof lerSessaoAuth === 'function' ? lerSessaoAuth() : null;
+    emailSessao = (s && s.email) || '';
+  } catch (_) {}
+  if (emailSessao && emEl && !emEl.value) emEl.value = emailSessao;
+  const usarPin = !forcarCodigo && authOk && emailSessao;
+  if (pinWrap) pinWrap.style.display = usarPin ? '' : 'none';
+  if (codWrap) codWrap.style.display = usarPin ? 'none' : '';
+  if (title) title.textContent = 'Entrar';
+  if (desc) {
+    desc.innerHTML = usarPin
+      ? 'Sessão guardada. Escreve o teu <b>PIN de 4 dígitos</b> (o código DF-… já não é preciso).'
+      : '1.ª vez ou outro utilizador: email + <b>código de acesso</b>. Depois o dia-a-dia é só email + PIN.';
+  }
+  return usarPin;
+}
+
+function loginMostrarCodigoAcesso() {
+  loginHideErro();
+  try {
+    if (typeof limparSessaoAuth === 'function') limparSessaoAuth();
+  } catch (_) {}
+  limparUserPinSessao();
+  const pinEl = document.getElementById('login-pin');
+  if (pinEl) pinEl.value = '';
+  loginActualizarModoEntrada({ forcarCodigo: true });
+  setTimeout(() => {
+    try { document.getElementById('login-codigo-acesso')?.focus(); } catch (_) {}
+  }, 40);
+}
+
 function loginMostrarPasso(passo) {
   const email = document.getElementById('login-step-email');
   const otp = document.getElementById('login-step-otp');
   if (email) email.style.display = passo === 'otp' ? 'none' : '';
   if (otp) otp.style.display = passo === 'otp' ? '' : 'none';
-  const title = document.getElementById('login-title');
-  const desc = document.getElementById('login-desc');
   if (passo === 'otp') {
+    const title = document.getElementById('login-title');
+    const desc = document.getElementById('login-desc');
     if (title) title.textContent = 'OTP legado';
-    if (desc) desc.textContent = 'Só para suporte. O normal é email + código de acesso.';
+    if (desc) desc.textContent = 'Só para suporte.';
   } else {
-    if (title) title.textContent = 'Entrar';
-    if (desc) {
-      desc.innerHTML = 'Email da equipa + <b>código de acesso</b> que a direcção te deu. Depois crias o teu PIN de 4 dígitos (só na 1.ª vez).';
-    }
+    loginActualizarModoEntrada();
   }
 }
 
@@ -41869,13 +41936,23 @@ function mostrarLoginModal() {
     const em = document.getElementById('login-email');
     if (em && saved && !em.value) em.value = saved;
   } catch (_) {}
-  setTimeout(() => {
+  // Se há refresh token, tenta renovar JWT para mostrar modo PIN.
+  Promise.resolve().then(async () => {
     try {
-      const em = document.getElementById('login-email');
-      if (em && em.value) document.getElementById('login-codigo-acesso')?.focus();
-      else em?.focus();
+      if (typeof ensureAuthAccessToken === 'function') await ensureAuthAccessToken();
     } catch (_) {}
-  }, 40);
+    const usarPin = loginActualizarModoEntrada();
+    setTimeout(() => {
+      try {
+        if (usarPin) document.getElementById('login-pin')?.focus();
+        else {
+          const em = document.getElementById('login-email');
+          if (em && em.value) document.getElementById('login-codigo-acesso')?.focus();
+          else em?.focus();
+        }
+      } catch (_) {}
+    }, 40);
+  });
 }
 
 function loginVoltarEmail() {
@@ -41889,12 +41966,75 @@ function loginVoltarEmail() {
   try { if (adv) adv.open = false; } catch (_) {}
 }
 
+async function loginEntrarComPin() {
+  loginHideErro();
+  const emEl = document.getElementById('login-email');
+  const pinEl = document.getElementById('login-pin');
+  const email = emEl ? emEl.value : '';
+  const pin = pinEl ? String(pinEl.value || '').trim() : '';
+  const btn = document.getElementById('login-btn-pin');
+  if (btn) btn.disabled = true;
+  try {
+    if (typeof ensureAuthAccessToken === 'function') {
+      const tok = await ensureAuthAccessToken();
+      if (!tok) {
+        loginShowErro('Sessão expirada. Usa o código de acesso DF-… (botão abaixo).');
+        loginMostrarCodigoAcesso();
+        return;
+      }
+    }
+    const s = typeof lerSessaoAuth === 'function' ? lerSessaoAuth() : null;
+    const emailSess = (s && s.email) || '';
+    const em = (typeof normEmailAuth === 'function' ? normEmailAuth(email) : String(email || '').trim().toLowerCase());
+    if (emailSess && em && emailSess !== em) {
+      loginShowErro('Este email não é o da sessão guardada. Usa «Outro utilizador / código de acesso».');
+      return;
+    }
+    const nome = loginResolverNomeDeEmail(emailSess || email);
+    if (!nome) {
+      loginShowErro('Não há utilizador para este email. Contacta a direcção.');
+      return;
+    }
+    if (typeof pinFormatoValido === 'function' && !pinFormatoValido(pin)) {
+      loginShowErro('O PIN tem de ter 4 dígitos.');
+      return;
+    }
+    let hash = null;
+    try {
+      hash = await fetchUtilizadorPinHash(nome);
+    } catch (e) {
+      console.warn('loginEntrarComPin hash', e);
+    }
+    if (!hash) {
+      // Ainda não criou PIN → entra e o canal pede criar PIN
+      const sel = document.getElementById('login-select');
+      if (sel) sel.value = nome;
+      confirmarLoginComNome(nome, { primeiroAcesso: true });
+      return;
+    }
+    const calc = await hashPinUtilizador(pin, nome);
+    if (calc !== hash) {
+      loginShowErro('PIN incorrecto.');
+      if (pinEl) { pinEl.value = ''; pinEl.focus(); }
+      return;
+    }
+    const sel = document.getElementById('login-select');
+    if (sel) sel.value = nome;
+    if (pinEl) pinEl.value = '';
+    confirmarLoginComNome(nome, { pinOk: true });
+  } catch (e) {
+    loginShowErro(e && e.message ? e.message : String(e));
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
 async function loginEntrarComCodigo() {
   loginHideErro();
   const emEl = document.getElementById('login-email');
   const codEl = document.getElementById('login-codigo-acesso');
   const email = emEl ? emEl.value : '';
-  const codigo = codEl ? codEl.value : '';
+  const codigo = codEl ? String(codEl.value || '').trim() : '';
   const btn = document.getElementById('login-btn-entrar');
   if (btn) btn.disabled = true;
   try {
@@ -41904,7 +42044,7 @@ async function loginEntrarComCodigo() {
     }
     const r = await entrarComSenhaAuth(email, codigo, UTILIZADOR_EMAILS);
     if (!r || !r.ok) {
-      loginShowErro((r && r.erro) || 'Email ou código incorrecto.');
+      loginShowErro((r && r.erro) || 'Email ou código incorrecto. Cola o DF-… sem espaços.');
       return;
     }
     const nome = loginResolverNomeDeEmail(r.email || email);
@@ -41916,7 +42056,7 @@ async function loginEntrarComCodigo() {
     const sel = document.getElementById('login-select');
     if (sel) sel.value = nome;
     if (codEl) codEl.value = '';
-    confirmarLoginComNome(nome);
+    confirmarLoginComNome(nome, { primeiroAcesso: true });
   } catch (e) {
     loginShowErro(e && e.message ? e.message : String(e));
   } finally {
@@ -41984,19 +42124,24 @@ function confirmarLogin() {
   loginMostrarPasso('email');
 }
 
-function confirmarLoginComNome(nome) {
+function confirmarLoginComNome(nome, opts) {
   const n = String(nome || '').trim();
+  const o = opts && typeof opts === 'object' ? opts : {};
   if (!n) {
     loginShowErro('Utilizador em falta.');
     return;
   }
   if (typeof sessaoAuthValida === 'function' && !sessaoAuthValida()) {
-    loginShowErro('Sessão Auth em falta. Pede um código novo.');
+    loginShowErro('Sessão Auth em falta. Usa o código de acesso DF-…');
     loginMostrarPasso('email');
+    loginActualizarModoEntrada({ forcarCodigo: true });
     return;
   }
   localStorage.setItem('dfb_utilizador', n);
-  limparUserPinSessao(); // novo utilizador → PIN obrigatório na 1.ª área
+  limparUserPinSessao();
+  if (o.pinOk && typeof marcarUserPinSessaoOk === 'function') {
+    try { marcarUserPinSessaoOk(n); } catch (_) {}
+  }
   aplicarUtilizador(n);
   const lo = document.getElementById('login-overlay');
   if (lo) {
@@ -42006,7 +42151,9 @@ function confirmarLoginComNome(nome) {
   voltarHome();
   atualizarHomeCanais();
   if (typeof toast === 'function') {
-    toast('Olá, ' + n + '. Ao abrires um canal, cria o teu PIN de 4 dígitos (só na 1.ª vez).');
+    if (o.pinOk) toast('Olá, ' + n + '.');
+    else if (o.primeiroAcesso) toast('Olá, ' + n + '. Ao abrires um canal, cria o teu PIN (só 1.ª vez). Depois é só email + PIN.');
+    else toast('Olá, ' + n + '.');
   }
   if (typeof tentarAbrirComissaoRcDeepLink === 'function') tentarAbrirComissaoRcDeepLink();
   /* RC: abre directo o portal (só tem Vendas + NF). */
@@ -42084,13 +42231,18 @@ function aplicarUtilizador(nome) {
 }
 
 function logoutUtilizador() {
-  // Limpar todas as chaves usadas por getUtilizadorAtual / login
+  // «Mudar» = bloquear ecrã. Mantém Auth (JWT) para o dia-a-dia ser só email + PIN.
+  // Código DF-… só volta com «Outro utilizador / código de acesso».
+  let emailGuardado = '';
+  try {
+    const s = typeof lerSessaoAuth === 'function' ? lerSessaoAuth() : null;
+    emailGuardado = (s && s.email) || '';
+  } catch (_) {}
   try {
     ['dfb_utilizador', 'dfb_user', 'utilizador', 'delta_utilizador'].forEach(k => {
       try { localStorage.removeItem(k); } catch (_) {}
     });
   } catch (_) {}
-  try { if (typeof limparSessaoAuth === 'function') limparSessaoAuth(); } catch (_) {}
   limparUserPinSessao();
   _canalPinPendente = null;
   _portalRcActivo = '';
@@ -42099,7 +42251,6 @@ function logoutUtilizador() {
   _portalRcGen++;
   try { document.body.classList.remove('home-rc-only'); } catch (_) {}
   try { clearSessionDataCaches(); } catch (_) {}
-  // Fechar overlays que possam tapar o login (canal-pin z-index 3100)
   try {
     const pin = document.getElementById('canal-pin-overlay');
     if (pin) {
@@ -42108,19 +42259,23 @@ function logoutUtilizador() {
     }
   } catch (_) {}
   try { voltarHome(); } catch (_) {}
-  mostrarLoginModal();
   const sel = document.getElementById('login-select');
   if (sel) sel.value = '';
   const em = document.getElementById('login-email');
-  if (em) em.value = '';
+  if (em) em.value = emailGuardado || '';
   const otp = document.getElementById('login-otp');
   if (otp) otp.value = '';
+  const pinLogin = document.getElementById('login-pin');
+  if (pinLogin) pinLogin.value = '';
+  const cod = document.getElementById('login-codigo-acesso');
+  if (cod) cod.value = '';
   const err = document.getElementById('login-erro');
   if (err) err.style.display = 'none';
   const bar = document.getElementById('user-bar');
   if (bar) bar.style.display = 'none';
   const homeName = document.getElementById('home-user-name');
   if (homeName) homeName.textContent = '—';
+  mostrarLoginModal();
   try { atualizarHomeCanais(); } catch (_) {}
   try { window.scrollTo(0, 0); } catch (_) {}
   try {
@@ -51675,12 +51830,12 @@ window.addEventListener('DOMContentLoaded', async () => {
 });
 </script>
 <script>
-// v2026-12-03-nfe-pdf-jwt: NF PDF JWT refresh
+// v2026-12-03-auth-pin-diario: Auth email+PIN diário
 (function registerSwSafe() {
   if (!('serviceWorker' in navigator)) return;
   var SW_URL = '/delta-foods-equipamentos-app/sw.js';
   var SW_SCOPE = '/delta-foods-equipamentos-app/';
-  var CACHE_KEEP = 'v2026-12-03-nfe-pdf-jwt';
+  var CACHE_KEEP = 'v2026-12-03-auth-pin-diario';
 
   function tryRegister() {
     try {

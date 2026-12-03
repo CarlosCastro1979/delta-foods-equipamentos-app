@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 const root = path.dirname(fileURLToPath(import.meta.url));
 const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
 const sw = fs.readFileSync(path.join(root, 'sw.js'), 'utf8');
-const CACHE = 'v2026-12-03-nfe-pdf-jwt';
+const CACHE = 'v2026-12-03-auth-pin-diario';
 
 assert.ok(html.includes(CACHE));
 assert.ok(sw.includes(CACHE));
