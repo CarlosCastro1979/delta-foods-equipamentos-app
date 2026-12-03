@@ -1,6 +1,6 @@
-// Service Worker v2026-12-02-dividas-gn52-gn53 — Dívidas GN52+GN53 fundidos
+// Service Worker v2026-12-03-auth-otp-codigo — Auth OTP código 6 dígitos
 // Mantém-se registado (obrigatório para «Instalar aplicação» / PWA standalone).
-const CACHE = 'v2026-12-02-dividas-gn52-gn53';
+const CACHE = 'v2026-12-03-auth-otp-codigo';
 
 self.addEventListener('install', e => {
   self.skipWaiting();

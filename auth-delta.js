@@ -152,16 +152,32 @@
     var low = s.toLowerCase();
     if (!s) return 'Erro de autenticação.';
     if (low.indexOf('rate limit') >= 0 || low.indexOf('over_email_send_rate_limit') >= 0) {
-      return 'Demasiados emails seguidos (limite do Supabase). Espera 30–60 minutos, ou usa o separador onde o link já abriu a app. Não peças mais links entretanto.';
+      return 'Demasiados emails seguidos (limite do Supabase). Espera 30–60 minutos e não peças mais códigos entretanto.';
     }
-    if (low.indexOf('email not confirmed') >= 0) return 'Email ainda não confirmado.';
-    if (low.indexOf('invalid') >= 0 && low.indexOf('token') >= 0) {
-      return 'Link ou código inválido/expirado. Pede um email novo (só depois de passar o limite).';
+    if (low.indexOf('email not confirmed') >= 0) return 'Email ainda não confirmado. Pede um código novo.';
+    if (low.indexOf('invalid') >= 0 && (low.indexOf('token') >= 0 || low.indexOf('otp') >= 0)) {
+      return 'Código inválido ou expirado. Confirma os 6 dígitos ou pede um código novo (depois do limite).';
     }
     if (low.indexOf('otp_expired') >= 0 || low.indexOf('expired') >= 0) {
-      return 'Link expirado. Pede um email novo quando o limite deixar.';
+      return 'Código expirado. Pede um código novo quando o limite deixar.';
     }
     return s;
+  }
+
+  /** Extrai código 6–8 dígitos de texto solto ou email colado. */
+  function extrairCodigoOtpDeTexto(raw) {
+    var txt = String(raw == null ? '' : raw).trim();
+    if (!txt) return '';
+    if (/^\d{6,8}$/.test(txt)) return txt;
+    var marcado = txt.match(/(?:c[oó]digo|code|otp|token)[^\d]{0,24}(\d{6,8})\b/i);
+    if (marcado) return marcado[1];
+    // Evita apanhar anos / telefones longos: só um bloco isolado de 6–8 dígitos
+    var blocos = txt.match(/(^|[^\d])(\d{6,8})([^\d]|$)/g);
+    if (blocos && blocos.length === 1) {
+      var so = blocos[0].match(/(\d{6,8})/);
+      if (so) return so[1];
+    }
+    return '';
   }
 
   /** URL da app para onde o magic link deve voltar (localhost ou Pages). */
@@ -201,8 +217,9 @@
   }
 
   /**
-   * Envia magic link / OTP por email (Supabase Auth). Só allowlist.
-   * O template por omissão do Supabase manda LINK, não código — a app trata os dois.
+   * Envia OTP por email (Supabase Auth). Só allowlist.
+   * A app espera o código de 6 dígitos ({{ .Token }} no template Magic Link / Confirm signup).
+   * Ainda aceita magic link colado como recurso avançado.
    */
   async function enviarOtpEmailAuth(email, emailsMap) {
     var em = normEmailAuth(email);
@@ -312,14 +329,58 @@
     }
   }
 
+  async function postVerifyAuth(bodyPayload) {
+    var res = await fetch(authBaseUrl() + '/verify', {
+      method: 'POST',
+      headers: authApiHeaders(),
+      body: JSON.stringify(bodyPayload),
+    });
+    var bodyText = '';
+    try { bodyText = await res.text(); } catch (_) {}
+    var body = null;
+    try { body = bodyText ? JSON.parse(bodyText) : null; } catch (_) {}
+    return { res: res, body: body };
+  }
+
+  function finalizarSessaoVerify(body, em, emailsMap) {
+    var sess = sessaoDeRespostaVerify(body, em);
+    if (!sess) return { ok: false, erro: 'Resposta Auth inválida.' };
+    if (emailsMap && sess.email && !emailNaAllowlist(sess.email, emailsMap)) {
+      limparSessaoAuth();
+      return { ok: false, erro: 'Este email não está na lista da equipa Delta Foods.' };
+    }
+    gravarSessaoAuth(sess);
+    return { ok: true, session: sess, email: sess.email || em };
+  }
+
   /**
-   * Confirma código (6–8 dígitos) OU magic link colado.
-   * O email do Supabase costuma trazer só o link — cola o link aqui se o clique der erro.
+   * Confirma código (6–8 dígitos) OU magic link colado (avançado).
+   * Preferir sempre o código — evita Safe Links / floresta de URLs no Outlook.
    */
   async function verificarOtpEmailAuth(email, tokenOrLink, emailsMap) {
     var em = normEmailAuth(email);
     var raw = String(tokenOrLink == null ? '' : tokenOrLink).trim();
-    if (!raw) return { ok: false, erro: 'Cola o link do email ou o código (se vier).' };
+    if (!raw) return { ok: false, erro: 'Escreve o código de 6 dígitos do email.' };
+
+    var codigo = extrairCodigoOtpDeTexto(raw);
+    // Código manda sobre link se ambos vierem no mesmo texto.
+    if (codigo) {
+      if (!em) return { ok: false, erro: 'Email em falta.' };
+      if (emailsMap && !emailNaAllowlist(em, emailsMap)) {
+        return { ok: false, erro: 'Este email não está na lista da equipa Delta Foods.' };
+      }
+      var tipos = ['email', 'magiclink', 'signup'];
+      var lastMsg = '';
+      for (var i = 0; i < tipos.length; i++) {
+        var attempt = await postVerifyAuth({ type: tipos[i], email: em, token: codigo });
+        if (attempt.res.ok && attempt.body && attempt.body.access_token) {
+          return finalizarSessaoVerify(attempt.body, em, emailsMap);
+        }
+        lastMsg = (attempt.body && (attempt.body.msg || attempt.body.error_description || attempt.body.error))
+          || ('HTTP ' + attempt.res.status);
+      }
+      return { ok: false, erro: traduzirErroAuth(lastMsg) };
+    }
 
     var fromLink = extrairTokenDeLinkAuth(raw);
     if (fromLink && fromLink.kind === 'session_hash' && fromLink.access_token) {
@@ -342,72 +403,32 @@
       return { ok: true, session: sessHash, email: em };
     }
 
-    var bodyPayload = null;
     if (fromLink && fromLink.kind === 'otp') {
-      bodyPayload = {
+      var first = await postVerifyAuth({
         type: fromLink.type || 'magiclink',
         token_hash: fromLink.token,
-      };
-    } else if (/^\d{6,8}$/.test(raw)) {
-      if (!em) return { ok: false, erro: 'Email em falta.' };
-      if (emailsMap && !emailNaAllowlist(em, emailsMap)) {
-        return { ok: false, erro: 'Este email não está na lista da equipa Delta Foods.' };
+      });
+      if (first.res.ok && first.body && first.body.access_token) {
+        return finalizarSessaoVerify(first.body, em, emailsMap);
       }
-      bodyPayload = { type: 'email', email: em, token: raw };
-    } else {
-      return {
-        ok: false,
-        erro: 'Não li o token nesse texto. Cola o link do botão «Log In» do email (mesmo que venha com safelinks.outlook.com) ou um código de 6–8 dígitos. Se o clique no email já abriu a app noutro separador, podes usar essa sessão — ou pede um email novo e cola o link fresco aqui.',
-      };
+      var second = await postVerifyAuth({
+        type: fromLink.type || 'magiclink',
+        token: fromLink.token,
+        email: em || undefined,
+      });
+      if (second.res.ok && second.body && second.body.access_token) {
+        return finalizarSessaoVerify(second.body, em, emailsMap);
+      }
+      var msgLink = (second.body && (second.body.msg || second.body.error_description || second.body.error))
+        || (first.body && (first.body.msg || first.body.error_description || first.body.error))
+        || ('HTTP ' + second.res.status);
+      return { ok: false, erro: traduzirErroAuth(msgLink) };
     }
 
-    var res = await fetch(authBaseUrl() + '/verify', {
-      method: 'POST',
-      headers: authApiHeaders(),
-      body: JSON.stringify(bodyPayload),
-    });
-    var bodyText = '';
-    try { bodyText = await res.text(); } catch (_) {}
-    var body = null;
-    try { body = bodyText ? JSON.parse(bodyText) : null; } catch (_) {}
-    if (!res.ok || !body || !body.access_token) {
-      // Retry: alguns projectos querem `token` em vez de `token_hash`
-      if (fromLink && fromLink.kind === 'otp') {
-        var res2 = await fetch(authBaseUrl() + '/verify', {
-          method: 'POST',
-          headers: authApiHeaders(),
-          body: JSON.stringify({
-            type: fromLink.type || 'magiclink',
-            token: fromLink.token,
-            email: em || undefined,
-          }),
-        });
-        var t2 = '';
-        try { t2 = await res2.text(); } catch (_) {}
-        try { body = t2 ? JSON.parse(t2) : null; } catch (_) { body = null; }
-        if (res2.ok && body && body.access_token) {
-          var sess2 = sessaoDeRespostaVerify(body, em);
-          if (sess2 && emailsMap && sess2.email && !emailNaAllowlist(sess2.email, emailsMap)) {
-            limparSessaoAuth();
-            return { ok: false, erro: 'Este email não está na lista da equipa Delta Foods.' };
-          }
-          if (sess2) {
-            gravarSessaoAuth(sess2);
-            return { ok: true, session: sess2, email: sess2.email || em };
-          }
-        }
-      }
-      var msg = (body && (body.msg || body.error_description || body.error)) || ('HTTP ' + res.status);
-      return { ok: false, erro: String(msg) };
-    }
-    var sess = sessaoDeRespostaVerify(body, em);
-    if (!sess) return { ok: false, erro: 'Resposta Auth inválida.' };
-    if (emailsMap && sess.email && !emailNaAllowlist(sess.email, emailsMap)) {
-      limparSessaoAuth();
-      return { ok: false, erro: 'Este email não está na lista da equipa Delta Foods.' };
-    }
-    gravarSessaoAuth(sess);
-    return { ok: true, session: sess, email: sess.email || em };
+    return {
+      ok: false,
+      erro: 'Não reconheci um código de 6 dígitos. Confirma o email ou, em último caso, cola o link em «Opções avançadas».',
+    };
   }
 
   /**
@@ -558,6 +579,7 @@
     accessTokenAuth: accessTokenAuth,
     sessaoAuthValida: sessaoAuthValida,
     traduzirErroAuth: traduzirErroAuth,
+    extrairCodigoOtpDeTexto: extrairCodigoOtpDeTexto,
     authRedirectUrl: authRedirectUrl,
     desembrulharSafeLinks: desembrulharSafeLinks,
     extrairTokenDeLinkAuth: extrairTokenDeLinkAuth,

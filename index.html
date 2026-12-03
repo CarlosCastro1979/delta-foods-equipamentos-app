@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- dfb-build: v2026-12-02-dividas-gn52-gn53 Dívidas GN52+GN53 fundidos -->
+<!-- dfb-build: v2026-12-03-auth-otp-codigo Auth OTP código 6 dígitos -->
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
@@ -2218,7 +2218,7 @@ var _unused_placeholder = 1;
 <script src="comissao-rc-mapa.js"></script>
 <script src="comissao-rc.js?v=2026-12-02-lista-sap-tel-cpgt"></script>
 <script src="portal-rc.js?v=2026-12-02-lista-sap-tel-cpgt"></script>
-<script src="auth-delta.js?v=2026-12-02-lista-sap-tel-cpgt"></script>
+<script src="auth-delta.js?v=2026-12-03-auth-otp-codigo"></script>
 <script src="premios-equipa.js?v=2026-11-24-total-pagar"></script>
 <script src="vendas-volume-familias.js"></script>
 <script src="validades-stock.js"></script>
@@ -2258,23 +2258,32 @@ var _unused_placeholder = 1;
   <div class="login-card">
     <div class="login-icon">👤</div>
     <h2 class="login-title" id="login-title">Entrar</h2>
-    <p class="login-desc" id="login-desc">Usa o teu email da equipa. Enviamos um link de confirmação (vendedores, financeiros, AT, RC e direcção).</p>
+    <p class="login-desc" id="login-desc">Usa o teu email da equipa. Enviamos um <b>código de 6 dígitos</b> — sem clicar em links.</p>
     <div id="login-step-email">
       <label class="login-desc" style="display:block;margin-bottom:8px;">Email
         <input type="email" id="login-email" class="form-input login-select" placeholder="teu@email.com" autocomplete="username"
           style="margin-top:6px;text-align:left;font-size:14px;letter-spacing:normal;"
           onkeydown="if(event.key==='Enter'){event.preventDefault();loginEnviarCodigo();}">
       </label>
-      <button type="button" class="btn btn-primary login-btn" id="login-btn-enviar" onclick="loginEnviarCodigo()">Enviar link</button>
+      <button type="button" class="btn btn-primary login-btn" id="login-btn-enviar" onclick="loginEnviarCodigo()">Enviar código</button>
     </div>
     <div id="login-step-otp" style="display:none;">
-      <p class="login-desc" id="login-otp-hint" style="margin-bottom:8px;">Email enviado. Abre o link no email <b>nesta app</b> (ou cola o link abaixo se o clique der erro).</p>
-      <textarea id="login-otp" class="form-input login-select" rows="3" placeholder="Cola aqui o link do email (ou o código, se vier)"
-        style="text-align:left;font-size:13px;letter-spacing:normal;resize:vertical;"
-        onkeydown="if(event.key==='Enter' && !event.shiftKey){event.preventDefault();loginVerificarCodigo();}"></textarea>
-      <button type="button" class="btn btn-primary login-btn" id="login-btn-verificar" onclick="loginVerificarCodigo()">Confirmar e entrar</button>
+      <p class="login-desc" id="login-otp-hint" style="margin-bottom:8px;">Email enviado. Escreve o <b>código de 6 dígitos</b> que recebeste.</p>
+      <input type="text" id="login-otp" class="form-input login-select" inputmode="numeric" autocomplete="one-time-code"
+        maxlength="8" placeholder="Código de 6 dígitos"
+        style="text-align:center;font-size:22px;letter-spacing:6px;"
+        oninput="loginOtpOnInput(this)"
+        onkeydown="if(event.key==='Enter'){event.preventDefault();loginVerificarCodigo();}">
+      <button type="button" class="btn btn-primary login-btn" id="login-btn-verificar" onclick="loginVerificarCodigo()" style="margin-top:12px;">Entrar</button>
       <button type="button" class="btn btn-secondary login-btn" style="margin-top:8px;" onclick="loginVoltarEmail()">Voltar / outro email</button>
-      <button type="button" class="btn btn-secondary login-btn" style="margin-top:8px;font-size:12px;" onclick="loginEnviarCodigo()">Reenviar email</button>
+      <button type="button" class="btn btn-secondary login-btn" id="login-btn-reenviar" style="margin-top:8px;font-size:12px;" onclick="loginReenviarCodigo()">Reenviar código</button>
+      <details id="login-otp-avancado" style="margin-top:14px;font-size:12px;color:var(--muted);">
+        <summary style="cursor:pointer;">Não chegou o código? (avançado)</summary>
+        <p style="margin:8px 0 6px;line-height:1.4;">Só se o email ainda trouxer um botão «Log In»: cola o link abaixo. O normal é usar o código.</p>
+        <textarea id="login-otp-link" class="form-input login-select" rows="2" placeholder="Cola aqui o link do email (último recurso)"
+          style="text-align:left;font-size:12px;letter-spacing:normal;resize:vertical;"
+          onkeydown="if(event.key==='Enter' && !event.shiftKey){event.preventDefault();loginVerificarCodigo();}"></textarea>
+      </details>
     </div>
     <!-- Lista de nomes mantida (mapeamento email→nome); já não se escolhe à mão. -->
     <select id="login-select" class="form-input login-select" style="display:none;" aria-hidden="true" tabindex="-1">
@@ -41705,6 +41714,54 @@ function loginHideErro() {
   if (err) err.style.display = 'none';
 }
 
+let _loginResendUntil = 0;
+let _loginResendTimer = null;
+
+function loginOtpOnInput(el) {
+  if (!el) return;
+  const v = String(el.value || '');
+  // Se colarem um URL no campo do código, mover para o avançado.
+  if (/https?:\/\//i.test(v) || /safelinks\.protection\.outlook\.com/i.test(v)) {
+    const adv = document.getElementById('login-otp-avancado');
+    const linkEl = document.getElementById('login-otp-link');
+    if (linkEl) linkEl.value = v.trim();
+    el.value = '';
+    try { if (adv) adv.open = true; } catch (_) {}
+    if (typeof toast === 'function') toast('Link detectado — usa o código de 6 dígitos; o link ficou em opções avançadas.');
+    return;
+  }
+  el.value = v.replace(/\D/g, '').slice(0, 8);
+}
+
+function loginAtualizarBotaoReenviar() {
+  const btn = document.getElementById('login-btn-reenviar');
+  if (!btn) return;
+  const left = Math.max(0, Math.ceil((_loginResendUntil - Date.now()) / 1000));
+  if (left > 0) {
+    btn.disabled = true;
+    btn.textContent = 'Reenviar código (' + left + 's)';
+  } else {
+    btn.disabled = false;
+    btn.textContent = 'Reenviar código';
+  }
+}
+
+function loginArmarCooldownReenvio(ms) {
+  _loginResendUntil = Date.now() + (ms == null ? 60000 : ms);
+  if (_loginResendTimer) {
+    try { clearInterval(_loginResendTimer); } catch (_) {}
+    _loginResendTimer = null;
+  }
+  loginAtualizarBotaoReenviar();
+  _loginResendTimer = setInterval(function () {
+    loginAtualizarBotaoReenviar();
+    if (Date.now() >= _loginResendUntil) {
+      try { clearInterval(_loginResendTimer); } catch (_) {}
+      _loginResendTimer = null;
+    }
+  }, 1000);
+}
+
 function loginMostrarPasso(passo) {
   const email = document.getElementById('login-step-email');
   const otp = document.getElementById('login-step-otp');
@@ -41713,11 +41770,11 @@ function loginMostrarPasso(passo) {
   const title = document.getElementById('login-title');
   const desc = document.getElementById('login-desc');
   if (passo === 'otp') {
-    if (title) title.textContent = 'Confirmar email';
-    if (desc) desc.textContent = 'Abre o link do email nesta app, ou cola o link aqui. Se o email trouxer um código de 6–8 dígitos, também serve.';
+    if (title) title.textContent = 'Código do email';
+    if (desc) desc.textContent = 'Escreve o código de 6 dígitos. Não precisas de clicar em links.';
   } else {
     if (title) title.textContent = 'Entrar';
-    if (desc) desc.textContent = 'Usa o teu email da equipa. Enviamos um link de confirmação (vendedores, financeiros, AT, RC e direcção).';
+    if (desc) desc.innerHTML = 'Usa o teu email da equipa. Enviamos um <b>código de 6 dígitos</b> — sem clicar em links.';
   }
 }
 
@@ -41766,14 +41823,34 @@ function loginVoltarEmail() {
   loginMostrarPasso('email');
   const otp = document.getElementById('login-otp');
   if (otp) otp.value = '';
+  const linkEl = document.getElementById('login-otp-link');
+  if (linkEl) linkEl.value = '';
+  const adv = document.getElementById('login-otp-avancado');
+  try { if (adv) adv.open = false; } catch (_) {}
 }
 
-async function loginEnviarCodigo() {
+async function loginReenviarCodigo() {
+  if (Date.now() < _loginResendUntil) {
+    loginAtualizarBotaoReenviar();
+    loginShowErro('Espera o contador antes de pedir outro código (evita o limite do Supabase).');
+    return;
+  }
+  await loginEnviarCodigo({ reenvio: true });
+}
+
+async function loginEnviarCodigo(opts) {
   loginHideErro();
+  const reenvio = !!(opts && opts.reenvio);
+  if (reenvio && Date.now() < _loginResendUntil) {
+    loginShowErro('Espera o contador antes de pedir outro código.');
+    return;
+  }
   const emEl = document.getElementById('login-email');
   const email = emEl ? emEl.value : '';
   const btn = document.getElementById('login-btn-enviar');
+  const btnRe = document.getElementById('login-btn-reenviar');
   if (btn) btn.disabled = true;
+  if (btnRe) btnRe.disabled = true;
   try {
     if (typeof enviarOtpEmailAuth !== 'function') {
       loginShowErro('Módulo Auth indisponível. Recarrega a página.');
@@ -41786,18 +41863,21 @@ async function loginEnviarCodigo() {
     }
     const hint = document.getElementById('login-otp-hint');
     if (hint) {
-      hint.innerHTML = 'Email enviado para <b>' + escHtml(r.email || email) + '</b>. '
-        + 'Abre o <b>link</b> do email <b>nesta app</b>. '
-        + 'Se o clique der erro, copia o link e cola abaixo.';
+      hint.innerHTML = 'Código enviado para <b>' + escHtml(r.email || email) + '</b>. '
+        + 'Escreve os <b>6 dígitos</b> do email — não abras links.';
     }
     loginMostrarPasso('otp');
+    loginArmarCooldownReenvio(60000);
     const otp = document.getElementById('login-otp');
     if (otp) { otp.value = ''; otp.focus(); }
-    if (typeof toast === 'function') toast('Email de login enviado. Abre o link nesta app.');
+    const linkEl = document.getElementById('login-otp-link');
+    if (linkEl) linkEl.value = '';
+    if (typeof toast === 'function') toast('Código enviado por email. Escreve os 6 dígitos na app.');
   } catch (e) {
     loginShowErro(e && e.message ? e.message : String(e));
   } finally {
     if (btn) btn.disabled = false;
+    loginAtualizarBotaoReenviar();
   }
 }
 
@@ -41805,8 +41885,11 @@ async function loginVerificarCodigo() {
   loginHideErro();
   const emEl = document.getElementById('login-email');
   const otpEl = document.getElementById('login-otp');
+  const linkEl = document.getElementById('login-otp-link');
   const email = emEl ? emEl.value : '';
-  const code = otpEl ? otpEl.value : '';
+  const code = otpEl ? String(otpEl.value || '').trim() : '';
+  const link = linkEl ? String(linkEl.value || '').trim() : '';
+  const tokenOrLink = code || link;
   const btn = document.getElementById('login-btn-verificar');
   if (btn) btn.disabled = true;
   try {
@@ -41814,9 +41897,9 @@ async function loginVerificarCodigo() {
       loginShowErro('Módulo Auth indisponível. Recarrega a página.');
       return;
     }
-    const r = await verificarOtpEmailAuth(email, code, UTILIZADOR_EMAILS);
+    const r = await verificarOtpEmailAuth(email, tokenOrLink, UTILIZADOR_EMAILS);
     if (!r || !r.ok) {
-      loginShowErro((r && r.erro) || 'Link/código incorrecto ou expirado.');
+      loginShowErro((r && r.erro) || 'Código incorrecto ou expirado.');
       return;
     }
     const nome = loginResolverNomeDeEmail(r.email || email);
@@ -41870,6 +41953,9 @@ function confirmarLoginComNome(nome) {
   }
   voltarHome();
   atualizarHomeCanais();
+  if (typeof toast === 'function') {
+    toast('Olá, ' + n + '. Ao abrires um canal, cria o teu PIN de 4 dígitos (só na 1.ª vez).');
+  }
   if (typeof tentarAbrirComissaoRcDeepLink === 'function') tentarAbrirComissaoRcDeepLink();
   /* RC: abre directo o portal (só tem Vendas + NF). */
   if (typeof isRcUser === 'function' && isRcUser(n) && !(typeof isAdmin === 'function' && isAdmin())) {
@@ -51537,12 +51623,12 @@ window.addEventListener('DOMContentLoaded', async () => {
 });
 </script>
 <script>
-// v2026-12-02-dividas-gn52-gn53: Dívidas GN52+GN53 fundidos
+// v2026-12-03-auth-otp-codigo: Auth OTP código 6 dígitos
 (function registerSwSafe() {
   if (!('serviceWorker' in navigator)) return;
   var SW_URL = '/delta-foods-equipamentos-app/sw.js';
   var SW_SCOPE = '/delta-foods-equipamentos-app/';
-  var CACHE_KEEP = 'v2026-12-02-dividas-gn52-gn53';
+  var CACHE_KEEP = 'v2026-12-03-auth-otp-codigo';
 
   function tryRegister() {
     try {
