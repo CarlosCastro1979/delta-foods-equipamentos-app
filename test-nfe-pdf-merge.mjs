@@ -1,0 +1,139 @@
+/**
+ * 2.ª carga ZIP parcial não pode apagar PDF da 1.ª (índice parcial + limpeza).
+ */
+import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
+import vm from 'vm';
+import { createRequire } from 'module';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const require = createRequire(import.meta.url);
+const nfe = require('./nfe-emitidas.js');
+const html = fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
+
+function assert(cond, msg) {
+  if (!cond) {
+    console.error('FAIL:', msg);
+    process.exit(1);
+  }
+}
+
+const chaveA = '35261114830817000100550020001032311192374464';
+const chaveB = '35261114830817000100550020001032361206868970';
+const notaA = {
+  chave: chaveA, numero: '103231', data: '2026-11-23', temPdf: true,
+  temPdfJunto: true, pdfNome: 'a.pdf', pdfJuntoNome: 'a-junto.pdf', cliente: 'FEEL A',
+};
+
+const syncVazio = nfe.nfeAplicarIndicePdfNasNotas([notaA], {});
+assert(syncVazio.limpas === 0 && syncVazio.notas[0].temPdf, 'índice {} não apaga temPdf');
+assert(syncVazio.notas[0].temPdfJunto && syncVazio.notas[0].pdfNome === 'a.pdf', 'índice {} não apaga nomes/junto');
+
+const syncAdd = nfe.nfeAplicarIndicePdfNasNotas([{ chave: chaveB, numero: '103236', data: '2026-11-23' }], { [chaveB]: 1 });
+assert(syncAdd.notas[0].temPdf === true, 'índice acrescenta temPdf quando a chave existe');
+
+assert(html.includes('nfeIndicePdfCompletoParaGravar'), 'helper de merge do índice no index');
+assert(html.includes('nfeRepararIndicePdfSeIncompleto'), 'reparação do índice incompleto no hydrate');
+assert(html.includes('NUNCA apagar marcas') || html.includes('desconhecido'), 'comentário anti-wipe presente');
+
+const store = new Map();
+store.set('nfe_pdfs_0', {
+  id: 'nfe_pdfs_0',
+  data: { __format: 'nfe_pdfs', pdfs: [{ chave: chaveA, b64: 'JVBERi0x', nome: 'a.pdf' }] },
+});
+
+function extract(name) {
+  const start = html.indexOf('async function ' + name + '(');
+  assert(start >= 0, 'achei ' + name);
+  let depth = 0;
+  let i = html.indexOf('{', start);
+  for (; i < html.length; i++) {
+    const c = html[i];
+    if (c === '{') depth++;
+    else if (c === '}') {
+      depth--;
+      if (depth === 0) return html.slice(start, i + 1);
+    }
+  }
+  throw new Error('bloco ' + name);
+}
+
+const sandbox = {
+  console,
+  Object,
+  Math,
+  Number,
+  String,
+  Array,
+  JSON,
+  encodeURIComponent,
+  _nfeIndicePdfMem: null,
+  nfeMapaIndiceDeChunks: nfe.nfeMapaIndiceDeChunks || function (chunks, baseIdx) {
+    const map = {};
+    const baseN = Number(baseIdx) || 0;
+    (chunks || []).forEach((lista, i) => {
+      (lista || []).forEach(p => {
+        if (p && p.chave) map[String(p.chave)] = baseN + i;
+      });
+    });
+    return map;
+  },
+  nfeListaUrlPdf: () => 'https://example.test/lista',
+  nfePrefixPdfNuvem: () => 'nfe_pdfs_',
+  nfeIdIndicePdf: () => 'nfe_pdfs_indice',
+  nfeLerIndicePdfNuvem: async () => sandbox._nfeIndicePdfMem,
+  nfeFetchJsonPdf: async (url) => {
+    const u = String(url);
+    if (u.includes('id=like.nfe_pdfs_') && u.includes('select=id')) {
+      return [...store.keys()].filter(k => /^nfe_pdfs_\d+$/.test(k)).map(id => ({ id }));
+    }
+    const min = u.match(/id=in\.\(([^)]+)\)/);
+    if (min) {
+      return min[1].split(',').map(id => store.get(id)).filter(Boolean);
+    }
+    const m = u.match(/id=eq\.([^&]+)/);
+    if (m) {
+      const id = decodeURIComponent(m[1]);
+      const row = store.get(id);
+      return row ? [row] : [];
+    }
+    return [];
+  },
+  nfeGravarIndicePdf: async (map, ate) => {
+    sandbox._nfeIndicePdfMem = { ate, map };
+    store.set('nfe_pdfs_indice', {
+      id: 'nfe_pdfs_indice',
+      data: { __format: 'nfe_pdfs_indice', ate, chunks: map },
+    });
+    return true;
+  },
+};
+vm.createContext(sandbox);
+for (const name of [
+  'nfeContagemRealChunksPdf',
+  'nfeMapaChavesDosChunks',
+  'nfeIndicePdfCompletoParaGravar',
+  'nfeRepararIndicePdfSeIncompleto',
+]) {
+  vm.runInContext(extract(name), sandbox);
+  sandbox[name] = vm.runInContext(name, sandbox);
+}
+
+const total = await sandbox.nfeContagemRealChunksPdf();
+assert(total === 1, 'há 1 bloco legado, veio ' + total);
+
+const mapLegado = await sandbox.nfeMapaChavesDosChunks(0, 1);
+assert(mapLegado[chaveA] === 0, 'bloco 0 mapeia A');
+
+const chunksB = [[{ chave: chaveB, b64: 'JVBERi0y', nome: 'b.pdf' }]];
+const mapMerge = await sandbox.nfeIndicePdfCompletoParaGravar(1, chunksB, 2);
+assert(mapMerge[chaveA] === 0, '2.ª carga mantém A no índice, veio ' + JSON.stringify(mapMerge));
+assert(mapMerge[chaveB] === 1, '2.ª carga acrescenta B no índice');
+
+sandbox._nfeIndicePdfMem = { ate: -1, map: { [chaveB]: 1 } };
+const reparado = await sandbox.nfeRepararIndicePdfSeIncompleto();
+assert(reparado && reparado.ate === 0, 'repara ate incompleto');
+assert(reparado.map[chaveA] === 0, 'reparação recupera A a partir dos bytes');
+
+console.log('ok nfe-pdf-merge');

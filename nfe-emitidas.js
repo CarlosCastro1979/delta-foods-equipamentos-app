@@ -328,8 +328,9 @@
   }
 
   /**
-   * A marca temPdf na célula leve só vale se o índice da nuvem tiver a chave.
-   * Marca sem bloco engana a carga do ZIP e o clique.
+   * O índice acelera a leitura: chave presente → pode marcar temPdf.
+   * Chave ausente = desconhecido (índice parcial/legado) — NUNCA apagar marcas
+   * nem binários; isso apagava PDF válidos na 2.ª carga do ZIP.
    */
   function nfeAplicarIndicePdfNasNotas(notas, map) {
     var idx = map && typeof map === 'object' ? map : {};
@@ -341,37 +342,14 @@
         return;
       }
       var ch = String(n.chave);
-      if (Object.prototype.hasOwnProperty.call(idx, ch)) {
-        if (!n.temPdf && !n.temPdfJunto && !nfeTemAlgumBinario(n)) {
-          var com = Object.assign({}, n);
-          com.temPdf = true;
-          out.push(com);
-          return;
-        }
-        out.push(n);
+      if (Object.prototype.hasOwnProperty.call(idx, ch)
+          && !n.temPdf && !n.temPdfJunto && !nfeTemAlgumBinario(n)) {
+        var com = Object.assign({}, n);
+        com.temPdf = true;
+        out.push(com);
         return;
       }
-      var tinha = !!(n.temPdf || n.temPdfJunto || n.temBoleto
-        || n.pdfNome || n.pdfJuntoNome || n.boletoNome
-        || (Array.isArray(n.boletos) && n.boletos.length)
-        || nfeTemAlgumBinario(n));
-      if (!tinha) {
-        out.push(n);
-        return;
-      }
-      var o = Object.assign({}, n);
-      delete o.temPdf;
-      delete o.temPdfJunto;
-      delete o.temBoleto;
-      delete o.pdfNome;
-      delete o.pdfJuntoNome;
-      delete o.boletoNome;
-      delete o.boletos;
-      delete o.pdfBase64;
-      delete o.pdfJuntoBase64;
-      delete o.boletoBase64;
-      limpas++;
-      out.push(o);
+      out.push(n);
     });
     return { notas: out, limpas: limpas };
   }

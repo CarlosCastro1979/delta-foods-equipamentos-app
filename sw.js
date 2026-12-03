@@ -1,6 +1,6 @@
-// Service Worker v2026-12-03-nfe-pdf-jwt-carga — PDF índice + JWT dist_carga
+// Service Worker v2026-12-03-nfe-pdf-merge-indice — PDF merge sem wipe na 2.ª carga
 // Mantém-se registado (obrigatório para «Instalar aplicação» / PWA standalone).
-const CACHE = 'v2026-12-03-nfe-pdf-jwt-carga';
+const CACHE = 'v2026-12-03-nfe-pdf-merge-indice';
 
 self.addEventListener('install', e => {
   self.skipWaiting();
