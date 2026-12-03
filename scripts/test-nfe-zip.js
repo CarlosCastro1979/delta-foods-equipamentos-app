@@ -334,7 +334,7 @@ function testUiCarga() {
   assert(canal.includes('id="canal-nfe-host"'), 'as notas renderizam-se no menu do canal');
   assert(!canal.includes('type="file"'), 'o menu do canal não carrega o zip');
   assert(html.includes('nfeNotasDoCanal(_nfeNotas, canalId)'), 'o menu do canal usa o filtro por canal');
-  assert(html.includes('v2026-12-03-auth-pin-diario'), 'service worker referido no index');
+  assert(html.includes('v2026-12-03-nfe-pdf-jwt-carga'), 'service worker referido no index');
   assert(!html.includes('v2026-10-21-nfe-mes-quente'), 'service worker antigo já não está no index');
   assert(!html.includes('v2026-10-21-nfe-filtros-rapidos'), 'service worker antigo já não está no index');
   assert(!html.includes('v2026-10-21-contratos-autosave'), 'service worker antigo já não está no index');
@@ -346,7 +346,7 @@ function testUiCarga() {
   assert(!html.includes('v2026-10-02-nf-mesmo-vendedor'), 'service worker referido no index');
   assert(!html.includes('v2026-10-02-vendedor-atual'), 'service worker referido no index');
   assert(!html.includes('v2026-10-02-nfe-pdf'), 'service worker referido no index');
-  assert(sw.includes('v2026-12-03-auth-pin-diario'), 'service worker actualizado');
+  assert(sw.includes('v2026-12-03-nfe-pdf-jwt-carga'), 'service worker actualizado');
   assert(!sw.includes('v2026-10-21-nfe-mes-quente'), 'service worker antigo já não está no sw');
   assert(!sw.includes('v2026-10-21-nfe-filtros-rapidos'), 'service worker antigo já não está no sw');
   assert(!sw.includes('v2026-10-21-contratos-autosave'), 'service worker antigo já não está no sw');
@@ -2294,6 +2294,47 @@ async function testPdfTabletNuvem() {
   assert(!fetchesInd.some(u => u.indexOf('id=like.') >= 0 && u.indexOf('select=data') >= 0), 'com índice não varre todos os blocos');
   const indBlob = blobs.find(b => b && b.size > 0);
   assert(indBlob && Buffer.from(await indBlob.arrayBuffer()).equals(junto), 'o índice abre o PDF junto');
+
+  // Índice «coberto» (ate cobre todos os blocos) mas sem a chave no mapa:
+  // antes saltava a busca; agora varre 0..total e abre o PDF.
+  const fetchesCoberto = [];
+  blobs.length = 0;
+  global._nfePdfChunks = 3;
+  global._nfeIndicePdfMem = null;
+  global.fetch = async (url) => {
+    fetchesCoberto.push(String(url));
+    const u = String(url);
+    if (u.indexOf('nfe_pdfs_indice') >= 0) {
+      return { ok: true, status: 200, json: async () => [{ data: { __format: 'nfe_pdfs_indice', ate: 2, chunks: {} } }] };
+    }
+    if (u.indexOf('id=in.(') >= 0 && u.indexOf('cs.') >= 0) {
+      return { ok: true, status: 200, json: async () => [{ id: 'nfe_pdfs_1' }] };
+    }
+    if (u.indexOf('id=eq.nfe_pdfs_1') >= 0) return { ok: true, status: 200, json: async () => chunk };
+    return { ok: true, status: 200, json: async () => [] };
+  };
+  const toastsCoberto = [];
+  global.toast = (m) => { toastsCoberto.push(String(m)); };
+  const apiCoberto = loadNfeUi([{
+    chave: chave, numero: '55', data: '2026-11-02', cliente: 'Sem marca', valor: 1, status: 'unico', canalId: 'horeca',
+  }], '', 'nfe');
+  await apiCoberto.nfeAbrirPdf(chave);
+  assert(!toastsCoberto.some(t => /não tem PDF|nao tem pdf/i.test(t)), 'índice coberto sem chave ainda abre o PDF, veio ' + toastsCoberto.join('|'));
+  assert(fetchesCoberto.some(u => u.indexOf('id=in.(') >= 0), 'sem chave no mapa varre os blocos, veio ' + fetchesCoberto.join('|'));
+  assert(fetchesCoberto.some(u => u.indexOf('id=eq.nfe_pdfs_1') >= 0), 'depois da busca pede o bloco encontrado');
+  const cobBlob = blobs.find(b => b && b.size > 0);
+  assert(cobBlob && Buffer.from(await cobBlob.arrayBuffer()).equals(junto), 'PDF encontrado apesar do índice coberto vazio');
+
+  fetches.length = 0;
+  global.fetch = async () => { fetches.push('falha-sem-marca'); throw new Error('offline'); };
+  const toastsAuth = [];
+  global.toast = (m) => { toastsAuth.push(String(m)); };
+  const apiAuth = loadNfeUi([{
+    chave: chave, numero: '55', data: '2026-11-02', cliente: 'Sem marca', valor: 1, status: 'unico', canalId: 'horeca',
+  }], '', 'nfe');
+  await apiAuth.nfeAbrirPdf(chave);
+  assert(toastsAuth.some(t => t.indexOf('Não consegui ler o PDF na nuvem') >= 0), 'falha sem marca também aponta sessão/nuvem, veio ' + toastsAuth.join('|'));
+  assert(!toastsAuth.some(t => t.indexOf('Esta NF não tem PDF') >= 0), 'falha sem marca não usa «não tem PDF»');
 
   const fetchesVelha = [];
   global.fetch = async (url) => {
