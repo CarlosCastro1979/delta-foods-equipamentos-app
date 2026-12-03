@@ -334,7 +334,7 @@ function testUiCarga() {
   assert(canal.includes('id="canal-nfe-host"'), 'as notas renderizam-se no menu do canal');
   assert(!canal.includes('type="file"'), 'o menu do canal não carrega o zip');
   assert(html.includes('nfeNotasDoCanal(_nfeNotas, canalId)'), 'o menu do canal usa o filtro por canal');
-  assert(html.includes('v2026-12-03-nfe-pdf-jwt-carga'), 'service worker referido no index');
+  assert(html.includes('v2026-12-03-nfe-pdf-merge-indice'), 'service worker referido no index');
   assert(!html.includes('v2026-10-21-nfe-mes-quente'), 'service worker antigo já não está no index');
   assert(!html.includes('v2026-10-21-nfe-filtros-rapidos'), 'service worker antigo já não está no index');
   assert(!html.includes('v2026-10-21-contratos-autosave'), 'service worker antigo já não está no index');
@@ -346,7 +346,7 @@ function testUiCarga() {
   assert(!html.includes('v2026-10-02-nf-mesmo-vendedor'), 'service worker referido no index');
   assert(!html.includes('v2026-10-02-vendedor-atual'), 'service worker referido no index');
   assert(!html.includes('v2026-10-02-nfe-pdf'), 'service worker referido no index');
-  assert(sw.includes('v2026-12-03-nfe-pdf-jwt-carga'), 'service worker actualizado');
+  assert(sw.includes('v2026-12-03-nfe-pdf-merge-indice'), 'service worker actualizado');
   assert(!sw.includes('v2026-10-21-nfe-mes-quente'), 'service worker antigo já não está no sw');
   assert(!sw.includes('v2026-10-21-nfe-filtros-rapidos'), 'service worker antigo já não está no sw');
   assert(!sw.includes('v2026-10-21-contratos-autosave'), 'service worker antigo já não está no sw');
@@ -1353,14 +1353,16 @@ function testCargaLeve() {
   assert(on.includes('await nfeHidrateMeta()') && !on.includes('await nfeHidrate()'), 'a carga do ZIP não descarrega os PDF já gravados');
   assert(on.includes('nfePdfsPorTratar') && on.includes('nfePersistirAcrescimo'), 'a carga só junta e grava as notas novas');
   assert(on.includes('nfePdfsPorTratar(notasParaPdf, pdfs, { naNuvem: indicePdf })'), 'a carga trata o PDF em falta mesmo quando o índice ainda não está na memória');
-  assert(on.includes('nfeAplicarIndicePdfNasNotas'), 'antes do ZIP limpa a marca de PDF sem bloco na nuvem');
+  assert(on.includes('nfeAplicarIndicePdfNasNotas'), 'antes do ZIP sincroniza marcas a partir do índice (só acrescenta)');
   assert(!on.includes('await nfePersistir(') && !on.includes('nfeLerPdfsNuvem'), 'a carga do ZIP não reenvia nem relê o arquivo de PDF');
   assert(on.includes('nfeArquivoNotas()') && on.includes('nfeAplicarHotPath(reap.notas)'), 'o ZIP junta ao arquivo completo e volta ao hot path');
   const accIni = html.indexOf('async function nfePersistirAcrescimo(');
   const accFim = html.indexOf('function nfeAplicarRegraGuardada(', accIni);
-  const acc = html.slice(accIni, accFim > accIni ? accFim : accIni + 4000);
+  const acc = html.slice(accIni, accFim > accIni ? accFim : accIni + 6000);
   assert(acc.includes('NFE_PDF_CHUNK_PREFIX + (base + i)'), 'os PDF novos entram no fim dos blocos');
   assert(!acc.includes('nfeLimparChunksPdf') && !acc.includes('nfeLerPdfsNuvem'), 'o acréscimo não apaga nem descarrega os blocos antigos');
+  assert(acc.includes('nfeIndicePdfCompletoParaGravar') && acc.includes('nfeContagemRealChunksPdf'), 'o acréscimo repara o índice legado antes de gravar');
+  assert(acc.indexOf('nfeGravarIndicePdf') < acc.indexOf('id: NFE_STORE_ID'), 'grava o índice antes de nfe_emitidas');
   const pdfIni = html.indexOf('async function nfePdfResolvido(');
   const pdf = html.slice(pdfIni, html.indexOf('function nfeEhTelemovel('));
   assert(pdf.includes("idbGet('delta_nfe_pdfs')") && pdf.includes('nfeCarregarPdfDaNuvem'), 'o PDF só é lido ao abrir a NF ou no WhatsApp (IndexedDB ou blocos nfe_pdfs_N)');
@@ -1492,12 +1494,16 @@ function testPdfsPorTratar() {
   assert(semNuvem.chaves.length === 1 && semNuvem.pdfs.length === 4, 'marca sem bytes na nuvem volta a entrar no ZIP, veio ' + semNuvem.pdfs.length);
   const comNuvem = nfe.nfePdfsPorTratar([pronta], [danfe, b1, b2, b3], { naNuvem: { [chave]: 4 } });
   assert(comNuvem.chaves.length === 0 && comNuvem.pdfs.length === 0, 'chave que já está num bloco não se repete');
-  const syncLimpa = nfe.nfeAplicarIndicePdfNasNotas([pronta], {});
-  assert(syncLimpa.limpas === 1 && !syncLimpa.notas[0].temPdf && !syncLimpa.notas[0].temPdfJunto, 'marca sem bloco sai da nota');
+  const syncVazio = nfe.nfeAplicarIndicePdfNasNotas([pronta], {});
+  assert(syncVazio.limpas === 0 && syncVazio.notas[0].temPdf && syncVazio.notas[0].temPdfJunto, 'índice vazio não apaga marca (desconhecido ≠ sem PDF)');
   const syncMantem = nfe.nfeAplicarIndicePdfNasNotas([pronta], { [chave]: 2 });
   assert(syncMantem.limpas === 0 && syncMantem.notas[0].temPdf, 'marca com bloco mantém-se');
-  const semMarca = nfe.nfePdfsPorTratar(syncLimpa.notas, [danfe, b1, b2, b3]);
-  assert(semMarca.chaves.length === 1 && semMarca.pdfs.length === 4, 'depois de limpar a marca o ZIP entra mesmo sem naNuvem');
+  const semMarcaNota = {
+    chave: chave, temPdf: false, temPdfJunto: false, temBoleto: false,
+    pdfNome: '', pdfJuntoNome: '', boletoNome: '', boletos: [],
+  };
+  const semMarca = nfe.nfePdfsPorTratar([semMarcaNota], [danfe, b1, b2, b3]);
+  assert(semMarca.chaves.length === 1 && semMarca.pdfs.length === 4, 'sem marca o ZIP entra mesmo sem naNuvem');
   const faltaJunto = Object.assign({}, pronta, { temPdfJunto: false, pdfJuntoNome: '' });
   const refaz = nfe.nfePdfsPorTratar([faltaJunto], [danfe, b1, b2, b3]);
   assert(refaz.chaves.length === 1 && refaz.pdfs.length === 4, 'sem PDF junto, a DANFE e os boletos voltam a entrar uma vez');

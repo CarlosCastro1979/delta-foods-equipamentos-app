@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- dfb-build: v2026-12-03-nfe-pdf-jwt-carga PDF índice + JWT dist_carga -->
+<!-- dfb-build: v2026-12-03-nfe-pdf-merge-indice PDF merge sem wipe na 2.ª carga -->
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
@@ -16418,7 +16418,11 @@ async function nfePersistirAcrescimo(todas, comBinario) {
   const enviados = inline.concat(novas);
   const ts = new Date().toISOString();
   nfeGuardarAtualizadoEm(ts);
-  const base = Number(_nfePdfChunks) || 0;
+  let base = Number(_nfePdfChunks) || 0;
+  try {
+    const reais = await nfeContagemRealChunksPdf();
+    if (reais > base) base = reais;
+  } catch (_) {}
   const chunks = enviados.length && typeof nfePartirPdfsEmChunks === 'function'
     ? nfePartirPdfsEmChunks(enviados)
     : [];
@@ -16439,6 +16443,15 @@ async function nfePersistirAcrescimo(todas, comBinario) {
     }
   }
   const totalChunks = base + chunks.length;
+  /* Índice completo ANTES de nfe_emitidas — nunca engolir falha (apagava marcas na 2.ª carga). */
+  if (chunks.length) {
+    const mapInd = await nfeIndicePdfCompletoParaGravar(base, chunks, totalChunks);
+    const ate = totalChunks > 0 ? totalChunks - 1 : -1;
+    const okInd = await nfeGravarIndicePdf(mapInd, ate);
+    if (!okInd) {
+      throw new Error('Não consegui gravar o índice dos PDF. Actualiza a página e tenta outra vez.');
+    }
+  }
   const leves = typeof nfeNotaSemPdfBinario === 'function'
     ? arr.map(nfeNotaSemPdfBinario)
     : arr;
@@ -16463,15 +16476,6 @@ async function nfePersistirAcrescimo(todas, comBinario) {
   }
   _nfePdfChunks = totalChunks;
   _nfePdfsInlinePendentes = {};
-  if (chunks.length) {
-    try {
-      const prev = await nfeLerIndicePdfNuvem();
-      const mapInd = Object.assign({}, (prev && prev.map) || {}, nfeMapaIndiceDeChunks(chunks, base));
-      const ate = (prev && Number.isFinite(prev.ate) && prev.ate >= 0) ? (totalChunks - 1) : -1;
-      const okInd = await nfeGravarIndicePdf(mapInd, ate);
-      if (!okInd) console.warn('nfe indice pdf');
-    } catch (e) { console.warn('nfe indice pdf', e); }
-  }
   try { await nfeArquivarPdfsForaDaJanela(todas); } catch (e) { console.warn('nfe arquivo pdf', e); }
   if (typeof nfeMapaPdfs === 'function') _nfePdfsNuvem = nfeMapaPdfs(enviados, _nfePdfsNuvem || {});
   let pdfsPrev = {};
@@ -16683,11 +16687,14 @@ async function nfeHidrateMeta(opts) {
   }
   if (remote != null || _nfeChunksConhecidos) _nfeMetaPronta = true;
   try { await nfeLerIndicePdfNuvem(); } catch (_) {}
+  try { await nfeRepararIndicePdfSeIncompleto(); } catch (e) { console.warn('nfe reparar indice', e); }
   if (typeof nfeAplicarIndicePdfNasNotas === 'function' && typeof _nfeIndicePdfMem !== 'undefined' && _nfeIndicePdfMem && _nfeIndicePdfMem.map) {
+    const marcasAntes = leves.filter(n => n && n.temPdf).length;
     const sync = nfeAplicarIndicePdfNasNotas(leves, _nfeIndicePdfMem.map);
     if (sync && Array.isArray(sync.notas)) {
       leves = sync.notas;
-      if (sync.limpas > 0) {
+      const marcasDepois = leves.filter(n => n && n.temPdf).length;
+      if (marcasDepois > marcasAntes) {
         try {
           await idbSet(NFE_IDB_KEY, { notas: leves, ts: new Date().toISOString() });
         } catch (_) {}
@@ -16812,7 +16819,7 @@ async function nfeOnFiles(ev) {
     if (!(typeof _nfeIndicePdfMem !== 'undefined' && _nfeIndicePdfMem && _nfeIndicePdfMem.map)) {
       try { await nfeLerIndicePdfNuvem(); } catch (_) {}
     }
-    /* Sem índice confirmado, {} faz entrar outra vez o PDF que só tem marca. */
+    /* Índice só acrescenta temPdf; ausente ≠ sem PDF (não apaga marcas). */
     const indicePdf = (typeof _nfeIndicePdfMem !== 'undefined' && _nfeIndicePdfMem && _nfeIndicePdfMem.map) ? _nfeIndicePdfMem.map : {};
     let notasParaPdf = primeiro.notas;
     if (typeof nfeAplicarIndicePdfNasNotas === 'function') {
@@ -18290,6 +18297,85 @@ async function nfeGravarIndicePdf(map, ate) {
   if (!res.ok) return false;
   if (typeof _nfeIndicePdfMem !== 'undefined') _nfeIndicePdfMem = indice;
   return true;
+}
+
+/** Contagem real de blocos nfe_pdfs_N (ignora cache __pdfChunks). */
+async function nfeContagemRealChunksPdf() {
+  const base = nfeListaUrlPdf();
+  const prefix = nfePrefixPdfNuvem();
+  if (!base) return 0;
+  const idRes = await nfeFetchJsonPdf(base + '?id=like.' + prefix + '*&select=id');
+  let max = -1;
+  (idRes || []).forEach(r => {
+    const id = r && r.id;
+    const m = String(id || '').match(new RegExp('^' + prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(\\d+)$'));
+    if (m) max = Math.max(max, parseInt(m[1], 10));
+  });
+  return max + 1;
+}
+
+/** Mapa chave → nº do bloco para o intervalo [desde, ateExclusive). */
+async function nfeMapaChavesDosChunks(desde, ateExclusive) {
+  const map = {};
+  const base = nfeListaUrlPdf();
+  const prefix = nfePrefixPdfNuvem();
+  const ini = Math.max(0, Number(desde) || 0);
+  const fim = Math.max(ini, Number(ateExclusive) || 0);
+  if (!base || fim <= ini) return map;
+  const BATCH = 12;
+  const reId = new RegExp('^' + prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(\\d+)$');
+  for (let start = ini; start < fim; start += BATCH) {
+    const end = Math.min(fim, start + BATCH);
+    const ids = [];
+    for (let i = start; i < end; i++) ids.push(prefix + i);
+    const rows = await nfeFetchJsonPdf(base + '?id=in.(' + ids.join(',') + ')&select=id,data');
+    (rows || []).forEach(r => {
+      const m = String((r && r.id) || '').match(reId);
+      if (!m) return;
+      const idx = parseInt(m[1], 10);
+      const data = r && r.data;
+      const pdfs = data && Array.isArray(data.pdfs) ? data.pdfs : [];
+      pdfs.forEach(p => {
+        if (p && p.chave) map[String(p.chave)] = idx;
+      });
+    });
+  }
+  return map;
+}
+
+/**
+ * Índice a gravar no acréscimo: preserva chaves legadas dos blocos 0..base-1
+ * quando o índice anterior está incompleto (ate < base-1 ou mapa vazio).
+ */
+async function nfeIndicePdfCompletoParaGravar(base, chunksNovos, totalChunks) {
+  let prev = null;
+  try { prev = await nfeLerIndicePdfNuvem(); } catch (_) { prev = null; }
+  const prevAte = prev && Number.isFinite(Number(prev.ate)) ? Number(prev.ate) : -1;
+  const prevMap = (prev && prev.map && typeof prev.map === 'object') ? prev.map : {};
+  let map = Object.assign({}, prevMap);
+  const baseN = Math.max(0, Number(base) || 0);
+  if (baseN > 0 && prevAte < baseN - 1) {
+    const legado = await nfeMapaChavesDosChunks(0, baseN);
+    map = Object.assign({}, legado, map);
+  }
+  Object.assign(map, nfeMapaIndiceDeChunks(chunksNovos || [], baseN));
+  return map;
+}
+
+/** Se o índice cobrir menos blocos do que existem, reconstrói a partir dos bytes. */
+async function nfeRepararIndicePdfSeIncompleto() {
+  let total = 0;
+  try { total = await nfeContagemRealChunksPdf(); } catch (_) { total = 0; }
+  if (total <= 0) return null;
+  let indice = null;
+  try { indice = await nfeLerIndicePdfNuvem(); } catch (_) { indice = null; }
+  const ate = indice && Number.isFinite(Number(indice.ate)) ? Number(indice.ate) : -1;
+  const nMap = indice && indice.map ? Object.keys(indice.map).length : 0;
+  if (ate >= total - 1 && nMap > 0) return indice;
+  const map = await nfeMapaChavesDosChunks(0, total);
+  const ok = await nfeGravarIndicePdf(map, total - 1);
+  if (!ok) return null;
+  return { ate: total - 1, map: map };
 }
 
 /** Tira da nuvem o PDF de notas com mais de 6 meses. Não mexe em chave sem data. */
@@ -51867,12 +51953,12 @@ window.addEventListener('DOMContentLoaded', async () => {
 });
 </script>
 <script>
-// v2026-12-03-nfe-pdf-jwt-carga: PDF índice + JWT dist_carga
+// v2026-12-03-nfe-pdf-merge-indice: PDF merge sem wipe na 2.ª carga
 (function registerSwSafe() {
   if (!('serviceWorker' in navigator)) return;
   var SW_URL = '/delta-foods-equipamentos-app/sw.js';
   var SW_SCOPE = '/delta-foods-equipamentos-app/';
-  var CACHE_KEEP = 'v2026-12-03-nfe-pdf-jwt-carga';
+  var CACHE_KEEP = 'v2026-12-03-nfe-pdf-merge-indice';
 
   function tryRegister() {
     try {
