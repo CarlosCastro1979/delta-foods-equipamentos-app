@@ -1,6 +1,6 @@
-// Service Worker v2026-12-03-auth-otp-codigo — Auth OTP código 6 dígitos
+// Service Worker v2026-12-03-auth-codigo-manual — Auth código acesso manual
 // Mantém-se registado (obrigatório para «Instalar aplicação» / PWA standalone).
-const CACHE = 'v2026-12-03-auth-otp-codigo';
+const CACHE = 'v2026-12-03-auth-codigo-manual';
 
 self.addEventListener('install', e => {
   self.skipWaiting();
