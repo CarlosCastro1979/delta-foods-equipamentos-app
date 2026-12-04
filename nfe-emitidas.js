@@ -36,12 +36,15 @@
   }
 
   function nfeNormNome(s) {
-    return String(s || '')
+    var n = String(s || '')
       .normalize('NFD')
       .replace(/[\u0300-\u036f]/g, '')
       .toUpperCase()
       .replace(/\s+/g, ' ')
       .trim();
+    // Typo SAP / NF antigas: «Moreira» não existe — é Eduardo Madeira (99520020).
+    if (n === 'EDUARDO MOREIRA') n = 'EDUARDO MADEIRA';
+    return n;
   }
 
   function nfeUnescape(s) {

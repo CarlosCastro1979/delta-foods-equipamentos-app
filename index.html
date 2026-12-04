@@ -6276,6 +6276,10 @@ function normalizeVendedorCliente(cli) {
   if (/^(ECOMMERCE\/SELLERS|SITE|VAREJO ONLINE|BALCAO)$/.test(vend)) {
     return { ...cli, vendedor: ECOMMERCE_VENDEDOR_NOME };
   }
+  // Typo SAP: Eduardo Moreira → Madeira (mesmo NPess 99520020).
+  if (vend === 'EDUARDO MOREIRA') {
+    return { ...cli, vendedor: 'EDUARDO MADEIRA' };
+  }
   return cli;
 }
 
@@ -16591,6 +16595,32 @@ async function nfePersistirAcrescimo(todas, comBinario) {
  * CPF sem vendedor → Marcio, par Delta ES ↔ SP → Transferências internas,
  * e CNPJ multi → desambigua pelo código SAP (XML ou vendas do dia).
  */
+/** Rótulo canónico do vendedor na UI de NF (Moreira → Madeira). */
+function nfeVendDisplay(raw) {
+  const r = String(raw == null ? '' : raw).trim();
+  if (!r || r === '—') return r;
+  if (typeof nfeNormNome === 'function' && nfeNormNome(r) === 'EDUARDO MADEIRA') {
+    return 'EDUARDO MADEIRA';
+  }
+  if (typeof normNomeUtilizador === 'function' && normNomeUtilizador(r) === 'EDUARDO MADEIRA') {
+    return 'EDUARDO MADEIRA';
+  }
+  return r;
+}
+
+/** Reescreve vendedor Moreira → Madeira nas notas já gravadas. */
+function nfeCanonizarVendedorNotas(notas) {
+  return (notas || []).map(n => {
+    if (!n) return n;
+    const raw = String(n.vendedor || '').trim();
+    if (!raw) return n;
+    const canon = nfeVendDisplay(raw);
+    if (canon && canon !== raw) return Object.assign({}, n, { vendedor: canon });
+    return n;
+  });
+}
+
+/** Vendas do dia (cod+data+valor) só para desambiguar CNPJ com vários códigos. */
 async function nfeBuscarVendasHintMulti(notas, index) {
   const codSet = new Set();
   const diaSet = new Set();
@@ -16656,7 +16686,7 @@ async function nfeBuscarVendasHintMulti(notas, index) {
 }
 
 async function nfeAplicarRegraGuardada(notas, catalogo, opts) {
-  let base = notas || [];
+  let base = nfeCanonizarVendedorNotas(notas || []);
   let alteradas = 0;
   let transferencias = 0;
   const vendasLinhasOpts = opts && opts.vendasLinhas;
@@ -17744,11 +17774,14 @@ function nfeCmpNota(a, b) {
 
 function nfeGrupoDe(n) {
   const b = nfeBucket(n);
+  const vend = (typeof nfeVendDisplay === 'function')
+    ? (nfeVendDisplay(n && n.vendedor) || '—')
+    : ((n && n.vendedor) || '—');
   if (b === 'cnpj_multiplos') return { canal: 'CNPJ em mais do que um código', vend: '' };
   if (b === 'sem_cliente') return { canal: 'Sem cliente na lista', vend: '' };
-  if (b === 'sem_canal') return { canal: 'Cliente sem canal', vend: (n && n.vendedor) || '—' };
+  if (b === 'sem_canal') return { canal: 'Cliente sem canal', vend };
   if (b === 'canal:transferencias') return { canal: (n && n.canalNome) || 'Transferências internas', vend: '' };
-  return { canal: (n && (n.canalNome || n.canalId)) || 'Canal', vend: (n && n.vendedor) || '—' };
+  return { canal: (n && (n.canalNome || n.canalId)) || 'Canal', vend };
 }
 
 function nfeOrdemCanal(nome) {
@@ -17817,9 +17850,15 @@ function nfeOpcoesVendedor(notas, actual) {
   (notas || []).forEach(n => {
     const key = nfeBucketVend(n);
     if (!key || key === 'sem_vendedor') return;
-    if (!by.has(key)) by.set(key, String((n && n.vendedor) || '').trim() || key);
+    const label = (typeof nfeVendDisplay === 'function')
+      ? (nfeVendDisplay(n && n.vendedor) || key)
+      : (String((n && n.vendedor) || '').trim() || key);
+    if (!by.has(key)) by.set(key, label);
   });
-  if (actual && actual !== 'sem_vendedor' && !by.has(actual)) by.set(actual, actual.replace(/^vend:/, ''));
+  if (actual && actual !== 'sem_vendedor' && !by.has(actual)) {
+    const fallback = actual.replace(/^vend:/, '');
+    by.set(actual, (typeof nfeVendDisplay === 'function' ? nfeVendDisplay(fallback) : fallback) || fallback);
+  }
   const list = [...by.entries()].sort((a, b) => String(a[1]).localeCompare(String(b[1]), 'pt'));
   let html = `<option value=""${actual ? '' : ' selected'}>Todos</option>`;
   if ((notas || []).some(n => nfeBucketVend(n) === 'sem_vendedor') || actual === 'sem_vendedor') {
@@ -18159,10 +18198,13 @@ function nfeResumoCanalRows(notas) {
   (notas || []).forEach(n => {
     const key = nfeBucketVend(n);
     const raw = String((n && n.vendedor) || '').trim();
+    const label = key === 'sem_vendedor'
+      ? 'Sem vendedor'
+      : ((typeof nfeVendDisplay === 'function' ? nfeVendDisplay(raw) : raw) || 'Sem vendedor');
     if (!by.has(key)) {
       by.set(key, {
         key,
-        label: key === 'sem_vendedor' ? 'Sem vendedor' : (raw || 'Sem vendedor'),
+        label,
         n: 0,
         valor: null,
         temValor: false,
