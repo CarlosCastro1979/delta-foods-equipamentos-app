@@ -1,6 +1,6 @@
-// Service Worker v2026-12-04-eduardo-madeira-email — Eduardo acesso Massimo + email madeira@
+// Service Worker v2026-12-04-dist-carga-1gr — Dist carga Mayor 1GR match Excel
 // Mantém-se registado (obrigatório para «Instalar aplicação» / PWA standalone).
-const CACHE = 'v2026-12-04-eduardo-madeira-email';
+const CACHE = 'v2026-12-04-dist-carga-1gr';
 
 self.addEventListener('install', e => {
   self.skipWaiting();
