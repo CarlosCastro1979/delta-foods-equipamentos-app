@@ -1,6 +1,6 @@
-// Service Worker v2026-12-04-cadastro-dados-mestre — Alteração de cadastro → Dados Mestres
+// Service Worker v2026-12-04-nfe-cnpj-multi-cod — CNPJ multi desambigua por código SAP
 // Mantém-se registado (obrigatório para «Instalar aplicação» / PWA standalone).
-const CACHE = 'v2026-12-04-cadastro-dados-mestre';
+const CACHE = 'v2026-12-04-nfe-cnpj-multi-cod';
 
 self.addEventListener('install', e => {
   self.skipWaiting();
