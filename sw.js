@@ -1,6 +1,6 @@
-// Service Worker v2026-12-04-outlook-utf8 — Outlook COM UTF-8 anti-mojibake
+// Service Worker v2026-12-04-dist-eml-fallback — Dist peças/máquinas .eml UTF-8
 // Mantém-se registado (obrigatório para «Instalar aplicação» / PWA standalone).
-const CACHE = 'v2026-12-04-outlook-utf8';
+const CACHE = 'v2026-12-04-dist-eml-fallback';
 
 self.addEventListener('install', e => {
   self.skipWaiting();

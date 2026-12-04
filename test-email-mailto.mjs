@@ -815,14 +815,14 @@ check('serve.ps1 abre rascunho SÓ via COM (nunca /eml — evita argumento invá
   assert.ok(todos.includes('com-v') && todos.includes('X-Delta-Outlook-Bridge'), 'instalador verifica header da ponte');
 });
 
-check('browser aceita ponte com-v3+ e NUNCA faz POST a pontes antigas', () => {
+check('browser exige ponte com-v5+ e NUNCA faz POST a pontes antigas', () => {
   assert.ok(html.includes("OUTLOOK_BRIDGE_VERSION = 'com-v5'"));
-  assert.ok(html.includes('OUTLOOK_BRIDGE_MIN_MAJOR = 3') || html.includes('OUTLOOK_BRIDGE_MIN_MAJOR=3'));
+  assert.ok(html.includes('OUTLOOK_BRIDGE_MIN_MAJOR = 5') || html.includes('OUTLOOK_BRIDGE_MIN_MAJOR=5'));
   assert.ok(html.includes('outlookBridgeVersionOk'));
   assert.ok(html.includes('outlookProbeBridgeVersion'));
   assert.ok(fs.existsSync(path.join(root, 'Atualizar-Ponte-Outlook.bat')), 'bat opcional ainda no repo');
   const ver = html.slice(html.indexOf('function outlookBridgeVersionOk'), html.indexOf('function outlookWarnPonteDesatualizada'));
-  assert.ok(ver.includes('com-v') && ver.includes('MIN_MAJOR'), 'aceita com-v3+ (todos os canais)');
+  assert.ok(ver.includes('com-v') && ver.includes('MIN_MAJOR'), 'valida major da ponte');
   const post = html.slice(html.indexOf('async function outlookPostDraft'), html.indexOf('let _outlookFindInflight'));
   assert.ok(post.includes('outlookProbeBridgeVersion') || post.includes('skipProbe'), 'probe ou skipProbe');
   assert.ok(post.includes("return 'dialog'") || post.includes("'dialog'"), '503 → dialog sem downloads');
@@ -832,12 +832,12 @@ check('browser aceita ponte com-v3+ e NUNCA faz POST a pontes antigas', () => {
   assert.ok(abrir.includes('outlookFindLiveApi'));
   assert.ok(abrir.includes('skipProbe: true'), 'POST sem 2.ª probe (fila monothread)');
   assert.ok(!/for \(const ep of outlookDraftApiUrls\(\)\)/.test(abrir), 'não faz POST a todas as portas');
-  assert.ok(abrir.includes('outlookOpenMailtoPlusExcel'), 'PC sem ponte → mailto');
   assert.ok(abrir.includes("openedEp === 'dialog'"), 'dialog → toast sem download');
-  // Fallback PC: só .eml (não Excel+.eml)
+  // Fallback PC: SEMPRE .eml (com ou sem anexo) — Dist peças/máquinas já não cai no mailto
   const pcFb = abrir.indexOf('PC sem ponte');
-  const pcSlice = pcFb >= 0 ? abrir.slice(pcFb, pcFb + 900) : abrir;
+  const pcSlice = pcFb >= 0 ? abrir.slice(pcFb, pcFb + 1200) : abrir;
   assert.ok(pcSlice.includes('outlookDownloadEml'), 'fallback descarrega .eml');
+  assert.ok(!pcSlice.includes('outlookOpenMailtoPlusExcel'), 'PC sem ponte não usa mailto (UTF-8)');
   assert.ok(!/triggerBlobDownload\(att\.blob/.test(pcSlice), 'fallback NÃO descarrega Excel à parte');
   // Descoberta sequencial — Promise.all saturava o serve.ps1 e o MC00 caía no .eml
   const findFn = html.slice(html.indexOf('async function outlookFindLiveApi'), html.indexOf('async function outlookAbrirEmailTexto'));
@@ -887,22 +887,23 @@ check('SW não intercepta localhost nem API Outlook (Private Network Access)', (
   assert.ok(bypassIdx >= 0 && respondIdx > bypassIdx, 'bypass localhost antes do fetch genérico');
 });
 
-check('PC Windows sem ponte + anexos: só .eml (nunca mailto sem anexo)', () => {
+check('PC Windows sem ponte: sempre .eml (Dist sem anexo já não cai no mailto)', () => {
   const start = html.indexOf('async function outlookAbrirRascunho');
   const end = html.indexOf('\nfunction isAdmin()', start);
   const fn = html.slice(start, end);
   assert.ok(fn.includes('outlookDownloadEml'));
-  assert.ok(fn.includes('NUNCA mailto') || fn.includes('Ponte offline') || fn.includes('já tem o Excel'));
+  assert.ok(fn.includes('SEMPRE .eml') || fn.includes('HTML UTF-8 Base64') || fn.includes('já tem o Excel'));
   assert.ok(!/for \(const ep of outlookDraftApiUrls\(\)\)/.test(fn));
   const pcBlock = fn.indexOf('PC sem ponte');
   assert.ok(pcBlock >= 0);
-  const attIf = fn.indexOf('if (hasAttachments)', pcBlock);
-  assert.ok(attIf > pcBlock, 'ramo if (hasAttachments) no PC');
-  const retEml = fn.indexOf("return emlOk ? 'eml'", attIf);
-  assert.ok(retEml > attIf, 'return eml sem mailto');
-  const attSlice = fn.slice(attIf, retEml + 40);
-  assert.ok(attSlice.includes('outlookDownloadEml'));
-  assert.ok(!attSlice.includes('outlookOpenMailtoPlusExcel'), 'com anexos não abre mailto');
+  const retEml = fn.indexOf("return emlOk ? 'eml'", pcBlock);
+  assert.ok(retEml > pcBlock, 'return eml sem mailto');
+  const pcSlice = fn.slice(pcBlock, retEml + 40);
+  assert.ok(pcSlice.includes('outlookDownloadEml'));
+  assert.ok(!pcSlice.includes('outlookOpenMailtoPlusExcel'), 'sem mailto no fallback PC');
+  assert.ok(html.includes('enviarPedidoDistPecas') && html.includes('enviarPedidoDistEquip'));
+  assert.ok(html.includes("draftName: 'Pedido_Pecas_Distribuidores.eml'"));
+  assert.ok(html.includes('cc: ccList'), 'Dist passa array de CC (não ccString prévio)');
   const probe = html.slice(html.indexOf('async function outlookProbeBridgeVersion'), html.indexOf('async function outlookPostDraft'));
   assert.ok(probe.includes('5000'), 'probe timeout 5000ms (PNA cold-start)');
   assert.ok(!probe.includes('2500') || probe.includes('5000'), 'timeout actualizado');
