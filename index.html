@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- dfb-build: v2026-12-04-dist-carga-1gr Dist carga Mayor 1GR match Excel -->
+<!-- dfb-build: v2026-12-04-dist-carga-preserva Dist carga preserva contratos/tags -->
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
@@ -4753,6 +4753,7 @@ var _unused_placeholder = 1;
               Qty = unidades de equipamento (máx. 20/linha; Excel <code>10,000</code> = 10; se a coluna for peso/valor ou estiver vazia, conta 1). Descrição vem do catálogo quando o Excel não traz texto.<br>
               No registo Dist, a carga agrupa-se por <strong>NF</strong> (data completa + qty + valor) — associa a NF ao contrato.<br>
               O <strong>Total de Eq</strong> por distribuidor soma o valor das linhas importadas.<br>
+              <strong>Reimportar é seguro para o já registado:</strong> contratos, tags e comodato em Registos OK / Contratos em falta <em>não</em> são apagados — só actualiza a pool Excel.<br>
               Se a carga antiga estiver poluída: <strong>Limpar carga local</strong> e voltar a importar o Excel.
             </div>
           </div>
@@ -52004,12 +52005,12 @@ window.addEventListener('DOMContentLoaded', async () => {
 });
 </script>
 <script>
-// v2026-12-04-dist-carga-1gr: Dist carga Mayor 1GR match Excel
+// v2026-12-04-dist-carga-preserva: Dist carga preserva contratos/tags
 (function registerSwSafe() {
   if (!('serviceWorker' in navigator)) return;
   var SW_URL = '/delta-foods-equipamentos-app/sw.js';
   var SW_SCOPE = '/delta-foods-equipamentos-app/';
-  var CACHE_KEEP = 'v2026-12-04-dist-carga-1gr';
+  var CACHE_KEEP = 'v2026-12-04-dist-carga-preserva';
 
   function tryRegister() {
     try {
@@ -56302,7 +56303,9 @@ async function distCargaEquipConfirmMap() {
     if (!ok) return;
   }
 
-  // Guardar local sempre
+  // Guardar local sempre.
+  // IMPORTANTE: isto só actualiza dist_equip_carga (pool Excel). NÃO toca em
+  // registos / dist_contratos / tags / nº de contrato já Guardados.
   const prev = distCargaGetLocal();
   // Qty antiga só dos códigos tocados (+ poluição CEP/nome do mesmo nome) —
   // NÃO somar outro código SAP da mesma empresa (Beer Bev 458529 ≠ 458532).
@@ -56317,7 +56320,7 @@ async function distCargaEquipConfirmMap() {
   if (prevTouchedQty > 0 && qtySum < prevTouchedQty * 0.5) {
     const ok = confirm(
       `A carga actual destes clientes tem ${prevTouchedQty} máquinas e o novo ficheiro só traz ${qtySum}.\n\n`
-      + 'Continuar substitui a carga boa pela nova (podes perder dados).\n\nContinuar?'
+      + 'Continuar substitui a carga Excel (pool). Contratos e tags já registados NÃO são apagados.\n\nContinuar?'
     );
     if (!ok) return;
   }
@@ -56329,6 +56332,7 @@ async function distCargaEquipConfirmMap() {
   distCargaSetLocal(merged);
 
   // Tentar Supabase: apagar carga antiga destes códigos (evita 2×/N× ao reimportar) + insert
+  // Só DELETE em dist_equip_carga — nunca em registos.
   let remoteOk = false;
   try {
     const codList = [...touchedCods].filter(Boolean);
@@ -56380,13 +56384,15 @@ async function distCargaEquipConfirmMap() {
   const box = document.getElementById('dados-dist-equip-map');
   if (box) box.style.display = 'none';
   distCargaEquipRefreshStats();
-  // Se o form Dist estiver aberto com um destes códigos, actualizar UI (salta pergunta)
+  // Form Dist aberto: só refresca a pool — NÃO chamar distPrepareFormForCod
+  // (isso reconstruía cartões e podia apagar nº/tags ainda no ecrã).
   ['f', 'e'].forEach(prefix => {
     const el = document.getElementById(prefix === 'e' ? 'e-cod' : 'f-cod');
     if (!el || !el.value) return;
+    if (!touchedCods.has(distNormCodCliente(el.value))) return;
     const n = document.getElementById(prefix === 'e' ? 'e-nome' : 'f-nome')?.value || '';
-    if (touchedCods.has(distNormCodCliente(el.value))) {
-      distPrepareFormForCod(prefix, el.value, { nome: n });
+    if (typeof distRefreshPoolForCod === 'function') {
+      distRefreshPoolForCod(prefix, el.value, { nome: n });
     }
   });
   const where = remoteOk ? ' (Supabase + local)' : ' (só local — corre o SQL de migration)';
@@ -56395,7 +56401,8 @@ async function distCargaEquipConfirmMap() {
       (skipped ? ` · ${skipped} ignorada(s)` : '') +
       (skippedCep ? ` · ${skippedCep} CEP rejeitado(s)` : '') +
       (skippedNotEquip ? ` · ${skippedNotEquip} café/filtro/outro` : '') +
-      ` · aba "${sheetName}"` + where
+      ` · aba "${sheetName}"` + where +
+      ' · contratos/tags registados mantêm-se'
   );
   if (typeof isCanalDistribuidores === 'function' && isCanalDistribuidores()
       && typeof loadPendentes === 'function') {
