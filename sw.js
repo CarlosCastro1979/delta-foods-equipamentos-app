@@ -1,6 +1,6 @@
-// Service Worker v2026-12-04-dist-eml-fallback — Dist peças/máquinas .eml UTF-8
+// Service Worker v2026-12-04-dist-eduardo-equipa — Eduardo = acesso Massimo Dist
 // Mantém-se registado (obrigatório para «Instalar aplicação» / PWA standalone).
-const CACHE = 'v2026-12-04-dist-eml-fallback';
+const CACHE = 'v2026-12-04-dist-eduardo-equipa';
 
 self.addEventListener('install', e => {
   self.skipWaiting();
