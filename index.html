@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- dfb-build: v2026-12-04-cadastro-dados-mestre Alteração de cadastro → Dados Mestres -->
+<!-- dfb-build: v2026-12-04-cadastro-npess-empresa NPess→GN52/GN53 + vendedor SAP (não só nome) -->
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
@@ -12345,9 +12345,23 @@ function mesclarSapNoCadastro(cadOrig, sap, opts) {
   setSapGanha('tel2', sap.tel2, 'Tel 2');
   set('ie', sap.ie, 'IE');
   set('canal', pgCanalFromSap(sap.canal), 'Canal');
-  set('vendedor', pgVendedorSapFromNome(sap.vendedor), 'Vendedor');
+  // NPess é autoridade: 9953… = Q-Brasil + código 9953…; nome sozinho apontava sempre para 9952.
+  const vendNpess = (typeof pgVendedorSapFromNpess === 'function')
+    ? pgVendedorSapFromNpess(sap.npess)
+    : '';
+  const empNpess = (typeof pgEmpresaFromNpess === 'function')
+    ? pgEmpresaFromNpess(sap.npess)
+    : '';
+  if (empNpess) setSapGanha('empresa', empNpess, 'Empresa');
+  if (vendNpess) setSapGanha('vendedor', vendNpess, 'Vendedor');
+  else set('vendedor', pgVendedorSapFromNome(sap.vendedor), 'Vendedor');
   set('regiao', pgRegiaoFromCep(sap.cep), 'Região');
   setSapGanha('pagto', sap.pagto, 'Cond. Pagamento');
+  // ZD da Lista SAP → Rota da ficha (ex.: "3" / "ZD03" → "3 - Rota 3"), se ainda vazio.
+  if (typeof pgRotaFromSapZd === 'function') {
+    const rotaZd = pgRotaFromSapZd(sap.zd);
+    if (rotaZd) set('rota', rotaZd, 'Rota');
+  }
   return { cad, changed: campos.length > 0, campos };
 }
 
@@ -13635,6 +13649,36 @@ function npessEmpresaLabel(cod) {
   if (gn === 'GN53') return 'QB';
   if (gn === 'GN52') return 'DFB';
   return '';
+}
+
+/** Valor do dropdown pg-empresa a partir do NPess (9953=Q-Brasil, 9952=DFB). */
+function pgEmpresaFromNpess(npess) {
+  const gn = npessEmpresaGn(npess);
+  if (gn === 'GN53') return 'GN53 - Q-Brasil';
+  if (gn === 'GN52') return 'GN52 - Delta Foods Brasil';
+  return '';
+}
+
+/**
+ * Opção exacta do dropdown pg-vendedor pelo NPess (ex.: 99530002 → BOTTELLO QBRASIL).
+ * Não usar só o nome: Massimo/Diogo/Marcio existem em GN52 e GN53.
+ */
+function pgVendedorSapFromNpess(npess) {
+  const want = parseInt(String(npess == null ? '' : npess).replace(/\D/g, ''), 10);
+  if (!want || isNaN(want)) return '';
+  const pools = (typeof PG_VENDEDORES !== 'undefined' && PG_VENDEDORES) ? PG_VENDEDORES : {};
+  const all = [];
+  Object.keys(pools).forEach(k => {
+    (pools[k] || []).forEach(v => { if (v) all.push(v); });
+  });
+  const hit = all.find(v => pgVendedorCodFromOption(v) === want);
+  return hit || '';
+}
+
+/** Empresa a partir de um valor já guardado no vendedor («99530002 - …»). */
+function pgEmpresaFromVendedorSap(vend) {
+  const n = pgVendedorCodFromOption(vend);
+  return isNaN(n) ? '' : pgEmpresaFromNpess(n);
 }
 
 /** Mantém só opções SAP de vendedor cujos NPess pertencem ao canal da app. */
@@ -45958,7 +46002,13 @@ function prosCadastroApplyToForm(cad, p) {
   document.getElementById('pg-cliente-cafe-nao').checked = !isCafe;
   prosGanhoClienteCafeChange();
   setVal('pg-motivo', c.motivo || def.motivo);
-  setVal('pg-empresa', c.empresa || def.empresa);
+  // Preferir empresa do NPess/vendedor SAP (9953=QB) antes do default GN52.
+  let empresa = c.empresa || '';
+  if (!empresa && typeof pgEmpresaFromVendedorSap === 'function') {
+    empresa = pgEmpresaFromVendedorSap(c.vendedor) || '';
+  }
+  if (!empresa) empresa = def.empresa;
+  setVal('pg-empresa', empresa);
   setVal('pg-grupo', c.grupo || def.grupo);
   document.getElementById('pg-nome').value = c.nome || p?.nome || '';
   document.getElementById('pg-cnpj').value = c.cnpj || p?.cnpj || '';
@@ -45988,10 +46038,28 @@ function prosCadastroApplyToForm(cad, p) {
   if (c.prop_equip) Object.entries(c.prop_equip).forEach(([cod, qtd]) => {
     const el = document.getElementById('pg-prop-eq-' + cod); if (el) el.value = qtd;
   });
+  // Rebuild dropdowns com a empresa correcta (GN53) ANTES de seleccionar o vendedor.
   prosGanhoEmpresaChange(); prosGanhoRegiaoChange();
   prosRefreshPagtoDropdown(prosCanalCodFromSelect(document.getElementById('pg-canal')?.value), c.pagto);
   const vend = c.vendedor || PG_VENDEDOR_SAP[p?.vendedor] || '';
-  if (vend) { const sel = document.getElementById('pg-vendedor'); for (const opt of sel.options) { if (opt.value === vend) { sel.value = vend; break; } } }
+  if (vend) {
+    const sel = document.getElementById('pg-vendedor');
+    if (sel) {
+      let matched = false;
+      for (const opt of sel.options) {
+        if (opt.value === vend) { sel.value = vend; matched = true; break; }
+      }
+      // Mesmo NPess com label ligeiramente diferente (ex. ficha antiga vs catálogo).
+      if (!matched && typeof pgVendedorCodFromOption === 'function') {
+        const want = pgVendedorCodFromOption(vend);
+        if (!isNaN(want)) {
+          for (const opt of sel.options) {
+            if (pgVendedorCodFromOption(opt.value) === want) { sel.value = opt.value; break; }
+          }
+        }
+      }
+    }
+  }
 }
 
 function prosGanhoEmpresaChange() {
@@ -46757,6 +46825,7 @@ let _modoAlteracaoCnpj = false;
 let _modoAlteracaoRegisto = null;
 
 // Encontra o valor SAP do vendedor a partir do nome (registos guardam o nome em maiúsculas).
+// Atenção: Massimo/Diogo/Marcio têm códigos GN52 e GN53 — preferir pgVendedorSapFromNpess.
 function pgVendedorSapFromNome(nome) {
   if (!nome) return '';
   const norm = s => String(s || '').toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
@@ -46765,6 +46834,17 @@ function pgVendedorSapFromNome(nome) {
     if (norm(k) === key) return v;
   }
   return '';
+}
+
+/** ZD da Lista SAP → opção pg-rota («3 - Rota 3»). Só 0–9 (ZD03 → 3). */
+function pgRotaFromSapZd(zd) {
+  const s = String(zd == null ? '' : zd).trim();
+  if (!s) return '';
+  const digits = s.replace(/\D/g, '');
+  if (!digits) return '';
+  const n = parseInt(digits, 10);
+  if (isNaN(n) || n < 0 || n > 9) return '';
+  return n + ' - Rota ' + n;
 }
 
 // Formata CNPJ vindo do SAP (só dígitos → 00.000.000/0000-00). Devolve o original se não tiver 14 dígitos.
@@ -48212,7 +48292,7 @@ async function preencherFichaCadastro(r) {
       cadSalvo = fromPros.cad;
       if (fromPros.changed) sapFilled = true;
     }
-    if (sap && (sap.cod || sap.nome || sap.cnpj || sap.rua || sap.email || sap.vendedor)) {
+    if (sap && (sap.cod || sap.nome || sap.cnpj || sap.rua || sap.email || sap.vendedor || sap.npess)) {
       const merged = mesclarSapNoCadastro(cadSalvo, sap, { onlyEmpty: true });
       cadSalvo = merged.cad;
       if (merged.changed) sapFilled = true;
@@ -48224,6 +48304,13 @@ async function preencherFichaCadastro(r) {
           }
         }
       }
+    }
+    // NPess da lista corrige ficha antiga gravada com GN52 / 9952… por engano (ex. 453894 QB).
+    if (sap && sap.npess) {
+      const empN = typeof pgEmpresaFromNpess === 'function' ? pgEmpresaFromNpess(sap.npess) : '';
+      const vendN = typeof pgVendedorSapFromNpess === 'function' ? pgVendedorSapFromNpess(sap.npess) : '';
+      if (empN && cadSalvo.empresa !== empN) { cadSalvo.empresa = empN; sapFilled = true; }
+      if (vendN && cadSalvo.vendedor !== vendN) { cadSalvo.vendedor = vendN; sapFilled = true; }
     }
     prosCadastroApplyToForm(cadSalvo, null);
     const motS = document.getElementById('pg-motivo');
@@ -48268,7 +48355,20 @@ async function preencherFichaCadastro(r) {
     const _sel = document.getElementById('pg-regiao');
     if (_sel) for (const o of _sel.options) { if (o.value.toUpperCase().startsWith(sap.uf.toUpperCase() + ' ')) { cad.regiao = o.value; break; } }
   }
+  // Empresa + vendedor pelo NPess da lista (9953 = Q-Brasil), não pelo nome.
+  if (sap.npess) {
+    const empN = typeof pgEmpresaFromNpess === 'function' ? pgEmpresaFromNpess(sap.npess) : '';
+    const vendN = typeof pgVendedorSapFromNpess === 'function' ? pgVendedorSapFromNpess(sap.npess) : '';
+    if (empN) cad.empresa = empN;
+    if (vendN) cad.vendedor = vendN;
+  }
   if (!cad.vendedor) cad.vendedor = pgVendedorSapFromNome(r.vendedor || sap.vendedor);
+  if (!cad.empresa && typeof pgEmpresaFromVendedorSap === 'function') {
+    cad.empresa = pgEmpresaFromVendedorSap(cad.vendedor) || cad.empresa;
+  }
+  if (!cad.rota && typeof pgRotaFromSapZd === 'function' && sap.zd) {
+    cad.rota = pgRotaFromSapZd(sap.zd) || cad.rota;
+  }
   cad.motivo = 'Alteração de Cliente';
   cad.cliente_cafe = false;
 
