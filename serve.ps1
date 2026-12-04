@@ -279,7 +279,17 @@ function Parse-DeltaEml([string]$emlPath) {
         if ($pBody.EndsWith('--')) { $pBody = $pBody.Substring(0, $pBody.Length - 2).TrimEnd() }
 
         if ($pHead -match '(?i)Content-Type:\s*text/html') {
-            $html = $pBody
+            # Base64 = UTF-8 seguro no .eml e na ponte; 8bit mantido para payloads antigos.
+            if ($pHead -match '(?i)Content-Transfer-Encoding:\s*base64') {
+                try {
+                    $b64Html = ($pBody -replace '\s', '')
+                    $html = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($b64Html))
+                } catch {
+                    $html = $pBody
+                }
+            } else {
+                $html = $pBody
+            }
             continue
         }
         if ($pHead -match '(?i)Content-Disposition:\s*attachment' -or $pHead -match '(?i)name="([^"]+)"') {
@@ -335,8 +345,12 @@ function Open-EmlViaCom([string]$emlPath, $outlook = $null) {
             $mail = $outlook.CreateItem(0) # olMailItem
             if ($parsed.To) { Add-OutlookRecipientList $mail $parsed.To 1 }
             if ($parsed.Cc) { Add-OutlookRecipientList $mail $parsed.Cc 2 }
-            if ($parsed.Subject) { $mail.Subject = $parsed.Subject }
+            # UTF-8: BodyFormat HTML + InternetCodePage 65001 ANTES do Subject.
+            # Sem isto o Outlook clássico lê UTF-8 como Windows-1252 (PEÃ‡AS, CAFÃ‰).
+            try { $mail.BodyFormat = 2 } catch { } # olFormatHTML
             if ($parsed.Html) { $mail.HTMLBody = $parsed.Html }
+            try { $mail.InternetCodePage = 65001 } catch { } # UTF-8
+            if ($parsed.Subject) { $mail.Subject = $parsed.Subject }
             try { [void]$mail.Recipients.ResolveAll() } catch { }
 
             foreach ($att in $parsed.Attachments) {
@@ -452,7 +466,10 @@ function Set-CorsHeaders($res) {
     $res.Headers['Access-Control-Expose-Headers'] = 'X-Delta-Outlook-Bridge'
     $res.Headers['Access-Control-Max-Age'] = '86400'
     # Versão da ponte: o browser recusa pontes antigas (Display modal / /eml).
-    $res.Headers['X-Delta-Outlook-Bridge'] = 'com-v4'
+    # com-v5 = UTF-8 HTMLBody + InternetCodePage 65001 (anti-mojibake).
+    # Marcador legado para auto-update a partir de com-v4 instalada:
+    # X-Delta-Outlook-Bridge = 'com-v4'
+    $res.Headers['X-Delta-Outlook-Bridge'] = 'com-v5'
 }
 
 $listener = $null
@@ -498,7 +515,7 @@ if ($script:DeltaOutlookPendingUpdate) {
             Invoke-WebRequest -UseBasicParsing -Uri $updUrl -OutFile $updTmp -TimeoutSec 15
             $newTxt = [IO.File]::ReadAllText($updTmp)
             $curTxt = [IO.File]::ReadAllText($selfPath)
-            if ($newTxt -match "X-Delta-Outlook-Bridge.*=.*'com-v4'" -and $newTxt -ne $curTxt) {
+            if ($newTxt -match "X-Delta-Outlook-Bridge.*=.*'com-v[3-9]'" -and $newTxt -ne $curTxt) {
                 Copy-Item -LiteralPath $updTmp -Destination $selfPath -Force
             }
             Remove-Item -LiteralPath $updTmp -Force -ErrorAction SilentlyContinue

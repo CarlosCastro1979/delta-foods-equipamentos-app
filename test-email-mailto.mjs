@@ -492,6 +492,7 @@ for (const name of [
   'outlookTxtJuntarSaudacao',
   'outlookWrapHtmlCorpo',
   'outlookFoldMimeLines',
+  'outlookUtf8ToBase64',
 ]) {
   vm.runInContext(extractFn(html, name), context);
 }
@@ -523,7 +524,7 @@ check('outlookTxtJuntarSaudacao: sem parágrafo vazio após Bom dia', () => {
   assert.ok(j.includes('\n\nResumo'), 'resto das linhas em branco mantém-se');
 });
 
-check('outlookAbrirRascunho envolve o HTML; EML continua text/html UTF-8', () => {
+check('outlookAbrirRascunho envolve o HTML; EML text/html UTF-8 em Base64', () => {
   const start = html.indexOf('async function outlookAbrirRascunho');
   const end = html.indexOf('\nfunction isAdmin()', start);
   assert.ok(start >= 0 && end > start);
@@ -532,8 +533,21 @@ check('outlookAbrirRascunho envolve o HTML; EML continua text/html UTF-8', () =>
   assert.ok(fn.includes('outlookFoldMimeLines'));
   assert.ok(fn.includes('X-Unsent: 1'));
   assert.ok(fn.includes('Content-Type: text/html; charset=UTF-8'));
+  assert.ok(fn.includes("Content-Transfer-Encoding: base64"));
+  assert.ok(fn.includes('outlookUtf8ToBase64'));
+  assert.ok(!fn.includes("Content-Transfer-Encoding: 8bit"),
+    'HTML do .eml já não vai em 8bit (Outlook CP1252)');
   assert.ok(!fn.includes('Content-Type: text/plain'),
     'sem text/plain curto que o Outlook use para meter a assinatura no meio');
+});
+
+check('outlookUtf8ToBase64 preserva PEÇAS / CAFÉ / emoji', () => {
+  context.btoa = (bin) => Buffer.from(bin, 'binary').toString('base64');
+  const sample = 'PEDIDO PEÇAS — CAFÉ 🟢';
+  const b64 = context.outlookUtf8ToBase64(sample);
+  const round = Buffer.from(b64, 'base64').toString('utf8');
+  assert.equal(round, sample);
+  assert.ok(!round.includes('PEÃ‡AS') && !round.includes('CAFÃ‰'));
 });
 
 check('outlookFoldMimeLines parte linhas longas sem perder o quadro', () => {
@@ -772,7 +786,11 @@ check('serve.ps1 abre rascunho SÓ via COM (nunca /eml — evita argumento invá
   assert.ok(ps1.includes('CreateItem(0)'));
   assert.ok(ps1.includes('HTMLBody'));
   assert.ok(ps1.includes("X-Delta-Outlook-Bridge") || ps1.includes("'X-Delta-Outlook-Bridge'"));
-  assert.ok(ps1.includes('com-v4'));
+  assert.ok(ps1.includes('com-v5'), 'ponte com-v5 (UTF-8)');
+  assert.ok(ps1.includes("X-Delta-Outlook-Bridge = 'com-v4'"), 'marcador legado para auto-update a partir de v4');
+  assert.ok(ps1.includes('InternetCodePage = 65001'), 'InternetCodePage UTF-8');
+  assert.ok(ps1.includes('BodyFormat = 2'), 'BodyFormat HTML');
+  assert.ok(ps1.includes('Content-Transfer-Encoding:') && ps1.includes('base64'), 'parser HTML base64');
   assert.ok(ps1.includes('Display($false)'), 'Display não-modal (evita caixa de diálogo aberta)');
   assert.ok(!/Display\(\$true\)/.test(ps1), 'sem Display modal');
   assert.ok(ps1.includes('503'), '503 se Outlook tiver diálogo aberto');
@@ -781,6 +799,10 @@ check('serve.ps1 abre rascunho SÓ via COM (nunca /eml — evita argumento invá
   assert.ok(ps1.includes('Recipients.Add'), 'Recipients.Add por endereço');
   assert.ok(!/\$mail\.CC\s*=/.test(ps1), 'não atribui lista a $mail.CC');
   assert.ok(!/\$mail\.To\s*=/.test(ps1), 'não atribui lista a $mail.To');
+  // Subject depois de HTMLBody/code page
+  const openCom = ps1.slice(ps1.indexOf('function Open-EmlViaCom'), ps1.indexOf('function Start-EmlDraft'));
+  assert.ok(openCom.indexOf('HTMLBody') < openCom.indexOf('$mail.Subject'), 'Subject depois do HTMLBody');
+  assert.ok(openCom.indexOf('InternetCodePage') < openCom.indexOf('$mail.Subject'), 'code page antes do Subject');
   // Start-EmlDraft não pode lançar /eml (Start-Process "sucesso" + diálogo Outlook)
   const startFn = ps1.slice(ps1.indexOf('function Start-EmlDraft'), ps1.indexOf('function Complete-EmlDraftFocus'));
   assert.ok(startFn.includes('Open-EmlViaCom'));
@@ -794,7 +816,7 @@ check('serve.ps1 abre rascunho SÓ via COM (nunca /eml — evita argumento invá
 });
 
 check('browser aceita ponte com-v3+ e NUNCA faz POST a pontes antigas', () => {
-  assert.ok(html.includes("OUTLOOK_BRIDGE_VERSION = 'com-v4'"));
+  assert.ok(html.includes("OUTLOOK_BRIDGE_VERSION = 'com-v5'"));
   assert.ok(html.includes('OUTLOOK_BRIDGE_MIN_MAJOR = 3') || html.includes('OUTLOOK_BRIDGE_MIN_MAJOR=3'));
   assert.ok(html.includes('outlookBridgeVersionOk'));
   assert.ok(html.includes('outlookProbeBridgeVersion'));
@@ -861,7 +883,7 @@ check('SW não intercepta localhost nem API Outlook (Private Network Access)', (
   assert.ok(sw.includes('url.origin !== self.location.origin'));
   // O early-return tem de existir ANTES do respondWith genérico
   const bypassIdx = sw.indexOf("host === 'localhost'");
-  const respondIdx = sw.lastIndexOf('e.respondWith(fetch(req))');
+  const respondIdx = sw.lastIndexOf('e.respondWith(fetch(req');
   assert.ok(bypassIdx >= 0 && respondIdx > bypassIdx, 'bypass localhost antes do fetch genérico');
 });
 
