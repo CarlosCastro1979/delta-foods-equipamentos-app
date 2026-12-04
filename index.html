@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- dfb-build: v2026-12-04-cadastro-npess-empresa NPess→GN52/GN53 + vendedor SAP (não só nome) -->
+<!-- dfb-build: v2026-12-04-email-sem-cc-remetente Remetente nunca em CC dos emails que envia -->
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
@@ -40561,6 +40561,35 @@ function remetenteEhMarcio(remetente) {
   return remetenteEhUtilizador(remetente, 'MARCIO GORGA', CC_FIXO_MARCIO);
 }
 
+/** Email do remetente (nome de login, email cru, ou utilizador actual). */
+function emailDoRemetente(remetente) {
+  let rem = remetente;
+  if ((rem == null || String(rem).trim() === '') && typeof getUtilizadorAtual === 'function') {
+    rem = getUtilizadorAtual();
+  }
+  rem = String(rem == null ? '' : rem).trim();
+  if (!rem) return '';
+  if (rem.includes('@')) {
+    return (typeof outlookSanitizeEmail === 'function'
+      ? outlookSanitizeEmail(rem)
+      : rem).toLowerCase();
+  }
+  if (typeof getEmailUtilizador === 'function') {
+    return String(getEmailUtilizador(rem) || '').toLowerCase();
+  }
+  return '';
+}
+
+/** Remove o próprio remetente do CC — ninguém precisa de cópia do email que envia. */
+function ccSemEmailRemetente(cc, remetente) {
+  const remEmail = emailDoRemetente(remetente);
+  const list = typeof outlookMailtoAddrList === 'function'
+    ? outlookMailtoAddrList(cc)
+    : [].concat(cc || []).map(e => String(e || '').trim()).filter(Boolean);
+  if (!remEmail) return list;
+  return list.filter(e => String(e).toLowerCase() !== remEmail);
+}
+
 /**
  * Email do comercial do cliente (SAP «99520003 - BOTTELLO…», nome, ou NPess).
  * Regra app-wide: se não for ele a enviar, tem de ir em CC.
@@ -40692,6 +40721,10 @@ function ccString(cc, opts) {
     } else if (!arr.some(e => e.toLowerCase() === marcio)) {
       arr = outlookMailtoAddrList(arr.concat(CC_FIXO_MARCIO));
     }
+  }
+  // Nunca pôr o próprio remetente em CC (ex. Carlos a enviar alteração a Dados Mestres).
+  if (typeof ccSemEmailRemetente === 'function') {
+    arr = ccSemEmailRemetente(arr, remetente);
   }
   return arr.join('; ');
 }
@@ -41601,10 +41634,12 @@ async function outlookAbrirRascunho({
   const remetenteNome = (typeof getUtilizadorAtual === 'function') ? getUtilizadorAtual() : '';
   let ccVal;
   if (ccExact) {
-    ccVal = (typeof outlookMailtoAddrList === 'function'
-      ? outlookMailtoAddrList(cc)
-      : String(cc || '').split(/[;,]/).map(s => s.trim()).filter(Boolean)
-    ).join('; ');
+    const exactList = (typeof ccSemEmailRemetente === 'function')
+      ? ccSemEmailRemetente(cc, remetenteNome)
+      : (typeof outlookMailtoAddrList === 'function'
+        ? outlookMailtoAddrList(cc)
+        : String(cc || '').split(/[;,]/).map(s => s.trim()).filter(Boolean));
+    ccVal = exactList.join('; ');
   } else {
     ccVal = (typeof ccString === 'function')
       ? ccString((cc == null || cc === '') ? [] : cc, { to, remetente: remetenteNome })
@@ -41618,6 +41653,10 @@ async function outlookAbrirRascunho({
     // Normalizar: aceitar vírgula ou ; na entrada → sempre ;
     if (ccVal) {
       ccVal = ccVal.split(/[,;]/).map(s => s.trim()).filter(Boolean).join('; ');
+    }
+    // Cinto: mesmo se ccString antigo, nunca CC do próprio remetente.
+    if (typeof ccSemEmailRemetente === 'function' && ccVal) {
+      ccVal = ccSemEmailRemetente(ccVal, remetenteNome).join('; ');
     }
   }
   // Assinatura do Outlook: após o 1.º </p> se o corpo tiver vários blocos.
@@ -46761,9 +46800,17 @@ ${prosCadastroResumoEmailText(dados)}
 ${propTexto ? `\nProposta de negócio:\n${String(propTexto).trim()}\n` : ''}
 ${fechoTxt}Cumprimentos,
 ${remetente}${remetenteEmail ? '\n' + remetenteEmail : ''}`;
+  let ccOut = Array.isArray(politica.cc) ? politica.cc.slice() : [];
+  // Quem envia não fica em CC (Carlos a mandar alteração → só Dados Mestres + comercial).
+  if (typeof ccSemEmailRemetente === 'function') {
+    ccOut = ccSemEmailRemetente(ccOut, remetente);
+  } else if (remetenteEmail) {
+    const remLow = remetenteEmail.toLowerCase();
+    ccOut = ccOut.filter(e => String(e || '').toLowerCase() !== remLow);
+  }
   return {
     to: politica.to,
-    cc: Array.isArray(politica.cc) ? politica.cc : [],
+    cc: ccOut,
     subject: `${motivo} - ${(dados && dados.nome) || 'Cliente'}`,
     html,
     bodyTxt,
@@ -46792,6 +46839,9 @@ async function prosAbrirEmailCadastro(dados, opts = {}) {
       (dados && dados.vendedor) || opts.vendedor || '',
       remetente
     );
+  }
+  if (typeof ccSemEmailRemetente === 'function') {
+    cc = ccSemEmailRemetente(cc, remetente);
   }
   return outlookAbrirRascunho({
     to: mail.to,
