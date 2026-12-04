@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- dfb-build: v2026-12-04-nfe-eduardo-madeira NF Dist: Moreira→Madeira no resumo/lista -->
+<!-- dfb-build: v2026-12-04-nfe-cnpj-multi-cod CNPJ multi → desambigua pelo código SAP / vendas do dia -->
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
@@ -2214,7 +2214,7 @@ var _unused_placeholder = 1;
 </script>
 <script src="simulador-template.js"></script>
 <script src="pdf-lib.min.js"></script>
-  <script src="nfe-emitidas.js?v=2026-12-04-eduardo-madeira"></script>
+<script src="nfe-emitidas.js?v=2026-12-04-cnpj-multi-cod"></script>
 <script src="comissao-rc-mapa.js"></script>
 <script src="comissao-rc.js?v=2026-12-02-lista-sap-tel-cpgt"></script>
 <script src="portal-rc.js?v=2026-12-02-lista-sap-tel-cpgt"></script>
@@ -16592,7 +16592,8 @@ async function nfePersistirAcrescimo(todas, comBinario) {
 /**
  * Junta local + cloud. Não grava a meio de um parse — só reconcilia o que já estava guardado.
  * Nome no vendas_cliente com o mesmo NPess atual (um código ou vários do mesmo vendedor),
- * CPF sem vendedor → Marcio, e por fim o par Delta ES ↔ SP → Transferências internas (sai do Marcio).
+ * CPF sem vendedor → Marcio, par Delta ES ↔ SP → Transferências internas,
+ * e CNPJ multi → desambigua pelo código SAP (XML ou vendas do dia).
  */
 /** Rótulo canónico do vendedor na UI de NF (Moreira → Madeira). */
 function nfeVendDisplay(raw) {
@@ -16619,12 +16620,81 @@ function nfeCanonizarVendedorNotas(notas) {
   });
 }
 
-function nfeAplicarRegraGuardada(notas, catalogo) {
+/** Vendas do dia (cod+data+valor) só para desambiguar CNPJ com vários códigos. */
+async function nfeBuscarVendasHintMulti(notas, index) {
+  const codSet = new Set();
+  const diaSet = new Set();
+  (notas || []).forEach(n => {
+    if (!n) return;
+    const dia = (typeof nfeDiaDeData === 'function' ? nfeDiaDeData(n.data) : nfeDiaIso(n));
+    if (dia) diaSet.add(dia);
+    const cods = Array.isArray(n.codigos) ? n.codigos.slice() : [];
+    if (!cods.length && index && typeof nfeNormDoc === 'function') {
+      const dest = nfeNormDoc(n.destDoc);
+      const hits = (dest && index.get && index.get(dest)) || [];
+      hits.forEach(h => { if (h && h.cod != null) cods.push(h.cod); });
+    }
+    cods.forEach(c => {
+      const norm = typeof nfeNormCodSap === 'function'
+        ? nfeNormCodSap(c)
+        : String(c || '').replace(/\D/g, '').replace(/^0+/, '');
+      if (norm) codSet.add(norm);
+    });
+  });
+  if (!codSet.size || !diaSet.size) return [];
+  try {
+    const cols = typeof detectarColunasVendasQuadro === 'function'
+      ? await detectarColunasVendasQuadro()
+      : (window._vendasColunasExtra || {});
+    const select = (cols && cols.valor) ? 'cod,data,valor' : 'cod,data';
+    const cods = Array.from(codSet);
+    const dias = Array.from(diaSet);
+    const out = [];
+    const pageSize = 1000;
+    async function pagina(filtro) {
+      let from = 0;
+      while (true) {
+        const to = from + pageSize - 1;
+        const url = SUPA_VENDAS + '?select=' + select + '&' + filtro + '&order=id.asc';
+        const res = await fetch(url, { headers: Object.assign({}, HEADERS, { Range: from + '-' + to }) });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const page = await res.json();
+        if (!Array.isArray(page) || !page.length) break;
+        for (let i = 0; i < page.length; i++) out.push(page[i]);
+        from += page.length;
+        if (page.length < pageSize) break;
+        if (from > 50000) break;
+      }
+    }
+    for (let i = 0; i < cods.length; i += 40) {
+      const chunk = cods.slice(i, i + 40);
+      const inList = chunk.map(c => encodeURIComponent(c)).join(',');
+      for (let j = 0; j < dias.length; j++) {
+        const dia = dias[j];
+        await pagina('cod=in.(' + inList + ')&data=eq.' + encodeURIComponent(dia));
+        const br = String(dia).replace(/^(\d{4})-(\d{2})-(\d{2})$/, '$3.$2.$1');
+        if (br && br !== dia) {
+          await pagina('cod=in.(' + inList + ')&data=eq.' + encodeURIComponent(br));
+        }
+      }
+    }
+    return out;
+  } catch (e) {
+    console.warn('nfeBuscarVendasHintMulti:', e);
+    return [];
+  }
+}
+
+async function nfeAplicarRegraGuardada(notas, catalogo, opts) {
   let base = nfeCanonizarVendedorNotas(notas || []);
   let alteradas = 0;
   let transferencias = 0;
+  const vendasLinhasOpts = opts && opts.vendasLinhas;
+  let indexMulti = opts && opts.index;
   if (typeof nfeReaplicarVendedorPorNome === 'function' && catalogo && catalogo.length) {
-    const nome = nfeReaplicarVendedorPorNome(base, catalogo, nfeCanalDeNpess);
+    const nome = nfeReaplicarVendedorPorNome(base, catalogo, nfeCanalDeNpess, {
+      vendasLinhas: vendasLinhasOpts,
+    });
     base = (nome.notas || []).map(n => (typeof nfeComCanal === 'function' ? nfeComCanal(n) : n));
     alteradas += nome.alteradas || 0;
   }
@@ -16638,6 +16708,26 @@ function nfeAplicarRegraGuardada(notas, catalogo) {
     base = (tr.notas || []).map(n => (typeof nfeComCanal === 'function' ? nfeComCanal(n) : n));
     transferencias = tr.alteradas || 0;
     alteradas += transferencias;
+  }
+  if (typeof nfeReaplicarCnpjMultiplos === 'function') {
+    const multi = (base || []).filter(n => n && n.status === 'cnpj_multiplos');
+    if (multi.length) {
+      if (!indexMulti) {
+        try {
+          const clientes = await nfeGarantirClientes();
+          indexMulti = nfeIndexClientes(clientes);
+        } catch (_) { indexMulti = null; }
+      }
+      if (indexMulti) {
+        let vendasLinhas = vendasLinhasOpts;
+        if (!vendasLinhas) vendasLinhas = await nfeBuscarVendasHintMulti(multi, indexMulti);
+        const r = nfeReaplicarCnpjMultiplos(base, indexMulti, nfeCanalDeNpess, catalogo, {
+          vendasLinhas: vendasLinhas,
+        });
+        base = (r.notas || []).map(n => (typeof nfeComCanal === 'function' ? nfeComCanal(n) : n));
+        alteradas += r.alteradas || 0;
+      }
+    }
   }
   return { notas: base, alteradas: alteradas, transferencias: transferencias };
 }
@@ -16695,7 +16785,7 @@ async function nfeHidrate() {
   if (typeof nfeJuntarPdfsLocais === 'function') local = nfeJuntarPdfsLocais(local, pdfsTodos);
   const catalogoNomes = await nfeCatalogoPronto();
   if (remote == null) {
-    const reap = nfeAplicarRegraGuardada(local, catalogoNomes);
+    const reap = await nfeAplicarRegraGuardada(local, catalogoNomes);
     const todas = typeof nfeJuntarPdfsLocais === 'function' ? nfeJuntarPdfsLocais(reap.notas, pdfsTodos) : reap.notas;
     if (reap.alteradas > 0) {
       try { await idbSet(NFE_IDB_KEY, { notas: reap.notas.map(n => (typeof nfeNotaSemPdfBinario === 'function' ? nfeNotaSemPdfBinario(n) : n)), ts: new Date().toISOString() }); } catch (_) {}
@@ -16705,7 +16795,7 @@ async function nfeHidrate() {
     return;
   }
   const merged = nfeMergeNotas(local, remote);
-  const reap = nfeAplicarRegraGuardada(merged.notas, catalogoNomes);
+  const reap = await nfeAplicarRegraGuardada(merged.notas, catalogoNomes);
   const todas = typeof nfeJuntarPdfsLocais === 'function' ? nfeJuntarPdfsLocais(reap.notas, pdfsTodos) : reap.notas;
   const localSet = new Set(local.map(n => n && n.chave).filter(Boolean));
   const remoteBy = new Map();
@@ -16781,12 +16871,12 @@ async function nfeHidrateMeta(opts) {
   let alteradas = 0;
   let faltaLocal = false;
   if (remote == null) {
-    const reap = nfeAplicarRegraGuardada(local, catalogoNomes);
+    const reap = await nfeAplicarRegraGuardada(local, catalogoNomes);
     base = reap.notas;
     alteradas = reap.alteradas || 0;
   } else {
     const merged = nfeMergeNotas(local, remote);
-    const reap = nfeAplicarRegraGuardada(merged.notas, catalogoNomes);
+    const reap = await nfeAplicarRegraGuardada(merged.notas, catalogoNomes);
     base = reap.notas;
     alteradas = reap.alteradas || 0;
     const localSet = new Set(local.map(n => n && n.chave).filter(Boolean));
@@ -16925,10 +17015,21 @@ async function nfeOnFiles(ev) {
     }
     let atrib = [];
     const catalogoNomes = await nfeCatalogoPronto();
+    let indexCarga = null;
     if (parsed.length) {
       const clientes = await nfeGarantirClientes();
-      const index = nfeIndexClientes(clientes);
-      atrib = parsed.map(n => nfeComCanal(nfeCruzarNota(n, index, nfeCanalDeNpess, catalogoNomes)));
+      indexCarga = nfeIndexClientes(clientes);
+      atrib = parsed.map(n => nfeComCanal(nfeCruzarNota(n, indexCarga, nfeCanalDeNpess, catalogoNomes)));
+      const multiFresh = atrib.filter(n => n && n.status === 'cnpj_multiplos');
+      if (multiFresh.length) {
+        const vendasLinhas = await nfeBuscarVendasHintMulti(multiFresh, indexCarga);
+        if (vendasLinhas && vendasLinhas.length) {
+          atrib = atrib.map(n => {
+            if (!n || n.status !== 'cnpj_multiplos') return n;
+            return nfeComCanal(nfeCruzarNota(n, indexCarga, nfeCanalDeNpess, catalogoNomes, { vendasLinhas }));
+          });
+        }
+      }
     }
     /* Junta ao arquivo completo — `_nfeNotas` pode ser só os meses quentes. */
     const primeiro = nfeMergeNotas(nfeArquivoNotas(), atrib);
@@ -16964,7 +17065,7 @@ async function nfeOnFiles(ev) {
         : { notas: comBoleto.notas, juntos: 0, falhas: 0 };
     }
     const merged = nfeMergeNotas(notasParaPdf, junto.notas);
-    const reap = nfeAplicarRegraGuardada(merged.notas, catalogoNomes);
+    const reap = await nfeAplicarRegraGuardada(merged.notas, catalogoNomes, { index: indexCarga });
     if (primeiro.novas > 0 || reap.alteradas > 0 || chavesNovas.size) {
       _nfeStatusMsg = 'A gravar as notas novas…';
       nfeSyncVistas();
@@ -52262,12 +52363,12 @@ window.addEventListener('DOMContentLoaded', async () => {
 });
 </script>
 <script>
-// v2026-12-04-cadastro-dados-mestre: Alteração de cadastro → Dados Mestres
+// v2026-12-04-nfe-cnpj-multi-cod: CNPJ multi desambigua por código SAP
 (function registerSwSafe() {
   if (!('serviceWorker' in navigator)) return;
   var SW_URL = '/delta-foods-equipamentos-app/sw.js';
   var SW_SCOPE = '/delta-foods-equipamentos-app/';
-  var CACHE_KEEP = 'v2026-12-04-cadastro-dados-mestre';
+  var CACHE_KEEP = 'v2026-12-04-nfe-cnpj-multi-cod';
 
   function tryRegister() {
     try {

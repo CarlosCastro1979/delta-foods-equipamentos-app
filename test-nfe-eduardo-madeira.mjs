@@ -99,8 +99,12 @@ check('nfeCanonizarVendedorNotas reescreve o campo', () => {
   assert.equal(out[1].vendedor, 'MASSIMO BOTTELLO');
 });
 
-check('script nfe-emitidas com cache-bust Madeira', () => {
-  assert.ok(/nfe-emitidas\.js\?v=[^"]*eduardo-madeira/.test(html));
+check('script nfe-emitidas com cache-bust actual', () => {
+  assert.ok(/nfe-emitidas\.js\?v=[^"]+/.test(html), 'nfe-emitidas.js tem cache-bust');
+  assert.ok(
+    /nfe-emitidas\.js\?v=[^"]*(?:eduardo-madeira|cnpj-multi-cod)/.test(html),
+    'cache-bust reflecte Madeira ou multi-cod'
+  );
 });
 
 if (process.exitCode) process.exit(process.exitCode);

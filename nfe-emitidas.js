@@ -71,6 +71,65 @@
     return m ? m[1] : '';
   }
 
+  /** Código SAP: só dígitos, sem zeros à esquerda. */
+  function nfeNormCodSap(cod) {
+    var s = String(cod == null ? '' : cod).replace(/\u00a0/g, ' ').trim().split(/\s+/)[0];
+    s = s.replace(/\D/g, '');
+    if (!s) return '';
+    return s.replace(/^0+/, '') || '0';
+  }
+
+  /**
+   * Dia ISO YYYY-MM-DD a partir de dhEmi / dEmi / data BR.
+   * Sem hora — serve para cruzar NF com vendas do mesmo dia.
+   */
+  function nfeDiaDeData(data) {
+    var s = String(data || '').trim();
+    if (/^\d{4}-\d{2}-\d{2}/.test(s)) return s.slice(0, 10);
+    var m = s.match(/^(\d{1,2})[./](\d{1,2})[./](\d{4})/);
+    if (!m) return '';
+    var dd = String(parseInt(m[1], 10)).padStart(2, '0');
+    var mm = String(parseInt(m[2], 10)).padStart(2, '0');
+    if (mm < '01' || mm > '12' || dd < '01' || dd > '31') return '';
+    return m[3] + '-' + mm + '-' + dd;
+  }
+
+  /**
+   * Código de cliente SAP no XML (infAdic / obsCont) quando o CNPJ tem vários códigos.
+   * Só aceita rótulos explícitos — não inventa a partir do nº da NF.
+   */
+  function nfeExtrairCodClienteXml(raw, filename) {
+    var text = '';
+    var inf = nfeBlock(raw, 'infAdic') || '';
+    if (inf) {
+      text += ' ' + nfeFirstTag(inf, 'infCpl');
+      var obsRe = /<(?:[\w.-]+:)?obsCont\b[^>]*>([\s\S]*?)<\/(?:[\w.-]+:)?obsCont>/gi;
+      var om;
+      while ((om = obsRe.exec(inf))) {
+        var bloco = om[1] || '';
+        var campo = nfeFirstTag(bloco, 'xCampo');
+        var valor = nfeFirstTag(bloco, 'xTexto');
+        text += ' ' + campo + ' ' + valor;
+      }
+    }
+    text += ' ' + nfeFirstTag(raw, 'infCpl');
+    text = text.replace(/\s+/g, ' ').trim();
+    if (text) {
+      var patterns = [
+        /c[oó]d(?:igo|\.)?\s*(?:do\s*)?cliente\s*[:=]?\s*(\d{4,10})\b/i,
+        /\bcliente\s*[:=]\s*(\d{4,10})\b/i,
+        /\bparceiro\s*[:=]?\s*(\d{4,10})\b/i,
+        /\bkunnr\s*[:=]?\s*(\d{4,10})\b/i,
+      ];
+      for (var i = 0; i < patterns.length; i++) {
+        var m = text.match(patterns[i]);
+        if (m) return nfeNormCodSap(m[1]);
+      }
+    }
+    void filename;
+    return '';
+  }
+
   function nfeParseXml(xmlText, filename) {
     var raw = String(xmlText || '').replace(/^\uFEFF/, '').trim();
     if (!raw || raw.charAt(0) !== '<') return null;
@@ -97,6 +156,7 @@
     var valor = vRaw === '' ? null : Number(String(vRaw).replace(',', '.'));
     if (valor != null && !Number.isFinite(valor)) valor = null;
     if (valor != null) valor = Math.round(valor * 100) / 100;
+    var codHint = nfeExtrairCodClienteXml(raw, filename);
 
     return {
       chave: chave,
@@ -108,6 +168,7 @@
       data: nfeFirstTag(ide, 'dhEmi') || nfeFirstTag(ide, 'dEmi'),
       valor: valor,
       arquivo: filename ? String(filename).split(/[/\\]/).pop() : '',
+      codHint: codHint || '',
     };
   }
 
@@ -136,9 +197,9 @@
   /**
    * CNPJ único → canal e vendedor desse código.
    * CNPJ repetido: se todos os códigos partilham o mesmo canal e o mesmo vendedor, fica definido.
-   * Se divergirem, não escolhe ao acaso.
+   * Se divergirem, não escolhe ao acaso — salvo quando `codPreferido` aponta para um dos códigos.
    */
-  function nfeAtribuirDestinatario(hits, canalDeNpess) {
+  function nfeAtribuirDestinatario(hits, canalDeNpess, codPreferido) {
     var list = Array.isArray(hits) ? hits.filter(Boolean) : [];
     var vazio = {
       status: NFE_STATUS_SEM,
@@ -150,6 +211,15 @@
       rotulo: '',
     };
     if (!list.length) return vazio;
+
+    var prefer = nfeNormCodSap(codPreferido);
+    if (prefer) {
+      var filtrados = list.filter(function (c) {
+        return nfeNormCodSap(c && c.cod) === prefer;
+      });
+      if (filtrados.length === 1) list = filtrados;
+      else if (filtrados.length > 1) list = filtrados;
+    }
 
     var enriched = list.map(function (c) {
       var npess = parseInt(c.npess, 10) || 0;
@@ -188,15 +258,69 @@
       return a.cod.localeCompare(b.cod, 'pt', { numeric: true });
     });
     var pick = enriched[0];
+    /* Preferência → esse código. Sem preferência e vários códigos do mesmo vendedor → o menor (estável). */
+    var codOut = pick.cod;
+    if (prefer && nfeNormCodSap(pick.cod) === prefer) codOut = pick.cod;
     return {
       status: NFE_STATUS_UNICO,
       canalId: pick.canalId,
       vendedor: pick.vendedor,
-      cod: pick.cod,
+      cod: codOut,
       npess: pick.npess ? String(pick.npess) : '',
-      codigos: codigos,
+      codigos: prefer ? [nfeNormCodSap(codOut) || codOut].filter(Boolean) : codigos,
       rotulo: '',
     };
+  }
+
+  /**
+   * Entre códigos candidatos do mesmo CNPJ, escolhe o que tem venda no dia da NF
+   * com o mesmo valor (céntimos). Se só um candidato tem movimento nesse dia, usa esse.
+   * linhas: { cod, data, valor }
+   */
+  function nfeEscolherCodPorVendas(codigosCandidatos, nota, linhas) {
+    var cand = {};
+    (codigosCandidatos || []).forEach(function (c) {
+      var n = nfeNormCodSap(c);
+      if (n) cand[n] = true;
+    });
+    var dia = nfeDiaDeData(nota && nota.data);
+    var valor = nota && nota.valor;
+    if (!dia || !Object.keys(cand).length) return '';
+    var alvo = (valor != null && Number.isFinite(Number(valor)))
+      ? Math.round(Number(valor) * 100)
+      : null;
+
+    var soma = {};
+    var linhaExact = {};
+    (linhas || []).forEach(function (row) {
+      if (!row) return;
+      var cod = nfeNormCodSap(row.cod);
+      if (!cand[cod]) return;
+      var d = nfeDiaDeData(row.data);
+      if (d !== dia) return;
+      var v = Number(row.valor);
+      if (!Number.isFinite(v)) {
+        /* Sem valor: só marca presença no dia. */
+        if (soma[cod] == null) soma[cod] = null;
+        return;
+      }
+      var cents = Math.round(v * 100);
+      soma[cod] = (soma[cod] || 0) + cents;
+      if (alvo != null && cents === alvo) linhaExact[cod] = true;
+    });
+
+    if (alvo != null) {
+      var exactSum = Object.keys(soma).filter(function (c) {
+        return soma[c] === alvo;
+      });
+      if (exactSum.length === 1) return exactSum[0];
+      var exactLine = Object.keys(linhaExact);
+      if (exactLine.length === 1) return exactLine[0];
+    }
+
+    var comMov = Object.keys(soma);
+    if (comMov.length === 1) return comMov[0];
+    return '';
   }
 
   function nfeDocEhCpf(doc) {
@@ -256,16 +380,46 @@
    * Transferência Delta ES ↔ SP fica nesse canal, sem vendedor.
    * O resto: CNPJ na lista, ou nome no catálogo com o NPess atual de 2026.
    * CPF sem vendedor vai para o Marcio / Ecommerce.
+   * opts: { codPreferido, vendasLinhas } — desambigua CNPJ com vários códigos/vendedores.
    */
-  function nfeCruzarNota(nota, index, canalDeNpess, catalogo) {
+  function nfeCruzarNota(nota, index, canalDeNpess, catalogo, opts) {
     if (nfeEhTransferenciaInterna(nota)) return nfeComTransferenciaInterna(nota);
+    opts = opts || {};
+    var codPreferido = nfeNormCodSap(
+      opts.codPreferido || (nota && (nota.codHint || nota.cod)) || ''
+    );
     var dest = nfeNormDoc(nota && nota.destDoc);
     var hits = (index && dest && index.get(dest)) || [];
-    var a = nfeAtribuirDestinatario(hits, canalDeNpess);
+    var a = nfeAtribuirDestinatario(hits, canalDeNpess, codPreferido);
+    if (a.status === NFE_STATUS_MULTI && !codPreferido && opts.vendasLinhas) {
+      var porVenda = nfeEscolherCodPorVendas(a.codigos, nota, opts.vendasLinhas);
+      if (porVenda) {
+        codPreferido = porVenda;
+        a = nfeAtribuirDestinatario(hits, canalDeNpess, codPreferido);
+      }
+    }
     var out = Object.assign({}, nota, a);
     if (out.status === NFE_STATUS_SEM && !nfeDocEhCpf(out.destDoc) && catalogo) {
-      var porNome = nfeAtribuirPorNome(out.cliente, catalogo, canalDeNpess);
+      var porNome = nfeAtribuirPorNome(out.cliente, catalogo, canalDeNpess, codPreferido);
       if (porNome) out = Object.assign({}, out, porNome);
+      else if (!codPreferido && opts.vendasLinhas) {
+        var hitsNome = nfeCodigosPorNome(out.cliente, catalogo);
+        var codsNome = hitsNome.map(function (h) { return h.cod; });
+        var escolhido = nfeEscolherCodPorVendas(codsNome, nota, opts.vendasLinhas);
+        if (escolhido) {
+          porNome = nfeAtribuirPorNome(out.cliente, catalogo, canalDeNpess, escolhido);
+          if (porNome) out = Object.assign({}, out, porNome);
+        }
+      }
+    }
+    if (out.status === NFE_STATUS_MULTI && catalogo && !out.vendedor) {
+      /* Catálogo pode ter o NPess actual do código preferido mesmo sem estar na lista. */
+      if (codPreferido) {
+        var porNomeCod = nfeAtribuirPorNome(out.cliente, catalogo, canalDeNpess, codPreferido);
+        if (porNomeCod && nfeNormCodSap(porNomeCod.cod) === codPreferido) {
+          out = Object.assign({}, out, porNomeCod);
+        }
+      }
     }
     if (nfeCpfPrecisaMarcio(out)) return nfeComMarcioEcommerce(out);
     return out;
@@ -504,9 +658,17 @@
     return String(canalId || '');
   }
 
-  function nfeAtribuirPorNome(nomeNf, catalogo, canalDeNpess) {
+  function nfeAtribuirPorNome(nomeNf, catalogo, canalDeNpess, codPreferido) {
     var hits = nfeCodigosPorNome(nomeNf, catalogo);
     if (!hits.length) return null;
+    var prefer = nfeNormCodSap(codPreferido);
+    if (prefer) {
+      var filtrados = hits.filter(function (h) {
+        return nfeNormCodSap(h && h.cod) === prefer;
+      });
+      if (filtrados.length) hits = filtrados;
+      else return null;
+    }
     if (hits.length === 1) {
       var c = hits[0];
       var npess = parseInt(c.npess, 10) || 0;
@@ -542,25 +704,53 @@
       status: NFE_STATUS_UNICO,
       canalId: nfeCanalDoNpess(npessM, canalDeNpess),
       vendedor: vendPorNorm[vendKeys[0]],
-      cod: '',
+      cod: prefer || '',
       npess: String(npessM),
-      codigos: codigos,
+      codigos: prefer ? [prefer] : codigos,
       rotulo: '',
     };
   }
 
   /** Notas já «sem cliente»: CNPJ cujo nome casa com o NPess atual (um código, ou vários do mesmo vendedor) passa a esse vendedor. O resto fica. */
-  function nfeReaplicarVendedorPorNome(notas, catalogo, canalDeNpess) {
+  function nfeReaplicarVendedorPorNome(notas, catalogo, canalDeNpess, opts) {
     var alteradas = 0;
+    opts = opts || {};
     if (!catalogo || !catalogo.length) return { notas: notas || [], alteradas: 0 };
     var out = (notas || []).map(function (n) {
       if (!n || n.status !== NFE_STATUS_SEM) return n;
       if (nfeDocEhCpf(n.destDoc)) return n;
       if (String(n.vendedor || '').trim()) return n;
-      var porNome = nfeAtribuirPorNome(n.cliente, catalogo, canalDeNpess);
+      var prefer = nfeNormCodSap(n.codHint || n.cod || '');
+      if (!prefer && opts.vendasLinhas) {
+        var hitsNome = nfeCodigosPorNome(n.cliente, catalogo);
+        prefer = nfeEscolherCodPorVendas(hitsNome.map(function (h) { return h.cod; }), n, opts.vendasLinhas);
+      }
+      var porNome = nfeAtribuirPorNome(n.cliente, catalogo, canalDeNpess, prefer);
       if (!porNome) return n;
       alteradas++;
       return Object.assign({}, n, porNome);
+    });
+    return { notas: out, alteradas: alteradas };
+  }
+
+  /**
+   * Notas em «CNPJ em mais do que um código»: se houver código SAP (XML ou vendas do dia),
+   * atribuem o vendedor desse código. Sem código único, ficam MULTI.
+   */
+  function nfeReaplicarCnpjMultiplos(notas, index, canalDeNpess, catalogo, opts) {
+    var alteradas = 0;
+    opts = opts || {};
+    if (!index) return { notas: notas || [], alteradas: 0 };
+    var out = (notas || []).map(function (n) {
+      if (!n || n.status !== NFE_STATUS_MULTI) return n;
+      var next = nfeCruzarNota(n, index, canalDeNpess, catalogo, {
+        codPreferido: opts.codPreferido || n.codHint || n.cod || '',
+        vendasLinhas: opts.vendasLinhas,
+      });
+      if (!next || next.status === NFE_STATUS_MULTI) return n;
+      if (!nfeAtribDifere(n, next)) return n;
+      alteradas++;
+      return next;
     });
     return { notas: out, alteradas: alteradas };
   }
@@ -1588,6 +1778,9 @@
     NFE_ROTULO_MULTI: NFE_ROTULO_MULTI,
     nfeNormDoc: nfeNormDoc,
     nfeNormNome: nfeNormNome,
+    nfeNormCodSap: nfeNormCodSap,
+    nfeDiaDeData: nfeDiaDeData,
+    nfeExtrairCodClienteXml: nfeExtrairCodClienteXml,
     nfeParseXml: nfeParseXml,
     nfeIndexClientes: nfeIndexClientes,
     NFE_CPF_CANAL: NFE_CPF_CANAL,
@@ -1600,6 +1793,7 @@
     nfeEhTransferenciaInterna: nfeEhTransferenciaInterna,
     nfeReaplicarTransferenciasInternas: nfeReaplicarTransferenciasInternas,
     nfeAtribuirDestinatario: nfeAtribuirDestinatario,
+    nfeEscolherCodPorVendas: nfeEscolherCodPorVendas,
     nfeCruzarNota: nfeCruzarNota,
     nfeNormChaveNome: nfeNormChaveNome,
     nfeNomeCorresponde: nfeNomeCorresponde,
@@ -1609,6 +1803,7 @@
     nfeCodigosPorNome: nfeCodigosPorNome,
     nfeAtribuirPorNome: nfeAtribuirPorNome,
     nfeReaplicarVendedorPorNome: nfeReaplicarVendedorPorNome,
+    nfeReaplicarCnpjMultiplos: nfeReaplicarCnpjMultiplos,
     nfeReaplicarCpfSemVendedor: nfeReaplicarCpfSemVendedor,
     nfeAtribDifere: nfeAtribDifere,
     nfeMergeNotas: nfeMergeNotas,
