@@ -2698,6 +2698,10 @@ var _unused_placeholder = 1;
           Marcado como <strong>sem comodato</strong>. O cadastro e o MC00 editam-se em Registos OK, no botão Editar.
         </div>
         <div id="dist-contratos-ui" style="display:none">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;flex-wrap:wrap;">
+            <div style="font-size:12px;color:var(--muted);">Rascunho com autosave — se saíres, o que escreveste fica guardado neste cliente.</div>
+            <span id="f-dist-autosave-hint" style="font-size:12px;min-height:16px;"></span>
+          </div>
           <div class="dist-equip-pool" id="f-dist-equip-pool">
             <div class="dist-equip-pool-title">Carga por NF — associa a NF ao contrato activo (qty por modelo)</div>
             <div id="f-dist-pool-chips"><span style="font-size:12px;color:var(--muted)">Sem carga para este cliente — podes escolher do catálogo em cada contrato.</span></div>
@@ -4928,6 +4932,10 @@ var _unused_placeholder = 1;
           Marcado como <strong>sem comodato</strong>. O cadastro e o MC00 estão nas abas acima.
         </div>
         <div id="edit-dist-contratos-ui" style="display:none">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;flex-wrap:wrap;">
+            <div style="font-size:12px;color:var(--muted);">Rascunho com autosave — se fechares o modal, o que escreveste fica guardado neste cliente.</div>
+            <span id="e-dist-autosave-hint" style="font-size:12px;min-height:16px;"></span>
+          </div>
           <div class="dist-equip-pool">
             <div class="dist-equip-pool-title">Carga por NF — associa a NF ao contrato activo (qty por modelo)</div>
             <div id="e-dist-pool-chips"><span style="font-size:12px;color:var(--muted)">Sem carga para este cliente — podes escolher do catálogo em cada contrato.</span></div>
@@ -5439,6 +5447,7 @@ async function salvarRegisto(opts = {}) {
       throw new Error(errMsg);
     }
     toast(tem_comodato === false ? '✅ Distribuidor registado sem comodato.' : '✅ Registo guardado!');
+    if (isDist && typeof distClearAssocDraft === 'function') distClearAssocDraft(cod);
     if (!isDist) {
       try { await propagarContratosPdvMulti(cod, contratos); } catch (pe) { console.warn('propagar PDV Multi', pe); }
     }
@@ -5485,6 +5494,8 @@ async function salvarRegisto(opts = {}) {
 }
 
 function limparForm() {
+  const codLimpar = (document.getElementById('f-cod')?.value || '').trim();
+  if (codLimpar && typeof distClearAssocDraft === 'function') distClearAssocDraft(codLimpar);
   ['f-vendedor','f-cod','f-nome','f-cep','f-contrato'].forEach(id => { const el = document.getElementById(id); if(el) el.value = ''; });
   const fExtra = document.getElementById('f-contrato-extra');
   if (fExtra) fExtra.style.display = 'none';
@@ -7078,6 +7089,7 @@ function exportCSV() { exportExcel(); }
 function closeModal() {
   flushEditCadastroSave();
   flushMc00Save();
+  if (typeof distFlushAutosave === 'function') distFlushAutosave('e');
   document.getElementById('modal-overlay').classList.remove('open');
   editingId = null;
   // Devolve a ficha de cadastro ao modal de Prospeção e repõe a largura normal.
@@ -9774,6 +9786,10 @@ function switchSubTab(group, sub) {
     if (sub === 'pendentes' && tabs.hidePendentes) {
       sub = tabs.startSub || 'lista';
     }
+    const prevRegSub = window._registosSubTab;
+    if (prevRegSub === 'novo' && sub !== 'novo' && typeof distFlushAutosave === 'function') {
+      distFlushAutosave('f');
+    }
     window._registosSubTab = sub;
     ['novo','lista','pendentes','contratos-falta','resumo-carga','vendedores','carga-sap'].forEach(s => {
       const btn = document.getElementById('sub-' + s);
@@ -10762,6 +10778,7 @@ async function openEditFetch(id) {
 function closeEdit() {
   flushEditCadastroSave();
   flushMc00Save();
+  if (typeof distFlushAutosave === 'function') distFlushAutosave('e');
   document.getElementById('modal-overlay').classList.remove('open');
   editingId = null;
   garantirFichaCadastralEmCasa();
@@ -10844,6 +10861,7 @@ async function salvarEdicao() {
     }
     if (!res.ok) throw new Error(await res.text());
     toast('✅ Registo atualizado!');
+    if (isDist && typeof distClearAssocDraft === 'function') distClearAssocDraft(cod);
     if (!isDist) {
       try { await propagarContratosPdvMulti(cod, contratos); } catch (pe) { console.warn('propagar PDV Multi', pe); }
     }
@@ -54338,6 +54356,197 @@ const _distUi = {
   e: { temComodato: null, activeContratoIdx: 0 },
 };
 
+/**
+ * Rascunho da associação Dist (nº contrato + NFs/máquinas) — um por código de cliente.
+ * Evita perder o preenchimento ao fechar o modal / mudar de separador.
+ * Chave: dfb_dist_assoc_draft_<cod>
+ */
+const DIST_ASSOC_DRAFT_LS = 'dfb_dist_assoc_draft';
+const DIST_ASSOC_AUTOSAVE_MS = 1000;
+let _distAutosaveTimer = null;
+let _distAutosaveHintTimer = null;
+let _distAutosaveReady = { f: false, e: false };
+let _distAutosaveAbort = null;
+
+function distAssocCodKey(cod) {
+  const raw = String(cod || '').trim();
+  if (!raw) return '';
+  if (typeof distNormCodCliente === 'function') {
+    const n = distNormCodCliente(raw);
+    if (n) return n;
+  }
+  if (typeof normCod === 'function') {
+    const n = normCod(raw);
+    if (n) return String(n);
+  }
+  return raw.replace(/^0+/, '') || raw;
+}
+
+function distAssocDraftKey(cod) {
+  const k = distAssocCodKey(cod);
+  return k ? (DIST_ASSOC_DRAFT_LS + '_' + k) : '';
+}
+
+function distAssocFormCod(prefix) {
+  return (document.getElementById(prefix === 'e' ? 'e-cod' : 'f-cod')?.value || '').trim();
+}
+
+function distAssocDraftIsEmpty(d) {
+  if (!d || typeof d !== 'object') return true;
+  if (d.temComodato === false) return false;
+  if (d.temComodato === true) return false;
+  return !(Array.isArray(d.dist_contratos) && d.dist_contratos.some(c =>
+    (c && String(c.numero || '').trim()) || (c && Array.isArray(c.equipamentos) && c.equipamentos.length)
+  ));
+}
+
+function distCollectAssocDraft(prefix) {
+  const st = _distUi[prefix] || {};
+  return {
+    v: 1,
+    savedAt: Date.now(),
+    temComodato: st.temComodato == null ? null : !!st.temComodato,
+    dist_contratos: typeof distGetContratosFromForm === 'function'
+      ? distGetContratosFromForm(prefix)
+      : [],
+  };
+}
+
+function distSaveAssocDraft(prefix) {
+  prefix = prefix || 'f';
+  try {
+    const cod = distAssocFormCod(prefix);
+    const key = distAssocDraftKey(cod);
+    if (!key) return true;
+    const draft = distCollectAssocDraft(prefix);
+    if (distAssocDraftIsEmpty(draft)) return true;
+    localStorage.setItem(key, JSON.stringify(draft));
+    return true;
+  } catch (e) {
+    console.warn('distSaveAssocDraft', e);
+    return false;
+  }
+}
+
+function distLoadAssocDraft(cod) {
+  try {
+    const key = distAssocDraftKey(cod);
+    if (!key) return null;
+    const raw = localStorage.getItem(key);
+    if (!raw) return null;
+    const d = JSON.parse(raw);
+    return d && typeof d === 'object' ? d : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function distClearAssocDraft(cod) {
+  try {
+    const key = distAssocDraftKey(cod);
+    if (key) localStorage.removeItem(key);
+  } catch (_) {}
+}
+
+function distFlashAssocAutosave(prefix, ok) {
+  const hint = document.getElementById(prefix === 'e' ? 'e-dist-autosave-hint' : 'f-dist-autosave-hint');
+  if (!hint) return;
+  hint.textContent = ok ? '✓ Guardado' : 'erro ao guardar';
+  hint.style.color = ok ? '#15803d' : '#b91c1c';
+  clearTimeout(_distAutosaveHintTimer);
+  _distAutosaveHintTimer = setTimeout(() => { hint.textContent = ''; }, 1200);
+}
+
+function distScheduleAutosave(prefix, delay) {
+  prefix = prefix || 'f';
+  if (!_distAutosaveReady[prefix]) return;
+  const ms = delay == null ? DIST_ASSOC_AUTOSAVE_MS : delay;
+  clearTimeout(_distAutosaveTimer);
+  const hint = document.getElementById(prefix === 'e' ? 'e-dist-autosave-hint' : 'f-dist-autosave-hint');
+  if (hint) { hint.textContent = 'A gravar…'; hint.style.color = '#64748b'; }
+  _distAutosaveTimer = setTimeout(() => {
+    const ok = distSaveAssocDraft(prefix);
+    distFlashAssocAutosave(prefix, ok);
+  }, ms);
+}
+
+function distFlushAutosave(prefix) {
+  clearTimeout(_distAutosaveTimer);
+  if (prefix) {
+    if (!_distAutosaveReady[prefix]) return false;
+    return distSaveAssocDraft(prefix);
+  }
+  let ok = true;
+  ['f', 'e'].forEach(p => {
+    if (_distAutosaveReady[p]) ok = distSaveAssocDraft(p) && ok;
+  });
+  return ok;
+}
+
+function distApplyAssocDraft(prefix, draft) {
+  if (!draft || (distAssocDraftIsEmpty(draft) && draft.temComodato !== false)) return false;
+  _distAutosaveReady[prefix] = false;
+  const st = _distUi[prefix] || (_distUi[prefix] = {});
+  st.temComodato = draft.temComodato;
+  distApplyComodatoUi(prefix);
+  if (draft.temComodato === false) {
+    distSetComodatoPerguntaVisible(prefix, true);
+    const listOff = document.getElementById(prefix === 'e' ? 'e-dist-contratos-list' : 'f-dist-contratos-list');
+    if (listOff) listOff.innerHTML = '';
+    setTimeout(() => { _distAutosaveReady[prefix] = true; }, 250);
+    return true;
+  }
+  if (draft.temComodato === true) {
+    distSetComodatoPerguntaVisible(prefix, false);
+    const list = document.getElementById(prefix === 'e' ? 'e-dist-contratos-list' : 'f-dist-contratos-list');
+    if (list) list.innerHTML = '';
+    const cts = Array.isArray(draft.dist_contratos) ? draft.dist_contratos : [];
+    if (cts.length) cts.forEach(c => distAddContrato(prefix, c));
+    else distAddContrato(prefix, { skipEmptyEquip: true });
+  }
+  setTimeout(() => { _distAutosaveReady[prefix] = true; }, 250);
+  return true;
+}
+
+async function distTryRestoreDraft(prefix, cod, opts) {
+  const draft = distLoadAssocDraft(cod);
+  if (!draft || (distAssocDraftIsEmpty(draft) && draft.temComodato !== false)) return false;
+  const ok = distApplyAssocDraft(prefix, draft);
+  if (!ok) return false;
+  const nome = (opts && opts.nome) || '';
+  if (typeof distRefreshPoolForCod === 'function') {
+    await distRefreshPoolForCod(prefix, cod, { nome });
+  }
+  const hint = document.getElementById(prefix === 'e' ? 'e-dist-autosave-hint' : 'f-dist-autosave-hint');
+  if (hint) {
+    hint.textContent = 'Rascunho restaurado';
+    hint.style.color = '#15803d';
+    clearTimeout(_distAutosaveHintTimer);
+    _distAutosaveHintTimer = setTimeout(() => { hint.textContent = ''; }, 2000);
+  }
+  return true;
+}
+
+function distBindAutosave() {
+  if (_distAutosaveAbort) {
+    try { _distAutosaveAbort.abort(); } catch (_) {}
+  }
+  _distAutosaveAbort = new AbortController();
+  const { signal } = _distAutosaveAbort;
+  const bind = (hostId, prefix) => {
+    const host = document.getElementById(hostId);
+    if (!host) return;
+    host.addEventListener('input', () => distScheduleAutosave(prefix, DIST_ASSOC_AUTOSAVE_MS), { signal });
+    host.addEventListener('change', () => distScheduleAutosave(prefix, 400), { signal });
+  };
+  bind('registo-dist-block', 'f');
+  bind('edit-dist-block', 'e');
+  if (!distBindAutosave._unload) {
+    distBindAutosave._unload = true;
+    window.addEventListener('beforeunload', () => { distFlushAutosave(); });
+  }
+}
+
 let _distCargaMapPending = null; // { headers, rows, fileName, sheetName }
 let _distCargaCache = null; // linhas em memória após load (local ∪ Supabase)
 let _distCargaLoaded = false; // true só depois de distCargaLoadAll (evita [] bloquear fetch)
@@ -54546,6 +54755,8 @@ function distSetComodatoPerguntaVisible(prefix, visible) {
 }
 
 function distResetFormUi(prefix) {
+  if (typeof distFlushAutosave === 'function') distFlushAutosave(prefix);
+  _distAutosaveReady[prefix] = false;
   const st = _distUi[prefix] || (_distUi[prefix] = {});
   st.temComodato = null;
   st.activeContratoIdx = 0;
@@ -54562,6 +54773,8 @@ function distResetFormUi(prefix) {
     pool._groups = null;
     pool._used = null;
   }
+  const hint = document.getElementById(prefix === 'e' ? 'e-dist-autosave-hint' : 'f-dist-autosave-hint');
+  if (hint) hint.textContent = '';
 }
 
 function distApplyComodatoUi(prefix) {
@@ -54593,6 +54806,8 @@ async function distPrepareFormForCod(prefix, cod, opts) {
   prefix = prefix || 'f';
   opts = opts || {};
   if (!isCanalDistribuidores()) return;
+  if (typeof distBindAutosave === 'function') distBindAutosave();
+  _distAutosaveReady[prefix] = false;
   const st = _distUi[prefix] || (_distUi[prefix] = {});
   await distCargaLoadAll(false);
   const nomeEl = document.getElementById(prefix === 'e' ? 'e-nome' : 'f-nome');
@@ -54610,6 +54825,9 @@ async function distPrepareFormForCod(prefix, cod, opts) {
       distApplyComodatoUi(prefix);
       const listOff = document.getElementById(prefix === 'e' ? 'e-dist-contratos-list' : 'f-dist-contratos-list');
       if (listOff) listOff.innerHTML = '';
+      // Rascunho local pode ter trabalho a meio — restaura se existir
+      const restoredSem = await distTryRestoreDraft(prefix, cod, { nome });
+      if (!restoredSem) _distAutosaveReady[prefix] = true;
       return;
     }
   }
@@ -54632,6 +54850,8 @@ async function distPrepareFormForCod(prefix, cod, opts) {
       distAddContrato(prefix, { skipEmptyEquip: true });
     }
     await distRefreshPoolForCod(prefix, cod, { nome });
+    const restored = await distTryRestoreDraft(prefix, cod, { nome });
+    if (!restored) _distAutosaveReady[prefix] = true;
     return;
   }
 
@@ -54648,10 +54868,14 @@ async function distPrepareFormForCod(prefix, cod, opts) {
       if (!(n.dist_contratos || []).length) distAddContrato(prefix);
       await distRefreshPoolForCod(prefix, cod, { nome });
     }
+    const restored = await distTryRestoreDraft(prefix, cod, { nome });
+    if (!restored) _distAutosaveReady[prefix] = true;
     return;
   }
 
   await distRefreshPoolForCod(prefix, cod, { nome });
+  const restored = await distTryRestoreDraft(prefix, cod, { nome });
+  if (!restored) _distAutosaveReady[prefix] = true;
 }
 
 async function distResponderComodato(sim, prefix) {
@@ -54659,6 +54883,7 @@ async function distResponderComodato(sim, prefix) {
   const st = _distUi[prefix] || (_distUi[prefix] = {});
   st.temComodato = !!sim;
   distApplyComodatoUi(prefix);
+  if (typeof distScheduleAutosave === 'function') distScheduleAutosave(prefix, 400);
 
   if (sim) {
     const listId = prefix === 'e' ? 'e-dist-contratos-list' : 'f-dist-contratos-list';
@@ -54673,6 +54898,7 @@ async function distResponderComodato(sim, prefix) {
       distAddContrato(prefix, hasCarga ? { skipEmptyEquip: true } : {});
     }
     await distRefreshPoolForCod(prefix, cod, { nome });
+    if (typeof distScheduleAutosave === 'function') distScheduleAutosave(prefix, 400);
     return;
   }
 
@@ -54771,6 +54997,7 @@ function distAddContrato(prefix, data) {
     distSetContratoCollapsed(card, true);
   }
   _distUi[prefix].activeContratoIdx = idx;
+  if (typeof distScheduleAutosave === 'function') distScheduleAutosave(prefix, 400);
 }
 
 function distSetContratoCollapsed(card, collapsed) {
@@ -54833,6 +55060,7 @@ function distRefreshPoolAfterFormChange(prefix) {
   const listId = prefix === 'e' ? 'e-dist-contratos-list' : 'f-dist-contratos-list';
   const list = document.getElementById(listId);
   if (list) [...list.querySelectorAll('.dist-contrato-card')].forEach(distUpdateContratoSummary);
+  if (typeof distScheduleAutosave === 'function') distScheduleAutosave(prefix, 400);
 }
 
 function distAddEquipRow(card, eq) {
@@ -55770,6 +55998,7 @@ function distPoolAssociateUnit(prefix, unit, opts) {
     carga_id: unit.carga_id,
   });
   if (!opts.silent) toast('Máquina associada ao Contrato ' + (ctIdx + 1));
+  if (!opts.silent && typeof distScheduleAutosave === 'function') distScheduleAutosave(prefix, 400);
   return true;
 }
 
@@ -55809,6 +56038,7 @@ function distPoolPickNf(prefix, gi) {
     const activeCard = list.children[ctIdx];
     if (activeCard && ok > 0) distSetContratoCollapsed(activeCard, true);
   }
+  if (ok > 0 && typeof distScheduleAutosave === 'function') distScheduleAutosave(prefix, 400);
 }
 
 /** Compat: uma unidade do 1.º modelo ainda disponível na NF. */
