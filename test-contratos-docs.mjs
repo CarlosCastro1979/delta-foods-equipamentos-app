@@ -157,6 +157,7 @@ for (const name of [
   'contratoDocsIsStorageFile',
   'contratoDocsNormLista',
   'contratoDocsListaCanon',
+  'contratoDocsUnionValor',
   'contratoDocsValorOk',
   'contratoDocsMergeValor',
   'contratoDocsContagem',
@@ -265,6 +266,17 @@ check('qualquer ficheiro anexado conta como OK (não se lê o PDF)', () => {
   assert.ok(list.includes('contratoDocsIsStorageFile'));
 });
 
+check('união local∪servidor mostra as 2 NFs (não tapa o servidor)', () => {
+  context.window._contratosDocsMap = {
+    100: { B1: { nf: ['100/B1/nf.pdf', '100/B1/nf_2.pdf'] } },
+  };
+  context.localStorage.setItem('delta_docs_100', JSON.stringify({ B1: { nf: '100/B1/nf.pdf' } }));
+  const st = context.contratoDocsLidos('100', 'B1');
+  assert.equal(st.nf, true);
+  assert.equal(st.nfN, 2);
+  assert.deepEqual(context.contratoDocsNormLista(st.all.nf), ['100/B1/nf.pdf', '100/B1/nf_2.pdf']);
+});
+
 check('false no JSON docs não conta como carregado', () => {
   assert.equal(context.contratoDocsValorOk(false), false);
   assert.equal(context.contratoDocsValorOk(null), false);
@@ -305,20 +317,20 @@ check('localStorage false (apagado) prevalece sobre o servidor', () => {
 check('PATCH docs aplica NF e CT no mesmo objecto (sem uma gravar por cima da outra)', () => {
   const docs = context.contratoDocsApplyFlags({}, '031/2022', 'nf', '794161/031/2022/nf.pdf');
   context.contratoDocsApplyFlags(docs, '031/2022', 'ct', '794161/031/2022/contrato_assinado.pdf');
-  assert.equal(docs['031/2022'].nf, '794161/031/2022/nf.pdf');
-  assert.equal(docs['031/2022'].ct, '794161/031/2022/contrato_assinado.pdf');
+  assert.deepEqual(docs['031/2022'].nf, ['794161/031/2022/nf.pdf']);
+  assert.deepEqual(docs['031/2022'].ct, ['794161/031/2022/contrato_assinado.pdf']);
   const split = context.contratoDocsApplyFlags(
     { B0902: { nf: '753534/B0902/26/nf.pdf' }, 'B0902/26': {} },
     'B0902/26',
     'ct',
     '753534/B0902/26/contrato_assinado.pdf'
   );
-  assert.equal(split.B0902.ct, '753534/B0902/26/contrato_assinado.pdf');
-  assert.equal(split['B0902/26'].ct, '753534/B0902/26/contrato_assinado.pdf');
+  assert.deepEqual(split.B0902.ct, ['753534/B0902/26/contrato_assinado.pdf']);
+  assert.deepEqual(split['B0902/26'].ct, ['753534/B0902/26/contrato_assinado.pdf']);
   assert.equal(split.B0902.nf, '753534/B0902/26/nf.pdf');
 });
 
-check('lista de ficheiros: string para 1, array para 2+', () => {
+check('lista de ficheiros: sempre array (evita string→array no 2.º ficheiro / HTTP 400)', () => {
   assert.equal(context.contratoDocsValorOk(['a/nf.pdf', 'a/nf_2.pdf']), true);
   assert.equal(context.contratoDocsValorOk([]), false);
   assert.deepEqual(context.contratoDocsNormLista('cod/B1/nf.pdf'), ['cod/B1/nf.pdf']);
@@ -326,13 +338,15 @@ check('lista de ficheiros: string para 1, array para 2+', () => {
   assert.deepEqual(context.contratoDocsListaCanon(['x', 'x', 'y']), ['x', 'y']);
   const two = context.contratoDocsListaCanon(['cod/B1/nf.pdf', 'cod/B1/nf_2.pdf']);
   assert.ok(Array.isArray(two) && two.length === 2);
-  assert.equal(context.contratoDocsListaCanon(['so-um.pdf']), 'so-um.pdf');
+  assert.deepEqual(context.contratoDocsListaCanon(['so-um.pdf']), ['so-um.pdf']);
   const docs = context.contratoDocsApplyFlags({}, 'B1', 'nf', 'cod/B1/nf.pdf');
-  assert.equal(docs.B1.nf, 'cod/B1/nf.pdf');
+  assert.deepEqual(docs.B1.nf, ['cod/B1/nf.pdf']);
   context.contratoDocsApplyFlags(docs, 'B1', 'nf', 'cod/B1/nf_2.pdf');
   assert.deepEqual(docs.B1.nf, ['cod/B1/nf.pdf', 'cod/B1/nf_2.pdf']);
   context.contratoDocsApplyFlags(docs, 'B1', 'nf', 'cod/B1/nf_2.pdf', 'remove');
-  assert.equal(docs.B1.nf, 'cod/B1/nf.pdf');
+  assert.deepEqual(docs.B1.nf, ['cod/B1/nf.pdf']);
+  assert.ok(html.includes('contratoDocsUnionValor'));
+  assert.ok(html.includes('persistError'));
 });
 
 check('nf_2.pdf é NF; próximo nome incrementa', () => {

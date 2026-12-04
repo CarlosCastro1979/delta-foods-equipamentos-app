@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- dfb-build: v2026-12-04-dist-carga-preserva Dist carga preserva contratos/tags -->
+<!-- dfb-build: v2026-12-04-contrato-multi-nf Contratos multi-NF (docs array + união local/servidor) -->
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
@@ -10857,10 +10857,23 @@ async function salvarEdicao() {
           method: 'PATCH', headers: HEADERS, body: JSON.stringify(body)
         });
       } else {
-        throw new Error(errText || ('HTTP ' + res.status));
+        let detail = errText;
+        try {
+          const j = JSON.parse(errText);
+          detail = j.message || j.hint || j.details || j.error || errText;
+        } catch (_) {}
+        throw new Error(detail || ('HTTP ' + res.status));
       }
     }
-    if (!res.ok) throw new Error(await res.text());
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      let detail = errText;
+      try {
+        const j = JSON.parse(errText);
+        detail = j.message || j.hint || j.details || j.error || errText;
+      } catch (_) {}
+      throw new Error(detail || ('HTTP ' + res.status));
+    }
     toast('✅ Registo atualizado!');
     if (isDist && typeof distClearAssocDraft === 'function') distClearAssocDraft(cod);
     if (!isDist) {
@@ -38915,6 +38928,7 @@ function contratoDocsNormLista(v) {
   return s ? [s] : [];
 }
 
+/** Sempre array (ou null) — evita string→array no 2.º ficheiro, que partia o PATCH docs (HTTP 400). */
 function contratoDocsListaCanon(list) {
   const u = [];
   const seen = new Set();
@@ -38925,8 +38939,17 @@ function contratoDocsListaCanon(list) {
     u.push(s);
   });
   if (!u.length) return null;
-  if (u.length === 1) return u[0];
   return u;
+}
+
+/** Une dois valores de docs (local ∪ servidor), excepto false explícito (= apagado). */
+function contratoDocsUnionValor(a, b) {
+  if (a === false) return false;
+  if (b === false && !contratoDocsValorOk(a)) return false;
+  if (!contratoDocsValorOk(a)) return contratoDocsValorOk(b) ? contratoDocsListaCanon(contratoDocsNormLista(b)) : (b === true ? true : null);
+  if (!contratoDocsValorOk(b)) return contratoDocsListaCanon(contratoDocsNormLista(a));
+  if (a === true && b === true) return true;
+  return contratoDocsListaCanon(contratoDocsNormLista(a).concat(contratoDocsNormLista(b)));
 }
 
 function contratoDocsValorOk(v) {
@@ -39108,7 +39131,15 @@ async function contratoDocsPersistMany(updates) {
         },
         body: JSON.stringify({ docs }),
       });
-      if (!patch.ok) throw new Error('PATCH docs HTTP ' + patch.status);
+      if (!patch.ok) {
+        const errText = await patch.text().catch(() => '');
+        let detail = errText;
+        try {
+          const j = JSON.parse(errText);
+          detail = j.message || j.hint || j.details || j.error || errText;
+        } catch (_) {}
+        throw new Error('PATCH docs HTTP ' + patch.status + (detail ? (' — ' + detail) : ''));
+      }
     }
   }
 }
@@ -39233,8 +39264,9 @@ function contratoDocsLidos(cod, num, docsMap) {
   let localAll = {};
   try { localAll = JSON.parse(localStorage.getItem('delta_docs_' + cod) || '{}') || {}; } catch (_) {}
   const localDocs = contratoDocsPickEntry(localAll, num);
-  const nf = localDocs.nf === false ? false : (contratoDocsValorOk(localDocs.nf) ? localDocs.nf : supabaseDocs.nf);
-  const ct = localDocs.ct === false ? false : (contratoDocsValorOk(localDocs.ct) ? localDocs.ct : supabaseDocs.ct);
+  // local false = apagado de propósito; senão UNIÃO local∪servidor (2+ NFs)
+  const nf = localDocs.nf === false ? false : contratoDocsUnionValor(localDocs.nf, supabaseDocs.nf);
+  const ct = localDocs.ct === false ? false : contratoDocsUnionValor(localDocs.ct, supabaseDocs.ct);
   return {
     nf: contratoDocsValorOk(nf),
     ct: contratoDocsValorOk(ct),
@@ -39282,7 +39314,7 @@ async function contratoDocsNomesUsados(cod, num, tipo) {
 
 async function contratoDocsFazerUpload(cod, num, tipo, files, statusEl) {
   const list = Array.from(files || []).filter(Boolean);
-  if (!list.length) return { added: [], persistOk: true };
+  if (!list.length) return { added: [], persistOk: true, persistError: '' };
   const used = await contratoDocsNomesUsados(cod, num, tipo);
   const added = [];
   for (let i = 0; i < list.length; i++) {
@@ -39307,15 +39339,17 @@ async function contratoDocsFazerUpload(cod, num, tipo, files, statusEl) {
   contratoDocsLocalPatch(cod, num, tipo, added, 'add');
   contratoDocsPatchMap(cod, num, tipo, added, 'add');
   let persistOk = true;
+  let persistError = '';
   try {
     await contratoDocsPersistSupabase(cod, num, tipo, added, 'add');
   } catch (e) {
     persistOk = false;
+    persistError = (e && e.message) ? String(e.message) : String(e || 'erro');
     console.warn('docs save supabase:', e);
   }
   contratoMarcarBotao(cod, num, tipo, false);
   contratoDocsRefreshRow(cod, num);
-  return { added, persistOk };
+  return { added, persistOk, persistError };
 }
 
 // docs_index: { "cod/contrato": {nf: true/false, ct: true/false} }
@@ -39354,7 +39388,7 @@ function contratoUploadPdf(tipo, docPath) {
         if (pubUrl) contratoSetDownloadBtn(targetBtn, pubUrl, label);
       }
       if (out.persistOk) toast(`✅ ${label} guardada.`, 'success');
-      else toast('Ficheiro no Storage, mas o estado NF/Contrato não gravou no servidor. Abre Contratos outra vez para sincronizar.', 'warn');
+      else toast('Ficheiro no Storage, mas o estado NF/Contrato não gravou no servidor' + (out.persistError ? (': ' + out.persistError) : '') + '. Abre Contratos outra vez para sincronizar.', 'warn');
     } catch(err) {
       toast('Erro: ' + err.message, 'error');
       if (btn) { btn.disabled = false; contratoDocsSetLoaded(btn, false); }
@@ -39433,11 +39467,15 @@ function contratoDocsUpload(cod, num, tipo) {
       const out = await contratoDocsFazerUpload(cod, num, tipo, files, statusEl);
       if (!out.persistOk) {
         if (statusEl) {
-          statusEl.textContent = 'Ficheiro carregado, mas o servidor não confirmou o estado. Tenta abrir de novo.';
+          statusEl.textContent = 'Ficheiro carregado, mas o servidor não confirmou'
+            + (out.persistError ? (': ' + out.persistError) : '')
+            + '. Tenta abrir de novo.';
           statusEl.style.color = '#b45309';
         }
       } else if (statusEl) {
-        statusEl.textContent = '✅ ' + label + ' guardada!'; statusEl.style.color = '#16a34a';
+        const nAdd = (out.added && out.added.length) || 0;
+        statusEl.textContent = '✅ ' + label + (nAdd > 1 ? (' (' + nAdd + ')') : '') + ' guardada!';
+        statusEl.style.color = '#16a34a';
       }
       setTimeout(() => contratoAbrirDocs(cod, num, tipo), 400);
     } catch(err) {
@@ -39607,10 +39645,9 @@ function contratoMarkExisting(allRows, docsMap) {
         || contratoDocsValorOk(localDocs.nf) || contratoDocsValorOk(localDocs.ct)) {
       try {
         const saved = JSON.parse(localStorage.getItem('delta_docs_' + cod) || '{}');
-        saved[num] = {
-          nf: contratoDocsValorOk(localDocs.nf) ? localDocs.nf : supabaseDocs.nf,
-          ct: contratoDocsValorOk(localDocs.ct) ? localDocs.ct : supabaseDocs.ct,
-        };
+        const nfU = localDocs.nf === false ? false : contratoDocsUnionValor(localDocs.nf, supabaseDocs.nf);
+        const ctU = localDocs.ct === false ? false : contratoDocsUnionValor(localDocs.ct, supabaseDocs.ct);
+        saved[num] = { nf: nfU, ct: ctU };
         localStorage.setItem('delta_docs_' + cod, JSON.stringify(saved));
       } catch (e) {}
     }
@@ -52005,12 +52042,12 @@ window.addEventListener('DOMContentLoaded', async () => {
 });
 </script>
 <script>
-// v2026-12-04-dist-carga-preserva: Dist carga preserva contratos/tags
+// v2026-12-04-contrato-multi-nf: Contratos multi-NF (docs array + união)
 (function registerSwSafe() {
   if (!('serviceWorker' in navigator)) return;
   var SW_URL = '/delta-foods-equipamentos-app/sw.js';
   var SW_SCOPE = '/delta-foods-equipamentos-app/';
-  var CACHE_KEEP = 'v2026-12-04-dist-carga-preserva';
+  var CACHE_KEEP = 'v2026-12-04-contrato-multi-nf';
 
   function tryRegister() {
     try {
@@ -54401,6 +54438,22 @@ function distAssocDraftIsEmpty(d) {
   ));
 }
 
+/** Contagem de riqueza (contratos + máquinas + NFs distintas) para escolher rascunho vs servidor. */
+function distAssocRiqueza(cts) {
+  let n = 0;
+  const nfs = new Set();
+  (cts || []).forEach(c => {
+    if (!c) return;
+    if (String(c.numero || '').trim()) n += 2;
+    (c.equipamentos || []).forEach(e => {
+      n += 1;
+      const nf = String(e && e.nf || '').trim();
+      if (nf) nfs.add(nf);
+    });
+  });
+  return n + nfs.size;
+}
+
 function distCollectAssocDraft(prefix) {
   const st = _distUi[prefix] || {};
   return {
@@ -54851,8 +54904,23 @@ async function distPrepareFormForCod(prefix, cod, opts) {
       distAddContrato(prefix, { skipEmptyEquip: true });
     }
     await distRefreshPoolForCod(prefix, cod, { nome });
-    const restored = await distTryRestoreDraft(prefix, cod, { nome });
-    if (!restored) _distAutosaveReady[prefix] = true;
+    // Rascunho local não pode tapar 2 NFs já gravadas no servidor (só se for mais rico).
+    if (opts.fromRegisto) {
+      const n = distNormalizeRegisto(opts.fromRegisto);
+      const draft = distLoadAssocDraft(cod);
+      const serverR = distAssocRiqueza(n.dist_contratos);
+      const draftR = draft ? distAssocRiqueza(draft.dist_contratos) : 0;
+      if (draft && draftR > serverR) {
+        const restored = await distTryRestoreDraft(prefix, cod, { nome });
+        if (!restored) _distAutosaveReady[prefix] = true;
+      } else {
+        if (draft && serverR >= draftR) distClearAssocDraft(cod);
+        _distAutosaveReady[prefix] = true;
+      }
+    } else {
+      const restored = await distTryRestoreDraft(prefix, cod, { nome });
+      if (!restored) _distAutosaveReady[prefix] = true;
+    }
     return;
   }
 
@@ -54869,8 +54937,16 @@ async function distPrepareFormForCod(prefix, cod, opts) {
       if (!(n.dist_contratos || []).length) distAddContrato(prefix);
       await distRefreshPoolForCod(prefix, cod, { nome });
     }
-    const restored = await distTryRestoreDraft(prefix, cod, { nome });
-    if (!restored) _distAutosaveReady[prefix] = true;
+    const draft = distLoadAssocDraft(cod);
+    const serverR = distAssocRiqueza(n.dist_contratos);
+    const draftR = draft ? distAssocRiqueza(draft.dist_contratos) : 0;
+    if (draft && draftR > serverR) {
+      const restored = await distTryRestoreDraft(prefix, cod, { nome });
+      if (!restored) _distAutosaveReady[prefix] = true;
+    } else {
+      if (draft && serverR >= draftR) distClearAssocDraft(cod);
+      _distAutosaveReady[prefix] = true;
+    }
     return;
   }
 
