@@ -1,6 +1,6 @@
-// Service Worker v2026-12-04-contrato-multi-nf — Contratos multi-NF (docs array + união)
+// Service Worker v2026-12-04-cadastro-dados-mestre — Alteração de cadastro → Dados Mestres
 // Mantém-se registado (obrigatório para «Instalar aplicação» / PWA standalone).
-const CACHE = 'v2026-12-04-contrato-multi-nf';
+const CACHE = 'v2026-12-04-cadastro-dados-mestre';
 
 self.addEventListener('install', e => {
   self.skipWaiting();

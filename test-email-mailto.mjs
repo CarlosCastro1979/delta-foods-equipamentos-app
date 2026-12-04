@@ -593,6 +593,7 @@ check('HTML de tabela vira quadro texto (tablet sem HTML no mailto)', () => {
 // ── Abertura de Cliente: Daniela se BOM NEGÓCIO ou não café ───────────────
 context.EMAIL_CADASTRO_CARLOS = 'carlos.castro@deltafoodsbrasil.com.br';
 context.EMAIL_CADASTRO_DANIELA = 'daniela.kucinski@deltafoodsbrasil.com.br';
+context.EMAIL_DADOS_MESTRE = 'dadosmestres.entidades@delta-cafes.pt';
 context.getUtilizadorAtual = () => 'Carlos Castro';
 context.getEmailUtilizador = () => 'carlos.castro@deltafoodsbrasil.com.br';
 context.isCanalDistribuidores = () => false;
@@ -966,11 +967,38 @@ check('XLSX/SheetJS: ficheiro local + ensureXLSX antes do CDN (↓ Excel Prospec
 });
 
 check('Dados Mestres: email novo delta-cafes (sem entidades2)', () => {
-  assert.ok(html.includes("EMAIL_DADOS_MESTRE = 'dadosmestres.entidades@delta-cafes.pt'"));
-  assert.equal((html.match(/EMAIL_DADOS_MESTRE = 'dadosmestres\.entidades@delta-cafes\.pt'/g) || []).length, 2,
-    'rota + encerramento usam o mesmo Para');
+  assert.ok(html.includes("const EMAIL_DADOS_MESTRE = 'dadosmestres.entidades@delta-cafes.pt'"));
+  assert.equal((html.match(/EMAIL_DADOS_MESTRE = 'dadosmestres\.entidades@delta-cafes\.pt'/g) || []).length, 1,
+    'constante global única (rota + encerramento + alteração reutilizam)');
   assert.ok(!html.includes('entidades2@'));
   assert.ok(!html.includes('dadosmestres.entidades2@gruponabeiro.com'));
+});
+
+check('Alteração de Cliente: Para Dados Mestres (nunca Carlos no To)', () => {
+  context.EMAIL_DADOS_MESTRE = 'dadosmestres.entidades@delta-cafes.pt';
+  context.EMAIL_CADASTRO_CARLOS = 'carlos.castro@deltafoodsbrasil.com.br';
+  context.EMAIL_CADASTRO_DANIELA = 'daniela.kucinski@deltafoodsbrasil.com.br';
+  context.isCanalDistribuidores = () => false;
+  const mail = context.prosCadastroMontarEmail({
+    ...cadastroDados,
+    motivo: 'Alteração de Cliente',
+    nome: 'ELSON S PRODUTOS ALIMENTICIOS LTDA',
+  }, {
+    isCafe: false,
+    forcarPedidoAprovacao: true, // regressão: não pode mandar para o Carlos
+    agora: agoraTarde,
+  });
+  assert.equal(mail.to, 'dadosmestres.entidades@delta-cafes.pt');
+  assert.ok(mail.cc.includes('carlos.castro@deltafoodsbrasil.com.br'));
+  assert.equal(mail.pedirAprovacao, false);
+  assert.equal(mail.dadosMestres, true);
+  assert.ok(/Dados Mestres/i.test(mail.introTxt));
+  assert.ok(!/para aprovação/i.test(mail.introTxt));
+  assert.ok(!/Aguardo aprovação/i.test(mail.bodyTxt));
+  const alt = html.slice(html.indexOf('async function alteracaoCadastralExportar'), html.indexOf('async function prosGanhoExportar'));
+  assert.ok(alt.includes('dadosMestres: !isDist'));
+  assert.ok(alt.includes('EMAIL_DADOS_MESTRE'));
+  assert.ok(!alt.includes('forcarPedidoAprovacao: !isDist'));
 });
 
 if (process.exitCode) {

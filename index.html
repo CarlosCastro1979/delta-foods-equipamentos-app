@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- dfb-build: v2026-12-04-contrato-multi-nf Contratos multi-NF (docs array + união local/servidor) -->
+<!-- dfb-build: v2026-12-04-cadastro-dados-mestre Alteração de cadastro → Dados Mestres -->
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
@@ -4960,7 +4960,7 @@ var _unused_placeholder = 1;
       <!-- ABA: DADOS CADASTRAIS (ficha de cadastro reutilizada) -->
       <div id="edit-tab-cadastro" style="display:none">
         <div style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:8px;padding:10px 14px;font-size:12.5px;color:#1e3a8a;margin-bottom:16px;">
-          ℹ️ Ficha de cadastro pré-preenchida com os dados do cliente. As alterações são <strong>guardadas automaticamente</strong>. Quando terminar, use o botão abaixo para gerar o Excel e enviar por email.
+          ℹ️ Ficha de cadastro pré-preenchida com os dados do cliente. As alterações são <strong>guardadas automaticamente</strong>. Quando terminar, use o botão abaixo para gerar o Excel e enviar o email para <strong>Dados Mestres</strong>.
         </div>
         <div id="edit-cadastro-host"></div>
         <div id="edit-cadastro-status" style="margin-top:12px;font-size:12.5px;text-align:right;min-height:16px;"></div>
@@ -27053,7 +27053,6 @@ async function visAjustesExportarEmail() {
     || porN === normNomeUtilizador('Filipe Neves')
     || (typeof isAdmin === 'function' && isAdmin());
 
-  const EMAIL_DADOS_MESTRE = 'dadosmestres.entidades@delta-cafes.pt';
   const EMAIL_CARLOS = 'carlos.castro@deltafoodsbrasil.com.br';
   const EMAIL_FILIPE = 'filipe.neves@deltafoodsbrasil.com.br';
 
@@ -40450,6 +40449,8 @@ const EMAIL_MC00_CC = [EMAIL_MC00_CC_CARLOS];
 /** Cadastro / Abertura de Cliente: Carlos pede aprovação; Daniela recebe o já aprovado. */
 const EMAIL_CADASTRO_CARLOS = 'carlos.castro@deltafoodsbrasil.com.br';
 const EMAIL_CADASTRO_DANIELA = 'daniela.kucinski@deltafoodsbrasil.com.br';
+/** Alteração de dados / encerramento / ajustes de rota → Para Dados Mestres (nunca o Carlos no To). */
+const EMAIL_DADOS_MESTRE = 'dadosmestres.entidades@delta-cafes.pt';
 
 function isCanalHorecaActivo() {
   const id = typeof resolveCanalActivoId === 'function'
@@ -42674,7 +42675,6 @@ async function enviarEncerramento() {
 
   const canalEnc = (typeof _canalActivo !== 'undefined' && _canalActivo) ? _canalActivo : null;
   const canalNome = (CANAIS_APP[canalEnc] && CANAIS_APP[canalEnc].nome) || canalEnc || '—';
-  const EMAIL_DADOS_MESTRE = 'dadosmestres.entidades@delta-cafes.pt';
   const EMAIL_CARLOS = 'carlos.castro@deltafoodsbrasil.com.br';
   const EMAIL_FILIPE = 'filipe.neves@deltafoodsbrasil.com.br';
 
@@ -46592,9 +46592,14 @@ function prosCadastroAnexosTxt(isCafe) {
   return isCafe ? 'ficha de cadastro e a proposta de negócio' : 'ficha de cadastro';
 }
 
-function prosCadastroEmailIntro({ isCafe, isAltCnpj, conformeAprovado, nome, html } = {}) {
+function prosCadastroEmailIntro({ isCafe, isAltCnpj, conformeAprovado, nome, html, dadosMestres } = {}) {
   const anexosTxt = prosCadastroAnexosTxt(isCafe);
   const cliente = nome || '';
+  if (dadosMestres) {
+    return html
+      ? `Segue em anexo a <strong>${outlookEmailEsc(anexosTxt)}</strong> do cliente <strong>${outlookEmailEsc(cliente)}</strong> com <strong>alteração de dados cadastrais</strong> para tratamento em Dados Mestres.`
+      : `Segue em anexo a ${anexosTxt} do cliente ${cliente} com alteração de dados cadastrais para tratamento em Dados Mestres.`;
+  }
   if (isAltCnpj) {
     return html
       ? `Segue em anexo a <strong>${outlookEmailEsc(anexosTxt)}</strong> do cliente <strong>${outlookEmailEsc(cliente)}</strong> para <strong>alteração de CNPJ</strong>.`
@@ -46622,32 +46627,47 @@ function prosCadastroMontarEmail(dados, opts = {}) {
   const propTexto = opts.propTexto || '';
   const motivo = (dados && dados.motivo) || 'Abertura de Cliente';
   const isAltCnpj = /altera[cç][aã]o\s+de\s+cnpj/i.test(motivo);
+  const isAltCliente = /altera[cç][aã]o\s+de\s+cliente/i.test(motivo);
   const soDaniela = !!prosCadastroSoDaniela(opts);
+  // Correção de dados de cliente já registado → Dados Mestres (nunca «para aprovação» ao Carlos).
+  const dadosMestres = !!(opts.dadosMestres || (isAltCliente && !isAltCnpj && !soDaniela));
   const temTo = opts.to != null && String(opts.to).trim() !== '';
-  const politica = temTo
-    ? {
-        to: opts.to,
-        cc: opts.cc != null ? opts.cc : (soDaniela ? [] : [EMAIL_CADASTRO_CARLOS]),
-        pedirAprovacao: soDaniela ? false : !isAltCnpj,
-        conformeAprovado: soDaniela ? true : false,
-        soDaniela,
-      }
-    : prosCadastroEmailPolitica({
-        isCafe,
-        isBomNegocio,
-        forcarPedidoAprovacao: soDaniela ? false : opts.forcarPedidoAprovacao,
-        soDaniela,
-      });
-  const conformeAprovado = isAltCnpj ? false : !!politica.conformeAprovado;
-  const pedirAprovacao = isAltCnpj ? !soDaniela : !!politica.pedirAprovacao;
+  let politica;
+  if (dadosMestres) {
+    politica = {
+      to: temTo ? opts.to : EMAIL_DADOS_MESTRE,
+      cc: opts.cc != null ? opts.cc : [EMAIL_CADASTRO_CARLOS],
+      pedirAprovacao: false,
+      conformeAprovado: false,
+      soDaniela: false,
+      dadosMestres: true,
+    };
+  } else if (temTo) {
+    politica = {
+      to: opts.to,
+      cc: opts.cc != null ? opts.cc : (soDaniela ? [] : [EMAIL_CADASTRO_CARLOS]),
+      pedirAprovacao: soDaniela ? false : !isAltCnpj,
+      conformeAprovado: soDaniela ? true : false,
+      soDaniela,
+    };
+  } else {
+    politica = prosCadastroEmailPolitica({
+      isCafe,
+      isBomNegocio,
+      forcarPedidoAprovacao: soDaniela ? false : opts.forcarPedidoAprovacao,
+      soDaniela,
+    });
+  }
+  const conformeAprovado = (isAltCnpj || dadosMestres) ? false : !!politica.conformeAprovado;
+  const pedirAprovacao = dadosMestres ? false : (isAltCnpj ? !soDaniela : !!politica.pedirAprovacao);
   const saudacao = prosCadastroSaudacaoHora(opts.agora);
   const remetente = typeof getUtilizadorAtual === 'function' ? getUtilizadorAtual() : '';
   const remetenteEmail = typeof getEmailUtilizador === 'function' ? getEmailUtilizador(remetente) : '';
   const intro = prosCadastroEmailIntro({
-    isCafe, isAltCnpj, conformeAprovado, nome: dados && dados.nome, html: true,
+    isCafe, isAltCnpj, conformeAprovado, nome: dados && dados.nome, html: true, dadosMestres,
   });
   const introTxt = prosCadastroEmailIntro({
-    isCafe, isAltCnpj, conformeAprovado, nome: dados && dados.nome, html: false,
+    isCafe, isAltCnpj, conformeAprovado, nome: dados && dados.nome, html: false, dadosMestres,
   });
   const propHtml = propTexto
     ? `<p style="margin:16px 0 8px;font-weight:700;">Proposta de negócio:</p><pre style="font-family:Calibri,Arial,sans-serif;font-size:12px;background:#f9fafb;border:1px solid #e5e7eb;padding:12px;white-space:pre-wrap;">${outlookEmailEsc(String(propTexto).trim())}</pre>`
@@ -46685,6 +46705,7 @@ ${remetente}${remetenteEmail ? '\n' + remetenteEmail : ''}`;
     conformeAprovado,
     pedirAprovacao,
     isAltCnpj,
+    dadosMestres: !!dadosMestres,
     soDaniela,
     ccExact: soDaniela,
   };
@@ -46714,12 +46735,16 @@ async function prosAbrirEmailCadastro(dados, opts = {}) {
     draftName: 'Cadastro_rascunho_Outlook.eml',
     toastMsg: mail.soDaniela
       ? '📧 Outlook aberto — cadastro só para a Daniela.'
-      : '📧 Outlook aberto com cadastro em anexo.',
+      : (mail.dadosMestres
+        ? '📧 Outlook aberto — alteração para Dados Mestres.'
+        : '📧 Outlook aberto com cadastro em anexo.'),
     mailtoFallback: {
       body: mail.bodyTxt,
       toastMsg: mail.isAltCnpj
         ? '📧 Outlook aberto. Anexa o Excel de alteração de CNPJ descarregado.'
-        : '📧 Outlook aberto. Anexa o Excel de cadastro descarregado.',
+        : (mail.dadosMestres
+          ? '📧 Outlook aberto. Anexa o Excel — Para Dados Mestres.'
+          : '📧 Outlook aberto. Anexa o Excel de cadastro descarregado.'),
     },
   });
 }
@@ -48367,12 +48392,16 @@ async function alteracaoCadastralExportar() {
     const cadastro = await prosGerarCadastroXlsx(dados, { skipDownload: true });
     if (st) st.innerHTML = '<span style="color:#16a34a">Cadastro guardado — a abrir Outlook com Excel em anexo...</span>';
     const isDist = typeof isCanalDistribuidores === 'function' && isCanalDistribuidores();
+    // Alteração de cliente já registado → Dados Mestres (não «aprovação» ao Carlos).
+    // Dist abertura nova continua Daniela; aqui o motivo é Alteração de Cliente.
     const ok = await prosAbrirEmailCadastro(dados, {
       isCafe: false,
       propTexto: '',
       attachments: cadastro?.blob ? [{ blob: cadastro.blob, filename: cadastro.filename }] : [],
-      // Dist: só Daniela. Horeca/outros: continua a pedir aprovação ao Carlos.
-      forcarPedidoAprovacao: !isDist,
+      dadosMestres: !isDist,
+      to: isDist ? undefined : EMAIL_DADOS_MESTRE,
+      cc: isDist ? undefined : [EMAIL_CADASTRO_CARLOS],
+      forcarPedidoAprovacao: false,
       soDaniela: isDist,
     });
     // Com ponte OK o Excel já vai anexado — NÃO descarregar para Transferências.
@@ -52042,12 +52071,12 @@ window.addEventListener('DOMContentLoaded', async () => {
 });
 </script>
 <script>
-// v2026-12-04-contrato-multi-nf: Contratos multi-NF (docs array + união)
+// v2026-12-04-cadastro-dados-mestre: Alteração de cadastro → Dados Mestres
 (function registerSwSafe() {
   if (!('serviceWorker' in navigator)) return;
   var SW_URL = '/delta-foods-equipamentos-app/sw.js';
   var SW_SCOPE = '/delta-foods-equipamentos-app/';
-  var CACHE_KEEP = 'v2026-12-04-contrato-multi-nf';
+  var CACHE_KEEP = 'v2026-12-04-cadastro-dados-mestre';
 
   function tryRegister() {
     try {
