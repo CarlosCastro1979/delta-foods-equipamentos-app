@@ -1,6 +1,6 @@
-// Service Worker v2026-12-04-dist-carga-1gr — Dist carga Mayor 1GR match Excel
+// Service Worker v2026-12-04-dist-carga-preserva — Dist carga preserva contratos/tags
 // Mantém-se registado (obrigatório para «Instalar aplicação» / PWA standalone).
-const CACHE = 'v2026-12-04-dist-carga-1gr';
+const CACHE = 'v2026-12-04-dist-carga-preserva';
 
 self.addEventListener('install', e => {
   self.skipWaiting();
