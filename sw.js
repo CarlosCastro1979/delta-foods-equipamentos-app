@@ -1,6 +1,6 @@
-// Service Worker v2026-12-04-eduardo-madeira-email — Eduardo acesso Massimo + email madeira@
+// Service Worker v2026-12-04-dist-assoc-autosave — Dist associação contratos autosave
 // Mantém-se registado (obrigatório para «Instalar aplicação» / PWA standalone).
-const CACHE = 'v2026-12-04-eduardo-madeira-email';
+const CACHE = 'v2026-12-04-dist-assoc-autosave';
 
 self.addEventListener('install', e => {
   self.skipWaiting();
