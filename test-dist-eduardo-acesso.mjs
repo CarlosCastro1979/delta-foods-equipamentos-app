@@ -77,7 +77,7 @@ for (const name of [
   vm.runInContext(extractFn(html, name), context);
 }
 
-check('helpers Dist equipa reconhecem Massimo e Eduardo (e Moreira legado)', () => {
+check('helpers Dist equipa reconhecem Massimo e Eduardo (typo Moreira→Madeira)', () => {
   assert.equal(context.isDistTeamMember('Eduardo Madeira'), true);
   assert.equal(context.isDistTeamMember('Eduardo Moreira'), true);
   assert.equal(context.isDistTeamMember('Massimo Bottello'), true);
@@ -85,6 +85,9 @@ check('helpers Dist equipa reconhecem Massimo e Eduardo (e Moreira legado)', () 
   assert.equal(context.isSharedDistPair('Eduardo Madeira', 'Massimo Bottello'), true);
   assert.equal(context.isSharedDistPair('Massimo Bottello', 'Eduardo Madeira'), true);
   assert.equal(context.isSharedDistPair('Eduardo Madeira', 'Paulo Fontes'), false);
+  assert.ok(html.includes("'EDUARDO MADEIRA': 'eduardo.madeira@deltafoodsbrasil.com.br'"));
+  assert.ok(!html.includes('eduardo.moreira@deltafoodsbrasil.com.br'));
+  assert.equal(context.normNomeUtilizador('Eduardo Moreira'), 'EDUARDO MADEIRA');
 });
 
 check('Eduardo edita registo e contrato de cliente Massimo', () => {

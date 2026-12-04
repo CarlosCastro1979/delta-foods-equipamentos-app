@@ -30,7 +30,7 @@ insert into public.delta_equipa (email, nome, papel) values
   ('filipe.neves@deltafoodsbrasil.com.br', 'Filipe Neves', 'vendedor'),
   ('marcio.gorga@deltafoodsbrasil.com.br', 'Marcio Gorga', 'vendedor'),
   ('diogo.oliveira@deltafoodsbrasil.com.br', 'Diogo Oliveira', 'vendedor'),
-  ('eduardo.moreira@deltafoodsbrasil.com.br', 'Eduardo Madeira', 'vendedor'),
+  ('eduardo.madeira@deltafoodsbrasil.com.br', 'Eduardo Madeira', 'vendedor'),
   ('massimo.bottello@deltafoodsbrasil.com.br', 'Massimo Bottello', 'vendedor'),
   ('fernando@deltafoodsbrasil.com.br', 'Fernando', 'at'),
   ('ricardo.vicentesilva@deltafoodsbrasil.com.br', 'Ricardo Vicente Silva', 'at'),
