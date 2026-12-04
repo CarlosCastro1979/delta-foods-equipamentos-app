@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- dfb-build: v2026-12-04-outlook-utf8 Outlook COM UTF-8 anti-mojibake -->
+<!-- dfb-build: v2026-12-04-dist-eml-fallback Dist peças/máquinas .eml UTF-8 -->
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
@@ -28471,7 +28471,7 @@ Enviado via Delta Foods App — Distribuidores`;
   // Abrir Outlook já com HTML (serve.ps1) ANTES do Supabase — foco tratado no Open-EmlDraft.
   await outlookAbrirRascunho({
     to: emailTo,
-    cc: ccString(ccList),
+    cc: ccList,
     subject,
     html,
     draftName: 'Pedido_Equipamentos_Distribuidores.eml',
@@ -28608,7 +28608,7 @@ Enviado via Delta Foods App — Distribuidores`;
   // Abrir Outlook já com HTML (serve.ps1) ANTES do Supabase — foco tratado no Open-EmlDraft.
   await outlookAbrirRascunho({
     to: emailTo,
-    cc: ccString(ccList),
+    cc: ccList,
     subject,
     html,
     draftName: 'Pedido_Pecas_Distribuidores.eml',
@@ -41251,13 +41251,12 @@ function outlookDraftApiUrls() {
 
 /**
  * Ponte serve.ps1: COM CreateItem + Display não-modal.
- * Aceitar com-v3+ em TODOS os canais (Horeca/Ecommerce/Varejo/Dist) —
- * exigir só com-v4 fazia a ponte instalada falhar e descarregar Excel+.eml.
- * Preferida/nova instalação: com-v5 (UTF-8 InternetCodePage + HTML base64).
- * Aceitar com-v3+ continua — senão Transferências enchem em todos os canais.
+ * Exigir com-v5+: v3/v4 abriam o Outlook mas partiam acentos (CP1252) e,
+ * na v3, o CC com vírgulas («Verificar nomes»). Sem v5 → .eml UTF-8 Base64
+ * (melhor que mailto no PC). Tablet continua sem depender da ponte.
  */
 const OUTLOOK_BRIDGE_VERSION = 'com-v5';
-const OUTLOOK_BRIDGE_MIN_MAJOR = 3;
+const OUTLOOK_BRIDGE_MIN_MAJOR = 5;
 let _outlookBridgeWarned = false;
 
 function outlookBridgeVersionOk(res) {
@@ -41277,7 +41276,7 @@ function outlookWarnPonteDesatualizada() {
   _outlookBridgeWarned = true;
   try {
     toast(
-      'Ponte Outlook offline — o .eml nas Transferências já leva o Excel. Abre o ficheiro no Outlook.',
+      'Ponte Outlook antiga — reinicia com Atualizar-Ponte-Outlook.bat (com-v5). Até lá abre o .eml nas Transferências.',
       'warn'
     );
   } catch (_) {}
@@ -41607,32 +41606,26 @@ async function outlookAbrirRascunho({
   }
   try { sessionStorage.removeItem(OUTLOOK_API_CACHE_KEY); } catch (_) {}
 
-  // PC sem ponte com-v3+.
-  // COM anexos: NUNCA mailto — abre Outlook sem ficheiro e o .eml ia para
-  // Transferências (parece que «não anexou»). Só o .eml (já leva o Excel).
-  // SEM anexos: mailto OK.
-  // To vazio + anexos (ex. Prémios Equipa antes de haver destinatários): mesmo .eml.
+  // PC sem ponte com-v5+: SEMPRE .eml (HTML UTF-8 Base64 + Cc com ;).
+  // Antes, emails SEM anexo (Dist peças/máquinas) caiam no mailto — o Outlook
+  // Windows partia acentos e o Gmail/mailto usa vírgulas. MC00 «funcionava»
+  // porque tinha Excel e já ia pelo .eml.
+  // To vazio + anexos (ex. Prémios Equipa): mesmo .eml.
   if (isWindowsPc && !isMobile && (to || hasAttachments)) {
-    if (hasAttachments) {
-      let emlOk = false;
-      try {
-        outlookDownloadEml(eml, fileName);
-        emlOk = true;
-      } catch (_) {}
-      toast(
-        emlOk
+    let emlOk = false;
+    try {
+      outlookDownloadEml(eml, fileName);
+      emlOk = true;
+    } catch (_) {}
+    toast(
+      emlOk
+        ? (hasAttachments
           ? '📧 Abre o .eml nas Transferências (já tem o Excel anexado).'
-          : '📧 Não foi possível gerar o .eml. Tenta outra vez.',
-        'warn'
-      );
-      return emlOk ? 'eml' : false;
-    }
-    const result = await outlookOpenMailtoPlusExcel({
-      to, ccVal, subject, html, attachments: [], mailtoFallback, ccExact,
-    });
-    const opened = !!(result && result.opened);
-    toast(opened ? (toastMsg || '📧 Outlook aberto.') : '📧 Não foi possível abrir o Outlook.', opened ? undefined : 'error');
-    return opened;
+          : '📧 Abre o .eml nas Transferências (HTML e acentos correctos).')
+        : '📧 Não foi possível gerar o .eml. Tenta outra vez.',
+      'warn'
+    );
+    return emlOk ? 'eml' : false;
   }
 
   // PC sem ponte (não-Windows) / fallback: tentar .eml
@@ -51964,12 +51957,12 @@ window.addEventListener('DOMContentLoaded', async () => {
 });
 </script>
 <script>
-// v2026-12-04-outlook-utf8: Outlook COM UTF-8 anti-mojibake
+// v2026-12-04-dist-eml-fallback: Dist peças/máquinas .eml UTF-8
 (function registerSwSafe() {
   if (!('serviceWorker' in navigator)) return;
   var SW_URL = '/delta-foods-equipamentos-app/sw.js';
   var SW_SCOPE = '/delta-foods-equipamentos-app/';
-  var CACHE_KEEP = 'v2026-12-04-outlook-utf8';
+  var CACHE_KEEP = 'v2026-12-04-dist-eml-fallback';
 
   function tryRegister() {
     try {
