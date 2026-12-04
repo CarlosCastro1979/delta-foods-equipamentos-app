@@ -50,6 +50,8 @@ const names = [
   'remetenteEhUtilizador',
   'remetenteEhDiogo',
   'remetenteEhMarcio',
+  'emailDoRemetente',
+  'ccSemEmailRemetente',
   'ccString',
   'mailtoAddr',
   'mailtoToPath',
@@ -154,9 +156,25 @@ check('cc mailto do chamado (Horeca) — Gmail não vê ponto-e-vírgula', () =>
 check('cc .eml (ccString) continua com ; para Outlook desktop', () => {
   horeca = true;
   varejo = false;
+  utilizador = 'Massimo Bottello'; // outro remetente → Carlos pode ficar em CC
   const s = context.ccString(['carlos.castro@deltafoodsbrasil.com.br']);
   assert.ok(s.includes(';') || s.includes('filipe.neves@deltafoodsbrasil.com.br'));
   assert.ok(s.includes('carlos.castro@deltafoodsbrasil.com.br'));
+});
+
+check('remetente nunca fica em CC do email que envia', () => {
+  horeca = false;
+  varejo = true;
+  ecommerce = false;
+  utilizador = 'Carlos Castro';
+  const s = context.ccString(
+    ['carlos.castro@deltafoodsbrasil.com.br', 'diogo.oliveira@deltafoodsbrasil.com.br'],
+    { remetente: 'Carlos Castro' }
+  );
+  assert.equal(countAddr(s, 'carlos.castro'), 0, 'Carlos não se copia a si próprio');
+  assert.equal(countAddr(s, 'diogo.oliveira'), 1);
+  const porLogin = context.ccString(['carlos.castro@deltafoodsbrasil.com.br']);
+  assert.equal(countAddr(porLogin, 'carlos.castro'), 0, 'login Carlos via getUtilizadorAtual');
 });
 
 check('outlookAbrirRascunho: cabeçalho Cc do .eml usa ; (nunca vírgula entre emails)', () => {
@@ -179,11 +197,12 @@ check('Horeca: Filipe em CC, Diogo não é forçado (Carlos a enviar)', () => {
     remetente: 'Carlos Castro',
   });
   assert.ok(s.includes('filipe.neves@deltafoodsbrasil.com.br'));
+  assert.equal(countAddr(s, 'carlos.castro'), 0, 'Carlos remetente fora do CC');
   assert.equal(countAddr(s, 'diogo.oliveira'), 0);
   assert.equal(countAddr(s, 'marcio.gorga'), 0);
 });
 
-check('Retalho + Carlos: Diogo em CC (sem duplicar, sem Filipe)', () => {
+check('Retalho + Carlos: Diogo em CC (sem duplicar, sem Filipe, sem o próprio Carlos)', () => {
   horeca = false;
   varejo = true;
   ecommerce = false;
@@ -191,7 +210,7 @@ check('Retalho + Carlos: Diogo em CC (sem duplicar, sem Filipe)', () => {
   const s = context.ccString(['carlos.castro@deltafoodsbrasil.com.br'], {
     remetente: 'Carlos Castro',
   });
-  assert.ok(s.includes('carlos.castro@deltafoodsbrasil.com.br'));
+  assert.equal(countAddr(s, 'carlos.castro'), 0);
   assert.ok(s.includes('diogo.oliveira@deltafoodsbrasil.com.br'));
   assert.ok(!s.includes('filipe.neves@deltafoodsbrasil.com.br'));
   assert.equal(countAddr(s, 'diogo.oliveira'), 1);
@@ -200,12 +219,14 @@ check('Retalho + Carlos: Diogo em CC (sem duplicar, sem Filipe)', () => {
     { remetente: 'Carlos Castro' }
   );
   assert.equal(countAddr(dup, 'diogo.oliveira'), 1);
+  assert.equal(countAddr(dup, 'carlos.castro'), 0);
   const param = context.ccMailtoParam(['carlos.castro@deltafoodsbrasil.com.br'], {
     to: 'condicoes.especiais@gruponabeiro.com',
     remetente: 'Carlos Castro',
   });
   const decoded = decodeURIComponent(param.slice(3));
   assert.ok(decoded.includes('diogo.oliveira@deltafoodsbrasil.com.br'));
+  assert.ok(!decoded.toLowerCase().includes('carlos.castro@'));
   assert.ok(!decoded.includes('filipe.neves@deltafoodsbrasil.com.br'));
 });
 
@@ -244,7 +265,7 @@ check('Retalho: Diogo já no To não entra em CC', () => {
   assert.equal(countAddr(s, 'diogo.oliveira'), 0);
 });
 
-check('Ecommerce + Carlos: Marcio em CC (sem Filipe/Diogo)', () => {
+check('Ecommerce + Carlos: Marcio em CC (sem Filipe/Diogo/próprio Carlos)', () => {
   horeca = false;
   varejo = false;
   ecommerce = true;
@@ -254,6 +275,7 @@ check('Ecommerce + Carlos: Marcio em CC (sem Filipe/Diogo)', () => {
   });
   assert.ok(s.includes('marcio.gorga@deltafoodsbrasil.com.br'));
   assert.equal(countAddr(s, 'marcio.gorga'), 1);
+  assert.equal(countAddr(s, 'carlos.castro'), 0);
   assert.ok(!s.includes('filipe.neves@deltafoodsbrasil.com.br'));
   assert.equal(countAddr(s, 'diogo.oliveira'), 0);
 });
@@ -276,6 +298,7 @@ check('fora do retalho/ecommerce (ex. Dist) não força Diogo/Marcio/Filipe', ()
   ecommerce = false;
   utilizador = 'Carlos Castro';
   const s = context.ccString(['carlos.castro@deltafoodsbrasil.com.br']);
+  assert.equal(countAddr(s, 'carlos.castro'), 0, 'Carlos remetente: CC vazio neste caso');
   assert.equal(countAddr(s, 'diogo.oliveira'), 0);
   assert.equal(countAddr(s, 'marcio.gorga'), 0);
   assert.ok(!s.includes('filipe.neves@deltafoodsbrasil.com.br'));
@@ -595,10 +618,17 @@ context.EMAIL_CADASTRO_CARLOS = 'carlos.castro@deltafoodsbrasil.com.br';
 context.EMAIL_CADASTRO_DANIELA = 'daniela.kucinski@deltafoodsbrasil.com.br';
 context.EMAIL_DADOS_MESTRE = 'dadosmestres.entidades@delta-cafes.pt';
 context.getUtilizadorAtual = () => 'Carlos Castro';
-context.getEmailUtilizador = () => 'carlos.castro@deltafoodsbrasil.com.br';
+context.getEmailUtilizador = (nome) => {
+  const k = String(nome || '').toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+  if (EMAILS[k]) return EMAILS[k];
+  if (!k || k.includes('CARLOS')) return 'carlos.castro@deltafoodsbrasil.com.br';
+  return '';
+};
 context.isCanalDistribuidores = () => false;
 for (const name of [
   'outlookEmailEsc',
+  'emailDoRemetente',
+  'ccSemEmailRemetente',
   'prosCadastroResumoRows',
   'prosCadastroResumoEmailHtml',
   'prosCadastroResumoEmailText',
@@ -649,10 +679,18 @@ check('bom negócio → To Daniela, CC Carlos (sem Filipe na lista; ccString Hor
   assert.equal(pol.pedirAprovacao, false);
   assert.ok(!pol.cc.includes('filipe.neves@deltafoodsbrasil.com.br'));
   horeca = true;
-  const cc = context.ccString(pol.cc);
+  // Carlos a enviar: não fica em CC; Filipe (Horeca) sim.
+  utilizador = 'Carlos Castro';
+  const ccCarlos = context.ccString(pol.cc, { remetente: 'Carlos Castro' });
+  assert.equal(countAddr(ccCarlos, 'carlos.castro'), 0);
+  assert.ok(ccCarlos.includes('filipe.neves@deltafoodsbrasil.com.br'));
+  // Outro comercial a enviar: Carlos permanece em CC + Filipe.
+  utilizador = 'Paulo Fontes';
+  const cc = context.ccString(pol.cc, { remetente: 'Paulo Fontes' });
   assert.ok(cc.includes('carlos.castro@deltafoodsbrasil.com.br'));
   assert.ok(cc.includes('filipe.neves@deltafoodsbrasil.com.br'));
   assert.equal((cc.match(/filipe\.neves@deltafoodsbrasil\.com\.br/gi) || []).length, 1);
+  utilizador = 'Carlos Castro';
   const mail = context.prosCadastroMontarEmail(cadastroDados, {
     isCafe: true, isBomNegocio: true, agora: agoraTarde,
     propTexto: 'Proposta de negócio (Grão)',
@@ -979,6 +1017,7 @@ check('Alteração de Cliente: Para Dados Mestres (nunca Carlos no To)', () => {
   context.EMAIL_CADASTRO_CARLOS = 'carlos.castro@deltafoodsbrasil.com.br';
   context.EMAIL_CADASTRO_DANIELA = 'daniela.kucinski@deltafoodsbrasil.com.br';
   context.isCanalDistribuidores = () => false;
+  context.getUtilizadorAtual = () => 'Carlos Castro';
   const mail = context.prosCadastroMontarEmail({
     ...cadastroDados,
     motivo: 'Alteração de Cliente',
@@ -989,12 +1028,22 @@ check('Alteração de Cliente: Para Dados Mestres (nunca Carlos no To)', () => {
     agora: agoraTarde,
   });
   assert.equal(mail.to, 'dadosmestres.entidades@delta-cafes.pt');
-  assert.ok(mail.cc.includes('carlos.castro@deltafoodsbrasil.com.br'));
+  // Carlos a enviar: não se copia a si próprio (caso do screenshot ELSON).
+  assert.ok(!mail.cc.includes('carlos.castro@deltafoodsbrasil.com.br'));
   assert.equal(mail.pedirAprovacao, false);
   assert.equal(mail.dadosMestres, true);
   assert.ok(/Dados Mestres/i.test(mail.introTxt));
   assert.ok(!/para aprovação/i.test(mail.introTxt));
   assert.ok(!/Aguardo aprovação/i.test(mail.bodyTxt));
+  // Outro utilizador a enviar: Carlos fica em CC para oversight.
+  context.getUtilizadorAtual = () => 'Diogo Oliveira';
+  const mailDiogo = context.prosCadastroMontarEmail({
+    ...cadastroDados,
+    motivo: 'Alteração de Cliente',
+    nome: 'ELSON S PRODUTOS ALIMENTICIOS LTDA',
+  }, { isCafe: false, agora: agoraTarde });
+  assert.ok(mailDiogo.cc.includes('carlos.castro@deltafoodsbrasil.com.br'));
+  context.getUtilizadorAtual = () => 'Carlos Castro';
   const alt = html.slice(html.indexOf('async function alteracaoCadastralExportar'), html.indexOf('async function prosGanhoExportar'));
   assert.ok(alt.includes('dadosMestres: !isDist'));
   assert.ok(alt.includes('EMAIL_DADOS_MESTRE'));
