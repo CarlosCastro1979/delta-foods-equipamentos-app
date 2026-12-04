@@ -1,6 +1,6 @@
-// Service Worker v2026-12-04-nfe-cnpj-multi-cod — CNPJ multi desambigua por código SAP
+// Service Worker v2026-12-04-nfe-sem-canal-marcio — preenche canal em falta (Márcio)
 // Mantém-se registado (obrigatório para «Instalar aplicação» / PWA standalone).
-const CACHE = 'v2026-12-04-nfe-cnpj-multi-cod';
+const CACHE = 'v2026-12-04-nfe-sem-canal-marcio';
 
 self.addEventListener('install', e => {
   self.skipWaiting();
