@@ -1,6 +1,6 @@
-// Service Worker v2026-12-04-dist-carga-preserva — Dist carga preserva contratos/tags
+// Service Worker v2026-12-04-contrato-multi-nf — Contratos multi-NF (docs array + união)
 // Mantém-se registado (obrigatório para «Instalar aplicação» / PWA standalone).
-const CACHE = 'v2026-12-04-dist-carga-preserva';
+const CACHE = 'v2026-12-04-contrato-multi-nf';
 
 self.addEventListener('install', e => {
   self.skipWaiting();
