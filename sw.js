@@ -1,6 +1,6 @@
-// Service Worker v2026-12-03-nfe-pdf-merge-indice — PDF merge sem wipe na 2.ª carga
+// Service Worker v2026-12-04-outlook-utf8 — Outlook COM UTF-8 anti-mojibake
 // Mantém-se registado (obrigatório para «Instalar aplicação» / PWA standalone).
-const CACHE = 'v2026-12-03-nfe-pdf-merge-indice';
+const CACHE = 'v2026-12-04-outlook-utf8';
 
 self.addEventListener('install', e => {
   self.skipWaiting();

@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- dfb-build: v2026-12-03-nfe-pdf-merge-indice PDF merge sem wipe na 2.ª carga -->
+<!-- dfb-build: v2026-12-04-outlook-utf8 Outlook COM UTF-8 anti-mojibake -->
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
@@ -40701,6 +40701,12 @@ function outlookEncodeSubjectUtf8(s) {
   return `=?UTF-8?B?${btoa(bytes)}?=`;
 }
 
+/** UTF-8 → Base64 (HTML do .eml; evita 8bit + Outlook CP1252). */
+function outlookUtf8ToBase64(str) {
+  const bytes = unescape(encodeURIComponent(String(str || '')));
+  return btoa(bytes);
+}
+
 async function outlookBlobToBase64(blob) {
   const buf = await blob.arrayBuffer();
   const bytes = new Uint8Array(buf);
@@ -41247,9 +41253,10 @@ function outlookDraftApiUrls() {
  * Ponte serve.ps1: COM CreateItem + Display não-modal.
  * Aceitar com-v3+ em TODOS os canais (Horeca/Ecommerce/Varejo/Dist) —
  * exigir só com-v4 fazia a ponte instalada falhar e descarregar Excel+.eml.
- * Preferida/nova instalação: com-v4 (Recipients.Add).
+ * Preferida/nova instalação: com-v5 (UTF-8 InternetCodePage + HTML base64).
+ * Aceitar com-v3+ continua — senão Transferências enchem em todos os canais.
  */
-const OUTLOOK_BRIDGE_VERSION = 'com-v4';
+const OUTLOOK_BRIDGE_VERSION = 'com-v5';
 const OUTLOOK_BRIDGE_MIN_MAJOR = 3;
 let _outlookBridgeWarned = false;
 
@@ -41541,6 +41548,10 @@ async function outlookAbrirRascunho({
 
   const boundary = `DELTA_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
   const emlTo = outlookMailtoAddrList(to).join('; ') || String(to || '').trim();
+  const htmlRaw = html || '<p></p>';
+  const htmlB64 = typeof outlookWrapBase64Lines === 'function'
+    ? outlookWrapBase64Lines(outlookUtf8ToBase64(htmlRaw))
+    : outlookUtf8ToBase64(htmlRaw);
   const parts = [
     `To: ${emlTo}`,
     `Cc: ${ccVal}`,
@@ -41551,9 +41562,9 @@ async function outlookAbrirRascunho({
     '',
     `--${boundary}`,
     'Content-Type: text/html; charset=UTF-8',
-    'Content-Transfer-Encoding: 8bit',
+    'Content-Transfer-Encoding: base64',
     '',
-    html || '<p></p>',
+    htmlB64,
     '',
   ];
   for (const att of (attachments || [])) {
@@ -51953,12 +51964,12 @@ window.addEventListener('DOMContentLoaded', async () => {
 });
 </script>
 <script>
-// v2026-12-03-nfe-pdf-merge-indice: PDF merge sem wipe na 2.ª carga
+// v2026-12-04-outlook-utf8: Outlook COM UTF-8 anti-mojibake
 (function registerSwSafe() {
   if (!('serviceWorker' in navigator)) return;
   var SW_URL = '/delta-foods-equipamentos-app/sw.js';
   var SW_SCOPE = '/delta-foods-equipamentos-app/';
-  var CACHE_KEEP = 'v2026-12-03-nfe-pdf-merge-indice';
+  var CACHE_KEEP = 'v2026-12-04-outlook-utf8';
 
   function tryRegister() {
     try {
