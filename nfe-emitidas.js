@@ -223,6 +223,10 @@
 
     var enriched = list.map(function (c) {
       var npess = parseInt(c.npess, 10) || 0;
+      if (!npess) {
+        var mNp = String(c.vendedor || c.npess || '').match(/\b(995\d{5})\b/);
+        if (mNp) npess = parseInt(mNp[1], 10) || 0;
+      }
       var canalId = '';
       try {
         canalId = (typeof canalDeNpess === 'function' ? canalDeNpess(npess) : '') || '';

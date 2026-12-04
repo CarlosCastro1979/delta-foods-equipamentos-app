@@ -102,8 +102,8 @@ check('nfeCanonizarVendedorNotas reescreve o campo', () => {
 check('script nfe-emitidas com cache-bust actual', () => {
   assert.ok(/nfe-emitidas\.js\?v=[^"]+/.test(html), 'nfe-emitidas.js tem cache-bust');
   assert.ok(
-    /nfe-emitidas\.js\?v=[^"]*(?:eduardo-madeira|cnpj-multi-cod)/.test(html),
-    'cache-bust reflecte Madeira ou multi-cod'
+    /nfe-emitidas\.js\?v=[^"]*(?:eduardo-madeira|cnpj-multi-cod|sem-canal-marcio)/.test(html),
+    'cache-bust reflecte Madeira / multi-cod / sem-canal'
   );
 });
 

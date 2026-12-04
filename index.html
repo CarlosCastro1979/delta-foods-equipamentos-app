@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- dfb-build: v2026-12-04-nfe-cnpj-multi-cod CNPJ multi → desambigua pelo código SAP / vendas do dia -->
+<!-- dfb-build: v2026-12-04-nfe-sem-canal-marcio NF: preenche canal em falta (Márcio / Restauração QB) -->
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
@@ -2214,7 +2214,7 @@ var _unused_placeholder = 1;
 </script>
 <script src="simulador-template.js"></script>
 <script src="pdf-lib.min.js"></script>
-<script src="nfe-emitidas.js?v=2026-12-04-cnpj-multi-cod"></script>
+<script src="nfe-emitidas.js?v=2026-12-04-sem-canal-marcio"></script>
 <script src="comissao-rc-mapa.js"></script>
 <script src="comissao-rc.js?v=2026-12-02-lista-sap-tel-cpgt"></script>
 <script src="portal-rc.js?v=2026-12-02-lista-sap-tel-cpgt"></script>
@@ -16709,6 +16709,11 @@ async function nfeAplicarRegraGuardada(notas, catalogo, opts) {
     transferencias = tr.alteradas || 0;
     alteradas += transferencias;
   }
+  if (typeof nfeReaplicarCanalEmFalta === 'function') {
+    const canal = nfeReaplicarCanalEmFalta(base);
+    base = canal.notas || base;
+    alteradas += canal.alteradas || 0;
+  }
   if (typeof nfeReaplicarCnpjMultiplos === 'function') {
     const multi = (base || []).filter(n => n && n.status === 'cnpj_multiplos');
     if (multi.length) {
@@ -16932,14 +16937,71 @@ function nfeCanalDeNpess(np) {
   } catch (_) { return ''; }
 }
 
+/** NPess embutido no texto do vendedor («99530003 - Cafetaria Marcio»). */
+function nfeNpessDeTexto(v) {
+  const m = String(v == null ? '' : v).match(/\b(995\d{5})\b/);
+  return m ? parseInt(m[1], 10) : 0;
+}
+
+/**
+ * Preenche canalId em falta a partir do NPess ou do nome do vendedor.
+ * Ex.: Restauração QB (99530003) / Marcio Gorga → Ecommerce (menu do Marcio).
+ * Não inventa canal para «sem cliente» nem para MULTI.
+ */
 function nfeComCanal(nota) {
-  const nome = nota && nota.canalId && typeof CANAIS_APP !== 'undefined' && CANAIS_APP[nota.canalId]
-    ? CANAIS_APP[nota.canalId].nome
+  if (!nota) return nota;
+  let canalId = String(nota.canalId || '');
+  let npess = parseInt(nota.npess, 10) || 0;
+  if (!npess) npess = nfeNpessDeTexto(nota.vendedor) || nfeNpessDeTexto(nota.npess) || 0;
+
+  if (!canalId && canalId !== 'transferencias') {
+    if (npess) canalId = nfeCanalDeNpess(npess) || '';
+    if (!canalId && nota.vendedor && typeof getCanalIdPorVendedorNome === 'function') {
+      try { canalId = getCanalIdPorVendedorNome(nota.vendedor) || ''; } catch (_) { canalId = ''; }
+    }
+  }
+
+  const nome = canalId && typeof CANAIS_APP !== 'undefined' && CANAIS_APP[canalId]
+    ? CANAIS_APP[canalId].nome
     : '';
-  const transf = nota && nota.canalId === 'transferencias'
+  const transf = canalId === 'transferencias'
     ? ((typeof NFE_TRANSF_CANAL_NOME !== 'undefined' && NFE_TRANSF_CANAL_NOME) || 'Transferências internas')
     : '';
-  return Object.assign({}, nota, { canalNome: nome || transf || (nota && nota.canalNome) || '' });
+  const out = Object.assign({}, nota, {
+    canalId: canalId || '',
+    canalNome: nome || transf || (nota.canalNome || ''),
+  });
+  if (npess && !out.npess) out.npess = String(npess);
+  return out;
+}
+
+/**
+ * Notas já gravadas com vendedor/NPess mas sem canalId (ex. Ab Freitas / Márcio Restauração QB).
+ * Só preenche canal; não mexe em MULTI nem em sem cliente.
+ */
+function nfeReaplicarCanalEmFalta(notas) {
+  let alteradas = 0;
+  const out = (notas || []).map(n => {
+    if (!n) return n;
+    if (n.status === 'cnpj_multiplos' || n.status === 'sem_cliente') return n;
+    if (n.canalId === 'transferencias') return n;
+    if (String(n.canalId || '').trim()) {
+      const sync = nfeComCanal(n);
+      if (sync.canalNome && sync.canalNome !== n.canalNome) {
+        alteradas++;
+        return sync;
+      }
+      return n;
+    }
+    if (!String(n.vendedor || '').trim() && !(parseInt(n.npess, 10) || nfeNpessDeTexto(n.vendedor))) {
+      return n;
+    }
+    const next = nfeComCanal(n);
+    if (!next.canalId) return n;
+    alteradas++;
+    return next;
+  });
+  return { notas: out, alteradas: alteradas };
 }
 
 function nfeBytesParaBase64(bytes) {
@@ -52363,12 +52425,12 @@ window.addEventListener('DOMContentLoaded', async () => {
 });
 </script>
 <script>
-// v2026-12-04-nfe-cnpj-multi-cod: CNPJ multi desambigua por código SAP
+// v2026-12-04-nfe-sem-canal-marcio: preenche canal em falta (Márcio / Restauração QB)
 (function registerSwSafe() {
   if (!('serviceWorker' in navigator)) return;
   var SW_URL = '/delta-foods-equipamentos-app/sw.js';
   var SW_SCOPE = '/delta-foods-equipamentos-app/';
-  var CACHE_KEEP = 'v2026-12-04-nfe-cnpj-multi-cod';
+  var CACHE_KEEP = 'v2026-12-04-nfe-sem-canal-marcio';
 
   function tryRegister() {
     try {
