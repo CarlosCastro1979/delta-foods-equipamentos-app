@@ -1,6 +1,6 @@
-// Service Worker v2026-12-04-dist-assoc-autosave — Dist associação contratos autosave
+// Service Worker v2026-12-04-dist-carga-1gr — Dist carga Mayor 1GR match Excel
 // Mantém-se registado (obrigatório para «Instalar aplicação» / PWA standalone).
-const CACHE = 'v2026-12-04-dist-assoc-autosave';
+const CACHE = 'v2026-12-04-dist-carga-1gr';
 
 self.addEventListener('install', e => {
   self.skipWaiting();

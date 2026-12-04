@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- dfb-build: v2026-12-04-dist-assoc-autosave Dist associação contratos com autosave -->
+<!-- dfb-build: v2026-12-04-dist-carga-1gr Dist carga Mayor 1GR match Excel -->
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
@@ -27783,7 +27783,8 @@ const EQUIPAMENTOS_PROFISSIONAIS = [
   { codigo: '4000259', descricao: 'MÁQUINA CAFÉ DELONGHI DINAMICA ECAM 350.15.B' },
   { codigo: '4000929', descricao: 'MAQ.MAYOR DIG.3 GR PR' },
   { codigo: '4000927', descricao: 'MAQ.MAYOR DIG.2 GR PRETA' },
-  { codigo: '4000925', descricao: 'MAQ.MAYOR DIG 1GR PRETA' },
+  // Descrição alinhada ao export SAP («1 GR» com espaço); distNormDescEquip unifica com 1GR
+  { codigo: '4000925', descricao: 'MAQ.MAYOR DIG. 1 GR PRETA' },
   { codigo: '4000931', descricao: 'MAQ.MAYOR DELTA Q' },
   { codigo: '4000080', key: '4000080-nova', descricao: 'MOINHO RANCILIO KRYO 65 OD' },
   { codigo: '17463',   descricao: 'DELTA Q MAQ QUORUM QONNECT 220V' },
@@ -27799,7 +27800,7 @@ const EQUIPAMENTOS_PROFISSIONAIS = [
   // Usadas
   { codigo: '4000955', descricao: 'MAQ.MAYOR DIG.3 GR PR USADA' },
   { codigo: '4000953', descricao: 'MAQ.MAYOR DIG.2 GR PRETA USADA' },
-  { codigo: '4000948', descricao: 'MAQ.MAYOR DIG 1GR PRETA USADA' },
+  { codigo: '4000948', descricao: 'MAQ.MAYOR DIG. 1 GR PRETA USADA' },
   { codigo: '4000959', descricao: 'MAQ.MAYOR DELTA Q USADA' },
   { codigo: '4000080', key: '4000080-usada', descricao: 'MOINHO RANCILIO KRYO 65 OD USADA' },
   { codigo: '', key: 'usada-quorum-qonnect', descricao: 'DELTA Q MAQ QUORUM QONNECT 220V USADA' },
@@ -52003,12 +52004,12 @@ window.addEventListener('DOMContentLoaded', async () => {
 });
 </script>
 <script>
-// v2026-12-04-dist-assoc-autosave: Dist associação contratos autosave
+// v2026-12-04-dist-carga-1gr: Dist carga Mayor 1GR match Excel
 (function registerSwSafe() {
   if (!('serviceWorker' in navigator)) return;
   var SW_URL = '/delta-foods-equipamentos-app/sw.js';
   var SW_SCOPE = '/delta-foods-equipamentos-app/';
-  var CACHE_KEEP = 'v2026-12-04-dist-assoc-autosave';
+  var CACHE_KEEP = 'v2026-12-04-dist-carga-1gr';
 
   function tryRegister() {
     try {
@@ -54588,10 +54589,18 @@ function distIsEquipProfissionalCodigo(cod) {
   return !!(n && distEquipProfCodigoSet().has(n));
 }
 
+/**
+ * Normaliza descrição de equipamento para match catálogo ↔ Excel SAP.
+ * Crítico: «1 GR» / «1GR» / «1 GRUPO» e «DIGITAL»↔«DIG» — senão a Mayor 1 grupo
+ * (ex. NF 84696) era rejeitada em skippedNotEquip e não aparecia na carga.
+ */
 function distNormDescEquip(s) {
   return String(s || '').toUpperCase().normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .replace(/[^A-Z0-9]+/g, ' ')
+    // 1 GR / 2GR / 3 GRUPO → 1GR / 2GR / 3GR (catálogo e Excel misturam espaços)
+    .replace(/\b(\d)\s*GR(?:UPO|UPOS)?\b/g, '$1GR')
+    .replace(/\bDIGITAL\b/g, 'DIG')
     .replace(/\s+/g, ' ')
     .trim();
 }
@@ -54616,6 +54625,8 @@ function distMatchCatalogByDescricao(descricao) {
   const list = (typeof EQUIPAMENTOS_PROFISSIONAIS !== 'undefined' && Array.isArray(EQUIPAMENTOS_PROFISSIONAIS))
     ? EQUIPAMENTOS_PROFISSIONAIS
     : [];
+  // Mayor DIG NGR: tokens estáveis mesmo com ordem/pontuação diferente no Excel
+  const mayorGr = d.match(/\bMAYOR\b.*\bDIG\b.*\b([123])GR\b/) || d.match(/\b([123])GR\b.*\bMAYOR\b/);
   for (const e of list) {
     if (!e || distIsFiltroCarga(e.codigo, e.descricao)) continue;
     const tokens = Array.isArray(e.matchTokens) && e.matchTokens.length
@@ -54625,6 +54636,13 @@ function distMatchCatalogByDescricao(descricao) {
     const ed = distNormDescEquip(e.descricao);
     if (!ed || ed.length < 5) continue;
     if (d === ed || d.includes(ed) || ed.includes(d)) return e;
+    if (mayorGr) {
+      const n = mayorGr[1];
+      const usadaOk = ed.includes('USADA') === d.includes('USADA');
+      if (usadaOk && ed.includes('MAYOR') && ed.includes('DIG') && ed.includes(n + 'GR')) {
+        return e;
+      }
+    }
   }
   return null;
 }
