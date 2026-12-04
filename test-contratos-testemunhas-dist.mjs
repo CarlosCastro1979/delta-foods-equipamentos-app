@@ -13,7 +13,7 @@ import path from 'path';
 const root = path.dirname(fileURLToPath(import.meta.url));
 const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
 const sw = fs.readFileSync(path.join(root, 'sw.js'), 'utf8');
-const CACHE = 'v2026-11-16-outlook-anexo-eml';
+const CACHE = 'v2026-12-04-eduardo-madeira-email';
 const MASSIMO_CPF = '017.941.856-40';
 const EDUARDO_CPF = '225.668.708-29';
 
@@ -90,6 +90,10 @@ check('login e canais usam Eduardo Madeira (não Moreira como nome)', () => {
   assert.ok(!/'EDUARDO MOREIRA':/.test(html));
   // Alias legado só em normNomeUtilizador
   assert.ok(html.includes("if (n === 'EDUARDO MOREIRA') n = 'EDUARDO MADEIRA'"));
+  // Email correcto Madeira — moreira@ era inválido e voltava a aparecer em CC
+  assert.ok(html.includes('eduardo.madeira@deltafoodsbrasil.com.br'));
+  assert.ok(!html.includes('eduardo.moreira@deltafoodsbrasil.com.br'));
+  assert.ok(!/'EDUARDO MOREIRA'\s*:/.test(html));
 });
 
 check('constantes Dist presentes', () => {
