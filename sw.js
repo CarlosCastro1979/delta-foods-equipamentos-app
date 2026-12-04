@@ -1,6 +1,6 @@
-// Service Worker v2026-12-04-dist-eduardo-equipa — Eduardo = acesso Massimo Dist
+// Service Worker v2026-12-04-eduardo-madeira-email — Eduardo acesso Massimo + email madeira@
 // Mantém-se registado (obrigatório para «Instalar aplicação» / PWA standalone).
-const CACHE = 'v2026-12-04-dist-eduardo-equipa';
+const CACHE = 'v2026-12-04-eduardo-madeira-email';
 
 self.addEventListener('install', e => {
   self.skipWaiting();

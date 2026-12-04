@@ -215,7 +215,7 @@ check('MC00 CC: vendedor em cópia; se for ele a enviar → Carlos', () => {
     'MARCIO GORGA': 'marcio.gorga@deltafoodsbrasil.com.br',
     'DIOGO OLIVEIRA': 'diogo.oliveira@deltafoodsbrasil.com.br',
     'MASSIMO BOTTELLO': 'massimo.bottello@deltafoodsbrasil.com.br',
-    'EDUARDO MADEIRA': 'eduardo.moreira@deltafoodsbrasil.com.br',
+    'EDUARDO MADEIRA': 'eduardo.madeira@deltafoodsbrasil.com.br',
   };
   ctx.VENDEDOR_MAP = { '99520003': 'MASSIMO BOTTELLO', '99520020': 'EDUARDO MADEIRA', '99520008': 'MARCIO GORGA' };
   ctx.NPESS_VENDEDOR_SC = { 99520003: 'MASSIMO BOTTELLO', 99530002: 'MASSIMO BOTTELLO' };
