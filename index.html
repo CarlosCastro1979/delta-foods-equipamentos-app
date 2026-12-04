@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- dfb-build: v2026-12-04-dist-eml-fallback Dist peças/máquinas .eml UTF-8 -->
+<!-- dfb-build: v2026-12-04-dist-eduardo-equipa Eduardo = acesso Massimo Dist -->
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
@@ -13874,13 +13874,17 @@ let _canalDivLista = [];
 let _canalDivVendFiltro = '';
 let _canalDivSeq = 0;
 
-/** Admin vê o canal todo. Vendedor vê só os seus clientes (Filipe, no Horeca, vê o canal). */
+/** Admin vê o canal todo. Vendedor vê só os seus clientes (Filipe, no Horeca, vê o canal).
+ *  Dist: Massimo e Eduardo vêem as dívidas da equipa inteira. */
 function scopeVendedorDividasCanal() {
   if (typeof isAdmin === 'function' && isAdmin()) return null;
   const canalId = typeof resolveCanalActivoId === 'function' ? resolveCanalActivoId() : null;
   if (canalId === 'horeca' && typeof getVendedorScope === 'function') return getVendedorScope();
   const atual = typeof getUtilizadorAtual === 'function' ? getUtilizadorAtual() : '';
   if (!atual) return null;
+  if (canalId === 'distribuidores' && typeof isDistTeamMember === 'function' && isDistTeamMember(atual)) {
+    return null;
+  }
   const an = normNomeUtilizador(atual);
   const vends = typeof getVendedoresCanalActivo === 'function' ? getVendedoresCanalActivo(canalId) : [];
   const match = (vends || []).find(v => normNomeUtilizador(v) === an);
@@ -14209,12 +14213,14 @@ const PREV_VENDAS_ACESSO = [
   'Diogo Oliveira',
   'Marcio Gorga',
   'Massimo Bottello',
+  'Eduardo Madeira',
 ];
 const PREV_VENDAS_SO_CONSULTA = [
   'Filipe Neves',
   'Diogo Oliveira',
   'Marcio Gorga',
   'Massimo Bottello',
+  'Eduardo Madeira',
 ];
 
 const PV_MESES = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
@@ -15720,7 +15726,12 @@ function pvPodeEditarPrevFechoLinha(row) {
   const dono = typeof pvAccVendedorDeCanal === 'function' ? pvAccVendedorDeCanal(row.id) : '';
   if (!dono) return false;
   const atual = normNomeUtilizador(getUtilizadorAtual());
-  return normNomeUtilizador(dono) === atual;
+  if (normNomeUtilizador(dono) === atual) return true;
+  // Dist: Eduardo pode editar as linhas nominais do Massimo (equipa).
+  if (typeof isDistTeamMember === 'function'
+      && isDistTeamMember(atual)
+      && isDistTeamMember(dono)) return true;
+  return false;
 }
 
 function pvPodeEditarCampo(row, campo) {
@@ -33105,7 +33116,7 @@ function normNomeVendaMenu(s) {
 /**
  * Chefes no filtro de vendedor:
  * - Filipe Neves (Horeca) → ele + Daniela, Paulo e Hélcio
- * - Massimo Bottello (Dist. regionais) → ele + Eduardo Madeira; o objectivo do Massimo é o do canal
+ * - Massimo / Eduardo (Dist. regionais) → os dois (equipa partilhada)
  */
 function equipaVendedorVendas(nome) {
   const n = (typeof normNomeVendaMenu === 'function')
@@ -33114,7 +33125,7 @@ function equipaVendedorVendas(nome) {
   if (n === 'FILIPE NEVES') {
     return ['FILIPE NEVES', 'DANIELA SANTOS', 'PAULO FONTES', 'HÉLCIO GRÉGIO'];
   }
-  if (n === 'MASSIMO BOTTELLO') {
+  if (n === 'MASSIMO BOTTELLO' || n === 'EDUARDO MADEIRA') {
     return ['MASSIMO BOTTELLO', 'EDUARDO MADEIRA'];
   }
   const raw = String(nome || '').trim();
@@ -41814,6 +41825,19 @@ function atualizarHomeCanais() {
   }
 }
 
+/** Equipa Dist (Massimo + Eduardo) — trabalham juntos e lançam um pelo outro. */
+function isDistTeamMember(nome) {
+  const n = typeof normNomeUtilizador === 'function'
+    ? normNomeUtilizador(nome)
+    : String(nome || '').toUpperCase();
+  return n === 'MASSIMO BOTTELLO' || n === 'EDUARDO MADEIRA';
+}
+
+/** Login e vendedor do cliente/pedido são ambos da equipa Dist (Massimo ↔ Eduardo). */
+function isSharedDistPair(login, vendedor) {
+  return isDistTeamMember(login) && isDistTeamMember(vendedor);
+}
+
 function podeEditarRegisto(vendedor) {
   if (isAdmin()) return true;
   // Filipe: supervisor Horeca — pode editar todos do canal
@@ -41821,9 +41845,13 @@ function podeEditarRegisto(vendedor) {
     const atual = normNomeUtilizador(getUtilizadorAtual());
     if ((HORECA_VE_TUDO || []).some(n => normNomeUtilizador(n) === atual)) return true;
   }
+  const atual = normNomeUtilizador(getUtilizadorAtual());
+  const vend = normNomeUtilizador(vendedor);
+  // Dist: Massimo ↔ Eduardo editam e lançam clientes um do outro
+  if (typeof isSharedDistPair === 'function' && isSharedDistPair(atual, vend)) return true;
   // Comparação insensível a maiúsculas/acentos: login guarda "Daniela Santos",
   // mas os registos têm "DANIELA SANTOS"
-  return normNomeUtilizador(getUtilizadorAtual()) === normNomeUtilizador(vendedor);
+  return atual === vend;
 }
 
 /**
@@ -41832,14 +41860,11 @@ function podeEditarRegisto(vendedor) {
  */
 function podeEditarContratoRegistado(vendedor) {
   if (typeof isAdmin === 'function' && isAdmin()) return true;
-  if (typeof isCanalDistribuidores === 'function' && isCanalDistribuidores()) {
-    const atual = normNomeUtilizador(typeof getUtilizadorAtual === 'function' ? getUtilizadorAtual() : '');
-    const vend = normNomeUtilizador(vendedor);
-    const distNomes = (typeof getVendedoresNomesDoCanal === 'function'
-      ? getVendedoresNomesDoCanal('distribuidores')
-      : ['MASSIMO BOTTELLO', 'EDUARDO MADEIRA']).map(n => normNomeUtilizador(n));
-    if (atual && vend && distNomes.includes(atual) && distNomes.includes(vend)) return true;
-  }
+  if (typeof isSharedDistPair === 'function'
+      && isSharedDistPair(
+        typeof getUtilizadorAtual === 'function' ? getUtilizadorAtual() : '',
+        vendedor
+      )) return true;
   return typeof podeEditarRegisto === 'function' ? podeEditarRegisto(vendedor) : false;
 }
 
@@ -48564,12 +48589,15 @@ function escHtml(str) {
 // ─── AT HISTÓRICO ────────────────────────────────────
 const SUPA_AT = 'https://qnscwppgljobelplgbkp.supabase.co/rest/v1/chamados_at';
 
-/** Admin / Área Técnica: todos; vendedor: só os seus. */
+/** Admin / Área Técnica: todos; Dist Massimo↔Eduardo: equipa; resto: só os seus. */
 function podeEliminarChamadoAT(c) {
   if (isAdmin() || podeAcederAreaTecnica()) return true;
   if (!c) return false;
   const atual = normNomeUtilizador(getUtilizadorAtual());
-  return !!atual && atual === normNomeUtilizador(c.vendedor);
+  const vend = normNomeUtilizador(c.vendedor);
+  if (!atual) return false;
+  if (typeof isSharedDistPair === 'function' && isSharedDistPair(atual, vend)) return true;
+  return atual === vend;
 }
 
 function atHistSyncAfterDelete(ids) {
@@ -51957,12 +51985,12 @@ window.addEventListener('DOMContentLoaded', async () => {
 });
 </script>
 <script>
-// v2026-12-04-dist-eml-fallback: Dist peças/máquinas .eml UTF-8
+// v2026-12-04-dist-eduardo-equipa: Eduardo = acesso Massimo Dist
 (function registerSwSafe() {
   if (!('serviceWorker' in navigator)) return;
   var SW_URL = '/delta-foods-equipamentos-app/sw.js';
   var SW_SCOPE = '/delta-foods-equipamentos-app/';
-  var CACHE_KEEP = 'v2026-12-04-dist-eml-fallback';
+  var CACHE_KEEP = 'v2026-12-04-dist-eduardo-equipa';
 
   function tryRegister() {
     try {
