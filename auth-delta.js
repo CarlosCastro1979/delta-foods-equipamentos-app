@@ -17,6 +17,8 @@
 
   var AUTH_SESSION_LS = 'dfb_supa_auth_session_v1';
   var AUTH_EMAIL_LS = 'dfb_supa_auth_email_v1';
+  /** Email que já fez a 1.ª entrada com DF-… neste browser — dia-a-dia = email + PIN. */
+  var AUTH_DEVICE_LS = 'dfb_auth_device_v1';
   var SUPA_REF = 'qnscwppgljobelplgbkp';
   var DEFAULT_AUTH_BASE = 'https://' + SUPA_REF + '.supabase.co/auth/v1';
 
@@ -122,9 +124,71 @@
     } catch (_) {}
   }
 
-  function limparSessaoAuth() {
+  /**
+   * opts.manterEmail — não apaga o email guardado (falha de refresh / rede).
+   * opts.manterDevice — não apaga a marca «já entrou neste PC» (só «Outro utilizador»).
+   */
+  function limparSessaoAuth(opts) {
+    var o = opts && typeof opts === 'object' ? opts : {};
     try { localStorage.removeItem(AUTH_SESSION_LS); } catch (_) {}
-    try { localStorage.removeItem(AUTH_EMAIL_LS); } catch (_) {}
+    if (!o.manterEmail) {
+      try { localStorage.removeItem(AUTH_EMAIL_LS); } catch (_) {}
+    }
+    if (!o.manterDevice) {
+      try { localStorage.removeItem(AUTH_DEVICE_LS); } catch (_) {}
+    }
+  }
+
+  function emailAuthGuardado() {
+    try {
+      var em = normEmailAuth(localStorage.getItem(AUTH_EMAIL_LS) || '');
+      if (em) return em;
+    } catch (_) {}
+    var s = lerSessaoAuth();
+    return s && s.email ? normEmailAuth(s.email) : '';
+  }
+
+  function marcarDispositivoAuth(email) {
+    var em = normEmailAuth(email);
+    if (!em) return;
+    try {
+      localStorage.setItem(AUTH_EMAIL_LS, em);
+      localStorage.setItem(AUTH_DEVICE_LS, JSON.stringify({ email: em, ts: Date.now() }));
+    } catch (_) {}
+  }
+
+  function dispositivoAuthPronto(email) {
+    var em = normEmailAuth(email || emailAuthGuardado());
+    if (!em) return false;
+    try {
+      var raw = localStorage.getItem(AUTH_DEVICE_LS);
+      if (!raw) return false;
+      var d = JSON.parse(raw);
+      return !!(d && normEmailAuth(d.email) === em);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /** Preferir ecrã PIN: já houve 1.ª entrada neste browser, ou há refresh token. */
+  function preferirLoginComPin(email) {
+    var em = normEmailAuth(email || emailAuthGuardado());
+    if (!em) return false;
+    if (dispositivoAuthPronto(em)) return true;
+    // Migração: versões antigas só guardavam o email — ainda assim é dia-a-dia com PIN.
+    try {
+      var saved = normEmailAuth(localStorage.getItem(AUTH_EMAIL_LS) || '');
+      if (saved && saved === em) {
+        marcarDispositivoAuth(em);
+        return true;
+      }
+    } catch (_) {}
+    var s = lerSessaoAuth();
+    if (s && normEmailAuth(s.email || em) === em && (s.refresh_token || s.access_token)) {
+      marcarDispositivoAuth(em);
+      return true;
+    }
+    return false;
   }
 
   function accessTokenAuth() {
@@ -209,6 +273,7 @@
       return { ok: false, erro: 'Este email não está na lista da equipa Delta Foods.' };
     }
     gravarSessaoAuth(sess);
+    marcarDispositivoAuth(sess.email || em);
     return { ok: true, session: sess, email: sess.email || em };
   }
 
@@ -398,6 +463,7 @@
       return { ok: false, erro: 'Este email não está na lista da equipa Delta Foods.' };
     }
     gravarSessaoAuth(sess);
+    marcarDispositivoAuth(sess.email || em);
     return { ok: true, session: sess, email: sess.email || em };
   }
 
@@ -531,6 +597,7 @@
         user_id: '',
       };
       gravarSessaoAuth(sess);
+      if (em) marcarDispositivoAuth(em);
       try {
         if (typeof history !== 'undefined' && history.replaceState) {
           history.replaceState(null, '', L.pathname + (L.search || ''));
@@ -543,7 +610,7 @@
 
   async function refrescarSessaoAuth() {
     var s = lerSessaoAuth();
-    if (!s || !s.refresh_token) return { ok: false, erro: 'Sem refresh token.' };
+    if (!s || !s.refresh_token) return { ok: false, erro: 'Sem refresh token.', hard: false };
     var res = await fetch(authBaseUrl() + '/token?grant_type=refresh_token', {
       method: 'POST',
       headers: authApiHeaders(),
@@ -552,8 +619,26 @@
     var body = null;
     try { body = await res.json(); } catch (_) {}
     if (!res.ok || !body || !body.access_token) {
-      limparSessaoAuth();
-      return { ok: false, erro: 'Sessão expirada. Volta a entrar com o email.' };
+      var msg = (body && (body.msg || body.error_description || body.error || body.error_code)) || ('HTTP ' + res.status);
+      var low = String(msg || '').toLowerCase();
+      // Refresh inválido/revogado: tira tokens mas MANTÉM email + marca do dispositivo
+      // (dia seguinte continua a ver email + PIN; DF-… só se o refresh morreu de vez).
+      var hard = res.status === 400 || res.status === 401
+        || low.indexOf('invalid') >= 0
+        || low.indexOf('refresh_token_not_found') >= 0;
+      if (hard) {
+        try {
+          if (s.email) localStorage.setItem(AUTH_EMAIL_LS, normEmailAuth(s.email));
+        } catch (_) {}
+        limparSessaoAuth({ manterEmail: true, manterDevice: true });
+        return {
+          ok: false,
+          hard: true,
+          erro: 'Sessão cloud expirou. Confirma o PIN e, se pedir, o código DF-… outra vez.',
+        };
+      }
+      // Rede / 5xx: não apagar nada — próximo boot tenta de novo
+      return { ok: false, hard: false, erro: 'Sem rede para renovar a sessão. Tenta outra vez.' };
     }
     var expiresAt = body.expires_at;
     if (!expiresAt && body.expires_in) {
@@ -567,6 +652,7 @@
       user: body.user || null,
       user_id: (body.user && body.user.id) || s.user_id,
     });
+    if (s.email) marcarDispositivoAuth(s.email);
     return { ok: true };
   }
 
@@ -616,6 +702,7 @@
   return {
     AUTH_SESSION_LS: AUTH_SESSION_LS,
     AUTH_EMAIL_LS: AUTH_EMAIL_LS,
+    AUTH_DEVICE_LS: AUTH_DEVICE_LS,
     normEmailAuth: normEmailAuth,
     emailNaAllowlist: emailNaAllowlist,
     nomeLoginDeEmail: nomeLoginDeEmail,
@@ -624,6 +711,10 @@
     lerSessaoAuth: lerSessaoAuth,
     gravarSessaoAuth: gravarSessaoAuth,
     limparSessaoAuth: limparSessaoAuth,
+    emailAuthGuardado: emailAuthGuardado,
+    marcarDispositivoAuth: marcarDispositivoAuth,
+    dispositivoAuthPronto: dispositivoAuthPronto,
+    preferirLoginComPin: preferirLoginComPin,
     accessTokenAuth: accessTokenAuth,
     sessaoAuthValida: sessaoAuthValida,
     traduzirErroAuth: traduzirErroAuth,
