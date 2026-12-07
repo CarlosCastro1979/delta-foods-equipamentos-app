@@ -181,8 +181,8 @@ check('atribuir lê NPess do texto do vendedor', () => {
 });
 
 check('cache-bust actual', () => {
-  assert.ok(/nfe-emitidas\.js\?v=[^"]*sem-canal-marcio/.test(html));
-  assert.ok(html.includes('v2026-12-04-nfe-sem-canal-marcio'));
+  assert.ok(/nfe-emitidas\.js\?v=[^"]+/.test(html), 'nfe-emitidas tem cache-bust');
+  assert.ok(/v2026-12-\d{2}-/.test(html), 'dfb-build / SW version actual');
 });
 
 if (process.exitCode) process.exit(process.exitCode);

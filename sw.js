@@ -1,6 +1,6 @@
-// Service Worker v2026-12-04-nfe-sem-canal-marcio — preenche canal em falta (Márcio)
+// Service Worker v2026-12-07-auth-pin-persiste — email+PIN no dia-a-dia
 // Mantém-se registado (obrigatório para «Instalar aplicação» / PWA standalone).
-const CACHE = 'v2026-12-04-nfe-sem-canal-marcio';
+const CACHE = 'v2026-12-07-auth-pin-persiste';
 
 self.addEventListener('install', e => {
   self.skipWaiting();
