@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- dfb-build: v2026-12-07-auth-pin-persiste Dia-a-dia email+PIN; DF-… só 1.ª vez neste PC -->
+<!-- dfb-build: v2026-12-08-vendas-ultima Data da última carga de vendas vem do servidor -->
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
@@ -1717,7 +1717,10 @@
   body.view-dados .panel.active,
   body.view-area-tecnica .panel.active,
   body.view-area-financeira .panel.active,
-  body.view-portal-rc .panel.active { display: block !important; }
+  body.view-portal-rc .panel.active,
+  body.view-ferias .panel.active { display: block !important; }
+  body.view-ferias .main-nav,
+  body.view-ferias #home-screen { display: none !important; }
   body.home-rc-only .home-canais-grid,
   body.home-rc-only .home-at-card:not(#home-portal-rc-card),
   body.home-rc-only .home-dados-card { display: none !important; }
@@ -2220,6 +2223,7 @@ var _unused_placeholder = 1;
 <script src="portal-rc.js?v=2026-12-02-lista-sap-tel-cpgt"></script>
 <script src="auth-delta.js?v=2026-12-07-pin-persiste"></script>
 <script src="premios-equipa.js?v=2026-11-24-total-pagar"></script>
+<script src="ferias.js?v=2026-12-08-ferias"></script>
 <script src="vendas-volume-familias.js"></script>
 <script src="validades-stock.js"></script>
 </head>
@@ -2470,6 +2474,13 @@ var _unused_placeholder = 1;
           <div class="hd-desc">Carregar Lista SAP, Vendas, Dívidas, ZIP de XML e PDF da TTI e códigos relacionados — para todos os canais. Acesso: admins (Carlos, Christian, Andrea, Daniela K.).</div>
         </span>
       </button>
+      <button type="button" class="home-at-card" id="home-ferias-card" onclick="abrirFeriasHome()">
+        <span class="hd-icon">🏖️</span>
+        <span>
+          <div class="hd-title">Marcação de férias</div>
+          <div class="hd-desc">Pedir e aprovar férias. Vês o teu chefe e a tua equipa. Na mesma equipa só pode estar uma pessoa de cada vez — o dia fica bloqueado assim que alguém marca.</div>
+        </span>
+      </button>
       <button type="button" class="home-at-card" id="home-portal-rc-card" onclick="abrirPortalRcHome()" style="display:none;">
         <span class="hd-icon">📋</span>
         <span>
@@ -2478,6 +2489,11 @@ var _unused_placeholder = 1;
         </span>
       </button>
     </div>
+  </div>
+
+  <!-- MARCAÇÃO DE FÉRIAS -->
+  <div class="panel" id="panel-ferias">
+    <div id="ferias-root" style="max-width:980px;margin:0 auto;padding:8px 0 32px;"></div>
   </div>
 
   <!-- PORTAL RC: só Vendas + NF dos clientes do RC -->
@@ -4598,7 +4614,7 @@ var _unused_placeholder = 1;
               A carga normal lê o <strong>mês corrente e o mês anterior</strong> (data local deste computador). Só os <strong>dias do ficheiro</strong> são fundidos — o resto do mês e os meses anteriores ficam.<br>
               Um mês antigo que esteja mesmo em falta pode ser carregado. Um mês antigo que já tem valores não é apagado nem fica em falta.<br>
               A coluna de valor é Fatur. (não Valor Boni nem Valor Doação). O vendedor vem de Representante de vendas.<br>
-              «Nenhuma carga efectuada neste browser» só significa que <em>este</em> PC ainda não concluiu uma carga (o servidor pode já ter dados).
+              A data em baixo é a última carga gravada no servidor, mesmo que tenha sido noutro computador.
             </div>
           </div>
         </div>
@@ -6659,27 +6675,112 @@ function dadosPickMaisRecente() {
   return bestRaw;
 }
 
-function renderUltimaVendasCarga() {
-  const el = document.getElementById('dados-vendas-ultima');
-  if (!el) return;
+const VENDAS_ULTIMA_CARGA_ID = 'vendas_ultima_carga';
+let _vendasInstantesCache = null;
+let _vendasInstantesEm = 0;
+
+function lerUltimaVendasCargaLocal() {
   try {
     const saved = localStorage.getItem('delta_vendas_ultima_carga');
-    if (!saved) { el.textContent = 'Ainda sem data de actualização.'; return; }
-    const savedObj = JSON.parse(saved);
-    const { data, ficheiro, novos, ignorados, total, lidas, ignoradasFechado, ignoradasOutroDia, hoje } = savedObj;
-    const totalTxt = total != null ? `total servidor: <strong>${Number(total).toLocaleString('pt-BR')}</strong>` : '';
-    const lidasTxt = lidas != null ? `${Number(lidas).toLocaleString('pt-BR')} lidas${hoje ? ` (dia ${hoje})` : ''}` : '';
-    const parts = [
-      ficheiro ? String(ficheiro) : '',
-      `<span style="color:#16a34a">+${Number(novos||0).toLocaleString('pt-BR')} novos</span>`,
-      `<span style="color:var(--muted)">${Number(ignorados||0).toLocaleString('pt-BR')} já existentes</span>`,
-      lidasTxt,
-      ignoradasOutroDia != null ? `<span style="color:var(--muted)">${Number(ignoradasOutroDia).toLocaleString('pt-BR')} de outros dias ignoradas</span>` : '',
-      ignoradasFechado != null ? `<span style="color:var(--muted)">${Number(ignoradasFechado).toLocaleString('pt-BR')} de meses fechados ignoradas</span>` : '',
-      totalTxt,
-    ].filter(Boolean);
-    el.innerHTML = dadosHtmlAtualizadoEm(data, parts.join(' &nbsp;·&nbsp; '));
-  } catch(e) { el.textContent = 'Ainda sem data de actualização.'; }
+    return saved ? JSON.parse(saved) : null;
+  } catch (_) { return null; }
+}
+
+function metaVendasCargaMaisRecente(a, b) {
+  if (!a || !a.data) return (b && b.data) ? b : null;
+  if (!b || !b.data) return a;
+  return dadosPickMaisRecente(a.data, b.data) === b.data ? b : a;
+}
+
+function htmlUltimaVendasCarga(meta, isoServidor) {
+  const iso = dadosPickMaisRecente(meta && meta.data, isoServidor);
+  if (!iso) return 'Ainda sem data de actualização.';
+  const mostraDetalhe = !!(meta && meta.data && dadosPickMaisRecente(meta.data, iso) === meta.data);
+  if (!mostraDetalhe) return dadosHtmlAtualizadoEm(iso, 'última carga no servidor');
+  const totalTxt = meta.total != null ? `total servidor: <strong>${Number(meta.total).toLocaleString('pt-BR')}</strong>` : '';
+  const lidasTxt = meta.lidas != null ? `${Number(meta.lidas).toLocaleString('pt-BR')} lidas${meta.hoje ? ` (dia ${meta.hoje})` : ''}` : '';
+  const por = meta.por ? ('por ' + String(meta.por).replace(/[&<>]/g, c => (c === '&' ? '&amp;' : c === '<' ? '&lt;' : '&gt;'))) : '';
+  const parts = [
+    meta.ficheiro ? String(meta.ficheiro) : '',
+    `<span style="color:#16a34a">+${Number(meta.novos || 0).toLocaleString('pt-BR')} novos</span>`,
+    `<span style="color:var(--muted)">${Number(meta.ignorados || 0).toLocaleString('pt-BR')} já existentes</span>`,
+    lidasTxt,
+    meta.ignoradasOutroDia != null ? `<span style="color:var(--muted)">${Number(meta.ignoradasOutroDia).toLocaleString('pt-BR')} de outros dias ignoradas</span>` : '',
+    meta.ignoradasFechado != null ? `<span style="color:var(--muted)">${Number(meta.ignoradasFechado).toLocaleString('pt-BR')} de meses fechados ignoradas</span>` : '',
+    totalTxt,
+    por,
+  ].filter(Boolean);
+  return dadosHtmlAtualizadoEm(iso, parts.join(' &nbsp;·&nbsp; '));
+}
+
+/** Data da última carga no servidor (quadro, cobertura ou registo da carga), para qualquer PC. */
+async function lerInstantesVendasServidor() {
+  if (_vendasInstantesCache && (Date.now() - _vendasInstantesEm) < 15000) return _vendasInstantesCache;
+  const vazio = { carga: null, iso: '' };
+  try {
+    const headers = (typeof registosReadHeaders === 'function')
+      ? registosReadHeaders()
+      : { apikey: SUPA_KEY, Authorization: 'Bearer ' + (typeof authBearerToken === 'function' ? authBearerToken() : SUPA_KEY) };
+    const [resCarga, resInst] = await Promise.all([
+      fetch(`${LISTA_CLIENTES_SUPA_URL}?id=eq.${VENDAS_ULTIMA_CARGA_ID}&select=data,atualizado_em`, { headers, cache: 'no-store' }),
+      fetch(`${LISTA_CLIENTES_SUPA_URL}?id=in.(${VENDAS_QUADRO_SUPA_ID},${VENDAS_COBERTURA_SUPA_ID})&select=id,atualizado_em`, { headers, cache: 'no-store' }),
+    ]);
+    let carga = null;
+    const isos = [];
+    if (resCarga && resCarga.ok) {
+      const rows = await resCarga.json();
+      const row = rows && rows[0];
+      if (row) {
+        const pack = row.data && typeof row.data === 'object' ? row.data : null;
+        if (pack && pack.data) carga = pack;
+        if (row.atualizado_em) isos.push(row.atualizado_em);
+        if (pack && pack.data) isos.push(pack.data);
+      }
+    }
+    if (resInst && resInst.ok) {
+      const rows = await resInst.json();
+      (rows || []).forEach(row => { if (row && row.atualizado_em) isos.push(row.atualizado_em); });
+    }
+    let iso = '';
+    isos.forEach(v => { iso = dadosPickMaisRecente(iso, v) || iso; });
+    _vendasInstantesCache = { carga, iso };
+    _vendasInstantesEm = Date.now();
+    return _vendasInstantesCache;
+  } catch (e) {
+    console.warn('lerInstantesVendasServidor', e);
+    return vazio;
+  }
+}
+
+async function gravarUltimaVendasCarga(meta) {
+  const pack = Object.assign({}, meta || {}, {
+    data: (meta && meta.data) || new Date().toISOString(),
+    por: (meta && meta.por) || (typeof getUtilizadorAtual === 'function' ? (getUtilizadorAtual() || '') : ''),
+  });
+  try { localStorage.setItem('delta_vendas_ultima_carga', JSON.stringify(pack)); } catch (_) {}
+  _vendasInstantesCache = null;
+  try {
+    await fetch(LISTA_CLIENTES_SUPA_URL, {
+      method: 'POST',
+      headers: Object.assign({}, HEADERS, { Prefer: 'resolution=merge-duplicates,return=minimal' }),
+      body: JSON.stringify({ id: VENDAS_ULTIMA_CARGA_ID, data: pack, atualizado_em: pack.data }),
+    });
+  } catch (e) {
+    console.warn('gravarUltimaVendasCarga', e);
+  }
+  try { await renderUltimaVendasCarga(); } catch (_) {}
+}
+
+async function renderUltimaVendasCarga() {
+  const el = document.getElementById('dados-vendas-ultima');
+  if (!el) return;
+  const local = lerUltimaVendasCargaLocal();
+  let inst = null;
+  try { inst = await lerInstantesVendasServidor(); } catch (_) { inst = null; }
+  const alvo = document.getElementById('dados-vendas-ultima');
+  if (!alvo) return;
+  const meta = metaVendasCargaMaisRecente(local, inst && inst.carga);
+  alvo.innerHTML = htmlUltimaVendasCarga(meta, inst && inst.iso);
 }
 
 async function desbloquearDadosContent() {
@@ -13777,7 +13878,7 @@ function vendedorPertenceAoCanalActivo(nomeVendedor) {
 }
 
 function setAppView(view) {
-  document.body.classList.remove('view-home', 'view-canal', 'view-dados', 'view-area-tecnica', 'view-area-financeira', 'view-previsao-vendas', 'view-portal-rc');
+  document.body.classList.remove('view-home', 'view-canal', 'view-dados', 'view-area-tecnica', 'view-area-financeira', 'view-previsao-vendas', 'view-portal-rc', 'view-ferias');
   document.body.classList.add('view-' + view);
   const home = document.getElementById('home-screen');
   if (home) {
@@ -15972,6 +16073,37 @@ async function abrirAreaFinanceiraHome() {
   } catch (e) {
     console.error('abrirAreaFinanceiraHome', e);
     alert('Erro ao abrir Área Financeira: ' + (e && e.message ? e.message : e));
+  }
+}
+
+async function abrirFeriasHome() {
+  try {
+    if (!getUtilizadorAtual()) {
+      mostrarLoginModal();
+      toast('Selecciona o utilizador primeiro.', 'warn');
+      return;
+    }
+    if (typeof feriasPessoaPorNome !== 'function' || !feriasPessoaPorNome(getUtilizadorAtual())) {
+      toast('A marcação de férias é da equipa Delta.', 'error');
+      return;
+    }
+    _canalActivo = null;
+    setAppView('ferias');
+    atualizarCanalBar('Férias');
+    document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+    document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
+    const panel = document.getElementById('panel-ferias');
+    if (panel) panel.classList.add('active');
+    const ok = await pedirPinUtilizador({
+      titulo: 'Férias',
+      desc: `Olá ${getUtilizadorAtual()} — introduz o teu PIN para marcar férias (mesmo PIN dos canais).`,
+      descCreate: `Olá ${getUtilizadorAtual()} — primeiro acesso. Cria o teu PIN pessoal (4 dígitos).`,
+    });
+    if (!ok) { voltarHome(); return; }
+    if (typeof feriasAbrir === 'function') await feriasAbrir();
+  } catch (e) {
+    console.error('abrirFeriasHome', e);
+    alert('Erro ao abrir férias: ' + (e && e.message ? e.message : e));
   }
 }
 
@@ -24980,6 +25112,7 @@ async function pvExportarExcel() {
 }
 
 function voltarHome() {
+  if (typeof feriasFlush === 'function') feriasFlush();
   if (typeof pvFlushAutosave === 'function') pvFlushAutosave();
   if (typeof orc27Flush === 'function') orc27Flush();
   if (typeof vol27Flush === 'function') vol27Flush();
@@ -25017,6 +25150,7 @@ window.entrarCanal = entrarCanal;
 window.abrirDadosHome = abrirDadosHome;
 window.abrirAreaTecnicaHome = abrirAreaTecnicaHome;
 window.abrirAreaFinanceiraHome = abrirAreaFinanceiraHome;
+window.abrirFeriasHome = abrirFeriasHome;
 window.abrirPrevisaoVendasHome = abrirPrevisaoVendasHome;
 window.abrirPortalRcHome = abrirPortalRcHome;
 window.portalRcShowSub = portalRcShowSub;
@@ -30150,9 +30284,20 @@ function renderVendasCobertura(map, opts = {}) {
     const extra = opts.fromCache
       ? ('resumo em cache' + (opts.fonte ? ' (' + opts.fonte + ')' : ''))
       : 'resumo recalculado';
-    ultCob.innerHTML = (typeof dadosHtmlAtualizadoEm === 'function')
-      ? dadosHtmlAtualizadoEm(opts.atualizado_em, extra)
-      : (opts.atualizado_em ? String(opts.atualizado_em) : 'Ainda sem data de actualização.');
+    const pintarCob = (iso) => {
+      ultCob.innerHTML = (typeof dadosHtmlAtualizadoEm === 'function')
+        ? dadosHtmlAtualizadoEm(iso, extra)
+        : (iso ? String(iso) : 'Ainda sem data de actualização.');
+    };
+    pintarCob(opts.atualizado_em);
+    if (typeof lerInstantesVendasServidor === 'function') {
+      lerInstantesVendasServidor().then(inst => {
+        const iso = (typeof dadosPickMaisRecente === 'function')
+          ? dadosPickMaisRecente(opts.atualizado_em, inst && inst.iso)
+          : (opts.atualizado_em || (inst && inst.iso) || '');
+        if (iso) pintarCob(iso);
+      }).catch(() => {});
+    }
   }
 
   el.innerHTML = `
@@ -37043,7 +37188,7 @@ async function processVendasFile(event) {
           ${txtFolha}
         </div>`
       );
-      localStorage.setItem('delta_vendas_ultima_carga', JSON.stringify({
+      await gravarUltimaVendasCarga({
         data: new Date().toISOString(),
         ficheiro: nomesFicheiros.join(', '),
         novos: 0,
@@ -37054,8 +37199,7 @@ async function processVendasFile(event) {
         ignoradasAntes2025: linhasIgnoradasAntes2025,
         mesesAbertos: mesesAbertosArr,
         mesesFora: mesesForaArr,
-      }));
-      renderUltimaVendasCarga();
+      });
       clearInput();
       return;
     }
@@ -37224,7 +37368,7 @@ async function processVendasFile(event) {
       </div>`
     );
 
-    localStorage.setItem('delta_vendas_ultima_carga', JSON.stringify({
+    await gravarUltimaVendasCarga({
       data: new Date().toISOString(),
       ficheiro: nomesFicheiros.join(', '),
       novos: inserted,
@@ -37237,8 +37381,7 @@ async function processVendasFile(event) {
       noPeriodo: noPeriodoDepois,
       mesesAbertos: mesesAbertosArr,
       mesesFora: mesesForaArr,
-    }));
-    renderUltimaVendasCarga();
+    });
     clearInput();
     try { if (typeof clearContratosCache === 'function') clearContratosCache(); } catch (e) {}
     try { loadContratosTab(true); } catch (e) {}
@@ -37262,6 +37405,11 @@ async function clearVendas() {
     localStorage.removeItem(VENDAS_STORE);
     window._vendasMemCache = null;
     invalidateVendasCoberturaCache();
+    try { localStorage.removeItem('delta_vendas_ultima_carga'); } catch (_) {}
+    _vendasInstantesCache = null;
+    try {
+      await fetch(`${LISTA_CLIENTES_SUPA_URL}?id=eq.${VENDAS_ULTIMA_CARGA_ID}`, { method: 'DELETE', headers: HEADERS });
+    } catch (_) {}
     try { localStorage.removeItem(VENDAS_COBERTURA_LS_KEY); } catch (_) {}
     try { if (typeof idbSet === 'function') await idbSet(VENDAS_COBERTURA_LS_KEY, null); } catch (_) {}
     try {
@@ -37277,6 +37425,7 @@ async function clearVendas() {
         method: 'DELETE', headers: HEADERS,
       });
     } catch (_) {}
+    try { await renderUltimaVendasCarga(); } catch (_) {}
     (document.getElementById('dados-vendas-status') || document.getElementById('vendas-status')).innerHTML =
       '<div style="color:var(--danger);font-size:12px">🗑 Dados eliminados do servidor e cache limpo.</div>';
     try { if (typeof clearContratosCache === 'function') clearContratosCache(); } catch (e) {}
@@ -42141,6 +42290,15 @@ function atualizarHomeCanais() {
       : 'Só Filipe, Diogo, Marcio, Massimo e a direcção';
     prevCard.style.opacity = okPrev ? '' : '0.45';
     prevCard.style.cursor = okPrev ? '' : 'not-allowed';
+  }
+  const feriasCard = document.getElementById('home-ferias-card');
+  if (feriasCard) {
+    const okFerias = !nome || (typeof feriasPessoaPorNome === 'function' && !!feriasPessoaPorNome(nome));
+    feriasCard.classList.toggle('hc-locked', !okFerias);
+    feriasCard.disabled = !okFerias;
+    feriasCard.title = okFerias ? 'Marcação de férias' : 'A marcação de férias é da equipa Delta';
+    feriasCard.style.opacity = okFerias ? '' : '0.45';
+    feriasCard.style.cursor = okFerias ? '' : 'not-allowed';
   }
   const portalCard = document.getElementById('home-portal-rc-card');
   if (portalCard) {
@@ -52447,7 +52605,7 @@ window.addEventListener('DOMContentLoaded', async () => {
   if (!('serviceWorker' in navigator)) return;
   var SW_URL = '/delta-foods-equipamentos-app/sw.js';
   var SW_SCOPE = '/delta-foods-equipamentos-app/';
-  var CACHE_KEEP = 'v2026-12-07-auth-pin-persiste';
+  var CACHE_KEEP = 'v2026-12-08-vendas-ultima';
 
   function tryRegister() {
     try {

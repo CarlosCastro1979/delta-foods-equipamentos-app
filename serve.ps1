@@ -5,7 +5,7 @@ $silent = ($env:DELTA_OUTLOOK_SILENT -eq '1')
 $preferred = if ($env:PORT) { [int]$env:PORT } elseif ($silent) { 8090 } else { 8088 }
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $appDir = Join-Path $root 'delta-foods-equipamentos-app'
-$syncFiles = @('index.html', 'manifest.json', 'sw.js', 'simulador-template.js', 'exceljs.min.js', 'xlsx.full.min.js', 'pdf-lib.min.js', 'mc00-template.xlsx', 'quebra-template.xlsx', 'icon-192.png', 'icon-512.png')
+$syncFiles = @('index.html', 'manifest.json', 'sw.js', 'simulador-template.js', 'exceljs.min.js', 'xlsx.full.min.js', 'pdf-lib.min.js', 'mc00-template.xlsx', 'quebra-template.xlsx', 'icon-192.png', 'icon-512.png', 'ferias.js')
 
 # Auto-update: NÃO bloquear o listen. O instalador passa DELTA_OUTLOOK_NO_UPDATE=1
 # no 1.º arranque; nos seguintes actualizamos em background DEPOIS de ouvir.
