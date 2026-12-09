@@ -1,6 +1,6 @@
-// Service Worker v2026-12-08-vendas-ultima — data da carga de vendas no servidor
+// Service Worker v2026-12-08-ferias-cal2 — calendário de férias
 // Mantém-se registado (obrigatório para «Instalar aplicação» / PWA standalone).
-const CACHE = 'v2026-12-08-vendas-ultima';
+const CACHE = 'v2026-12-08-ferias-cal2';
 
 self.addEventListener('install', e => {
   self.skipWaiting();

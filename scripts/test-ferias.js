@@ -67,10 +67,11 @@ ok(F.motivoInicio('2025-12-01', '2026-01-01').indexOf('já passou') >= 0, 'iníc
 const base = store();
 let r = F.validarPedido(base, 'paulo', '2026-01-05', '2026-01-18', { hoje: '2026-01-01' });
 ok(r.ok && r.dias === 14 && r.status === 'pendente_chefe', 'Paulo 14 dias vai ao chefe');
-ok(F.estadoInicial(filipe) === 'pendente_dg', 'Filipe só precisa do DG');
+ok(F.estadoInicial(filipe) === 'pendente_rh', 'Filipe começa no RH');
 ok(F.estadoInicial(carlos) === 'aprovado', 'Carlos grava aprovado');
 ok(F.estadoInicial(eduardo) === 'pendente_chefe', 'Eduardo passa pelo Massimo');
-ok(F.estadoInicial(marcelo) === 'pendente_dg', 'Marcelo passa só pelo DG');
+ok(F.estadoInicial(marcelo) === 'pendente_rh', 'Marcelo começa no RH');
+ok(F.estadoInicial(andrea) === 'pendente_rh', 'Andrea começa no RH');
 
 const horeca = store([ped('paulo', '2026-01-05', '2026-01-18', 'pendente_chefe')]);
 r = F.validarPedido(horeca, 'daniela-s', '2026-01-07', '2026-01-13', { hoje: '2026-01-01' });
@@ -168,26 +169,51 @@ ok(F.podeEditarSaldo(andrea) && F.podeEditarSaldo(danielaK) && F.podeEditarSaldo
 ok(!F.podeEditarSaldo(filipe) && !F.podeVer(danielaK, paulo), 'Filipe não edita saldos e a Daniela K não vê o Horeca');
 
 const pedidoPaulo = ped('paulo', '2026-01-05', '2026-01-18', 'pendente_chefe', 'p1');
-ok(F.podeDecidir(filipe, pedidoPaulo) && !F.podeDecidir(andrea, pedidoPaulo), 'quem aprova o Paulo é o Filipe');
-let d = F.aplicarDecisao(Object.assign({}, pedidoPaulo), filipe, 'aprovar', '', '2026-01-02T12:00:00.000Z');
-ok(d.ok, 'Filipe aprova');
-const depoisChefe = Object.assign({}, pedidoPaulo, { status: 'pendente_dg' });
-ok(F.aplicarDecisao(Object.assign({}, pedidoPaulo), filipe, 'aprovar').ok, 'aplica');
+ok(F.podeDecidir(filipe, pedidoPaulo) && !F.podeDecidir(andrea, pedidoPaulo) && !F.podeDecidir(carlos, pedidoPaulo), 'o Paulo começa no Filipe');
 const aprovadoChefe = Object.assign({}, pedidoPaulo);
-F.aplicarDecisao(aprovadoChefe, filipe, 'aprovar', '', '2026-01-02T12:00:00.000Z');
-ok(aprovadoChefe.status === 'pendente_dg', 'depois do chefe fica à espera do DG');
-const peloDg = Object.assign({}, aprovadoChefe);
-F.aplicarDecisao(peloDg, carlos, 'aprovar', '', '2026-01-03T12:00:00.000Z');
+ok(F.aplicarDecisao(aprovadoChefe, filipe, 'aprovar', '', '2026-01-02T12:00:00.000Z').ok, 'Filipe aprova');
+ok(aprovadoChefe.status === 'pendente_rh', 'depois do chefe fica no RH');
+ok(F.podeDecidir(andrea, aprovadoChefe) && F.podeDecidir(danielaK, aprovadoChefe) && !F.podeDecidir(carlos, aprovadoChefe), 'RH aprova antes do DG');
+const noRh = Object.assign({}, aprovadoChefe);
+ok(F.aplicarDecisao(noRh, danielaK, 'aprovar', '', '2026-01-02T15:00:00.000Z').ok, 'Daniela K valida no RH');
+ok(noRh.status === 'pendente_dg' && noRh.rhPor === 'Daniela Kucinski', 'depois do RH fica no DG');
+const peloDg = Object.assign({}, noRh);
+ok(F.aplicarDecisao(peloDg, carlos, 'aprovar', '', '2026-01-03T12:00:00.000Z').ok, 'DG aprova');
 ok(peloDg.status === 'aprovado' && peloDg.dgPor === 'Carlos Castro', 'DG fecha');
-const atalho = Object.assign({}, pedidoPaulo);
-F.aplicarDecisao(atalho, carlos, 'aprovar', '', '2026-01-02T12:00:00.000Z');
-ok(atalho.status === 'aprovado', 'Carlos aprova de uma vez no lugar do chefe');
-const doFilipe = ped('filipe', '2026-02-02', '2026-02-15', 'pendente_dg', 'f1');
-ok(F.podeDecidir(carlos, doFilipe) && !F.podeDecidir(filipe, doFilipe), 'o próprio não aprova o passo do DG');
+const doFilipe = ped('filipe', '2026-02-02', '2026-02-15', 'pendente_rh', 'f1');
+ok(F.podeDecidir(andrea, doFilipe) && !F.podeDecidir(filipe, doFilipe) && !F.podeDecidir(carlos, doFilipe), 'linha directa começa no RH');
+const daAndrea = ped('andrea', '2026-02-02', '2026-02-15', 'pendente_rh', 'a1');
+ok(F.podeDecidir(danielaK, daAndrea) && !F.podeDecidir(andrea, daAndrea), 'a Andrea não aprova o próprio pedido no RH');
+const recusaVazia = Object.assign({}, pedidoPaulo);
+ok(F.aplicarDecisao(recusaVazia, filipe, 'recusar', '   ').ok === false, 'recusa sem comentário não segue');
+const recusa = Object.assign({}, pedidoPaulo);
+ok(F.aplicarDecisao(recusa, filipe, 'recusar', 'Muda para a semana seguinte.', '2026-01-02T12:00:00.000Z').ok, 'recusa com comentário');
+ok(recusa.status === 'recusado' && recusa.recusaNota === 'Muda para a semana seguinte.', 'o comentário fica no pedido');
 
 const index = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
 const sw = fs.readFileSync(path.join(__dirname, '..', 'sw.js'), 'utf8');
-ok(index.indexOf('src="ferias.js?v=2026-12-08-ferias"') >= 0, 'script ferias no index');
+ok(index.indexOf('src="ferias.js?') >= 0, 'script ferias no index');
+ok(F.pessoa('carlos').uteis === true, 'Carlos conta dias úteis');
+r = F.validarPedido(store(), 'carlos', '2026-01-08', '2026-01-08', { hoje: '2026-01-01' });
+ok(r.ok && r.dias === 1, 'Carlos pode começar à quinta: ' + (r.erro || r.dias));
+r = F.validarPedido({ saldos: {}, pedidos: [], diasEmpresa: [] }, 'carlos', '2026-01-05', '2026-01-09', { hoje: '2026-01-01' });
+ok(r.ok && r.dias === 5, 'Carlos tem 30 úteis e a semana conta 5: ' + (r.erro || r.dias));
+var comEmpresa = store();
+comEmpresa.diasEmpresa = [{ iso: '2026-12-31' }];
+r = F.validarPedido(comEmpresa, 'carlos', '2026-12-28', '2027-01-01', { hoje: '2026-01-01' });
+ok(r.ok && r.dias === 3, '31 dez da empresa não conta para o Carlos: ' + (r.erro || r.dias));
+r = F.validarPedido(comEmpresa, 'paulo', '2026-12-28', '2027-01-01', { hoje: '2026-01-01' });
+ok(r.ok && r.dias === 5, '31 dez conta para o Paulo: ' + (r.erro || r.dias));
+const mapaCal = F.contagemMes(store([
+  ped('andrea', '2026-03-02', '2026-03-06'),
+  ped('filipe', '2026-03-04', '2026-03-10'),
+  ped('paulo', '2026-03-04', '2026-03-04', 'recusado'),
+  ped('andrea', '2026-03-02', '2026-03-03', 'pendente_rh', 'andrea-2'),
+]), ['andrea', 'filipe', 'paulo', 'carlos'], 2026, 3);
+ok(mapaCal['2026-03-02'] && mapaCal['2026-03-02'].length === 1, 'um dia com uma pessoa');
+ok(mapaCal['2026-03-04'] && mapaCal['2026-03-04'].length === 2 && mapaCal['2026-03-04'].indexOf('paulo') < 0, 'duas equipas no mesmo dia');
+ok(!mapaCal['2026-03-11'], 'dia vazio fora dos períodos');
+ok(fs.readFileSync(path.join(__dirname, '..', 'ferias.js'), 'utf8').indexOf('És o DG') < 0, 'sem texto de DG no ecrã');
 ok(index.indexOf('id="home-ferias-card"') >= 0, 'cartão na home');
 ok(index.indexOf('id="panel-ferias"') >= 0, 'painel');
 const buildLine = index.split('\n')[1] || '';
