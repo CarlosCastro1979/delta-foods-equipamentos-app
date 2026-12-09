@@ -19,6 +19,8 @@
   var AUTH_EMAIL_LS = 'dfb_supa_auth_email_v1';
   /** Email que já fez a 1.ª entrada com DF-… neste browser — dia-a-dia = email + PIN. */
   var AUTH_DEVICE_LS = 'dfb_auth_device_v1';
+  /** Código DF-… deste PC (por email) — destrancado pelo PIN; sem pedir DF- outra vez. */
+  var AUTH_SECRET_LS = 'dfb_auth_device_secret_v1';
   var SUPA_REF = 'qnscwppgljobelplgbkp';
   var DEFAULT_AUTH_BASE = 'https://' + SUPA_REF + '.supabase.co/auth/v1';
 
@@ -136,7 +138,69 @@
     }
     if (!o.manterDevice) {
       try { localStorage.removeItem(AUTH_DEVICE_LS); } catch (_) {}
+      try { localStorage.removeItem(AUTH_SECRET_LS); } catch (_) {}
     }
+  }
+
+  function _authSecretPack() {
+    try {
+      var raw = localStorage.getItem(AUTH_SECRET_LS);
+      if (!raw) return {};
+      var o = JSON.parse(raw);
+      return o && typeof o === 'object' ? o : {};
+    } catch (_) {
+      return {};
+    }
+  }
+
+  function _authSecretEncode(pw) {
+    var s = String(pw == null ? '' : pw);
+    try {
+      if (typeof btoa === 'function') {
+        return btoa(unescape(encodeURIComponent(s)));
+      }
+    } catch (_) {}
+    return s;
+  }
+
+  function _authSecretDecode(enc) {
+    var s = String(enc == null ? '' : enc);
+    try {
+      if (typeof atob === 'function') {
+        return decodeURIComponent(escape(atob(s)));
+      }
+    } catch (_) {}
+    return s;
+  }
+
+  /** Guarda o DF-… neste PC para este email (dia-a-dia só PIN). */
+  function gravarCodigoAcessoDispositivo(email, codigo) {
+    var em = normEmailAuth(email);
+    var pw = String(codigo == null ? '' : codigo).trim();
+    if (!em || !pw) return false;
+    var all = _authSecretPack();
+    all[em] = { v: 1, c: _authSecretEncode(pw), ts: Date.now() };
+    try {
+      localStorage.setItem(AUTH_SECRET_LS, JSON.stringify(all));
+    } catch (_) {
+      return false;
+    }
+    marcarDispositivoAuth(em);
+    return true;
+  }
+
+  function lerCodigoAcessoDispositivo(email) {
+    var em = normEmailAuth(email || emailAuthGuardado());
+    if (!em) return '';
+    var all = _authSecretPack();
+    var row = all[em];
+    if (!row || !row.c) return '';
+    var pw = _authSecretDecode(row.c);
+    return String(pw || '').trim();
+  }
+
+  function temCodigoAcessoDispositivo(email) {
+    return !!lerCodigoAcessoDispositivo(email);
   }
 
   function emailAuthGuardado() {
@@ -170,10 +234,14 @@
     }
   }
 
-  /** Preferir ecrã PIN: já houve 1.ª entrada neste browser, ou há refresh token. */
+  /** Preferir ecrã PIN: DF-… já ficou neste PC, ou há refresh token. */
   function preferirLoginComPin(email) {
     var em = normEmailAuth(email || emailAuthGuardado());
     if (!em) return false;
+    if (temCodigoAcessoDispositivo(em)) {
+      marcarDispositivoAuth(em);
+      return true;
+    }
     if (dispositivoAuthPronto(em)) return true;
     // Migração: versões antigas só guardavam o email — ainda assim é dia-a-dia com PIN.
     try {
@@ -703,6 +771,7 @@
     AUTH_SESSION_LS: AUTH_SESSION_LS,
     AUTH_EMAIL_LS: AUTH_EMAIL_LS,
     AUTH_DEVICE_LS: AUTH_DEVICE_LS,
+    AUTH_SECRET_LS: AUTH_SECRET_LS,
     normEmailAuth: normEmailAuth,
     emailNaAllowlist: emailNaAllowlist,
     nomeLoginDeEmail: nomeLoginDeEmail,
@@ -714,6 +783,9 @@
     emailAuthGuardado: emailAuthGuardado,
     marcarDispositivoAuth: marcarDispositivoAuth,
     dispositivoAuthPronto: dispositivoAuthPronto,
+    gravarCodigoAcessoDispositivo: gravarCodigoAcessoDispositivo,
+    lerCodigoAcessoDispositivo: lerCodigoAcessoDispositivo,
+    temCodigoAcessoDispositivo: temCodigoAcessoDispositivo,
     preferirLoginComPin: preferirLoginComPin,
     accessTokenAuth: accessTokenAuth,
     sessaoAuthValida: sessaoAuthValida,

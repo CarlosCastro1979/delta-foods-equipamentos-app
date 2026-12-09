@@ -1,6 +1,6 @@
-// Service Worker v2026-12-07-auth-pin-persiste — email+PIN no dia-a-dia
+// Service Worker v2026-12-09-auth-pin-sempre — email+PIN para sempre neste PC
 // Mantém-se registado (obrigatório para «Instalar aplicação» / PWA standalone).
-const CACHE = 'v2026-12-07-auth-pin-persiste';
+const CACHE = 'v2026-12-09-auth-pin-sempre';
 
 self.addEventListener('install', e => {
   self.skipWaiting();
