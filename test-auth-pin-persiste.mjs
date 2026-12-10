@@ -49,8 +49,10 @@ assert.equal(auth.preferirLoginComPin(email), false);
 
 assert.ok(html.includes('gravarCodigoAcessoDispositivo'));
 assert.ok(html.includes('lerCodigoAcessoDispositivo'));
+assert.ok(html.includes('renovarSessaoComCodigoDispositivo'));
 assert.ok(html.includes('para sempre') || html.includes('já não é preciso'));
-assert.ok(html.includes('auth-delta.js?v=2026-12-09-pin-sempre'));
-assert.ok(sw.includes('v2026-12-09-auth-pin-sempre'));
+assert.ok(html.includes('auth-delta.js?v=2026-12-10-jwt-silent'));
+assert.ok(sw.includes('v2026-12-10-auth-jwt-silent'));
+assert.equal(typeof auth.renovarSessaoComCodigoDispositivo, 'function');
 
 console.log('test-auth-pin-persiste: ok');

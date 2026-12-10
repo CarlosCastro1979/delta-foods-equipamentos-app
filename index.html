@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- dfb-build: v2026-12-09-auth-pin-sempre Email+PIN para sempre neste PC; DF-… só 1.ª vez -->
+<!-- dfb-build: v2026-12-10-auth-jwt-silent JWT/NF: refresh + DF-… guardado em silêncio -->
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
@@ -2218,7 +2218,7 @@ var _unused_placeholder = 1;
 <script src="comissao-rc-mapa.js"></script>
 <script src="comissao-rc.js?v=2026-12-02-lista-sap-tel-cpgt"></script>
 <script src="portal-rc.js?v=2026-12-02-lista-sap-tel-cpgt"></script>
-<script src="auth-delta.js?v=2026-12-09-pin-sempre"></script>
+<script src="auth-delta.js?v=2026-12-10-jwt-silent"></script>
 <script src="premios-equipa.js?v=2026-11-24-total-pagar"></script>
 <script src="vendas-volume-familias.js"></script>
 <script src="validades-stock.js"></script>
@@ -5112,7 +5112,7 @@ function authBearerToken() {
   return SUPA_KEY;
 }
 
-/** Garante JWT utilizável (refresca se expirou). Devolve o token ou ''. */
+/** Garante JWT utilizável (refresh; se morreu, DF-… guardado neste PC). Devolve o token ou ''. */
 async function ensureAuthAccessToken() {
   try {
     if (typeof accessTokenAuth === 'function') {
@@ -5124,6 +5124,16 @@ async function ensureAuthAccessToken() {
       if (r && r.ok && typeof accessTokenAuth === 'function') {
         const t2 = accessTokenAuth();
         if (t2) return t2;
+      }
+    }
+    // Refresh morto: renova com o DF-… já gravado neste browser (NF/boletos precisam de JWT).
+    if (typeof renovarSessaoComCodigoDispositivo === 'function') {
+      const r2 = await renovarSessaoComCodigoDispositivo(
+        (typeof UTILIZADOR_EMAILS !== 'undefined') ? UTILIZADOR_EMAILS : null
+      );
+      if (r2 && r2.ok && typeof accessTokenAuth === 'function') {
+        const t3 = accessTokenAuth();
+        if (t3) return t3;
       }
     }
   } catch (e) {
@@ -5154,10 +5164,20 @@ async function fetchComAuthRetry(url, opts) {
     if (typeof ensureAuthAccessToken === 'function') await ensureAuthAccessToken();
   } catch (_) {}
   let res = await fetch(url, Object.assign({}, base, { headers: buildHeaders() }));
-  if ((res.status === 401 || res.status === 403) && typeof refrescarSessaoAuth === 'function') {
+  if (res.status === 401 || res.status === 403) {
     try {
-      const r = await refrescarSessaoAuth();
-      if (r && r.ok) {
+      let ok = false;
+      if (typeof refrescarSessaoAuth === 'function') {
+        const r = await refrescarSessaoAuth();
+        ok = !!(r && r.ok);
+      }
+      if (!ok && typeof renovarSessaoComCodigoDispositivo === 'function') {
+        const r2 = await renovarSessaoComCodigoDispositivo(
+          (typeof UTILIZADOR_EMAILS !== 'undefined') ? UTILIZADOR_EMAILS : null
+        );
+        ok = !!(r2 && r2.ok);
+      }
+      if (ok) {
         res = await fetch(url, Object.assign({}, base, { headers: buildHeaders() }));
       }
     } catch (_) {}
@@ -18513,10 +18533,20 @@ async function nfeFetchJsonPdf(url) {
     };
   };
   let res = await fetch(url, { headers: headersFn(), cache: 'no-store' });
-  if ((res.status === 401 || res.status === 403) && typeof refrescarSessaoAuth === 'function') {
+  if (res.status === 401 || res.status === 403) {
     try {
-      const r = await refrescarSessaoAuth();
-      if (r && r.ok) {
+      let ok = false;
+      if (typeof refrescarSessaoAuth === 'function') {
+        const r = await refrescarSessaoAuth();
+        ok = !!(r && r.ok);
+      }
+      if (!ok && typeof renovarSessaoComCodigoDispositivo === 'function') {
+        const r2 = await renovarSessaoComCodigoDispositivo(
+          (typeof UTILIZADOR_EMAILS !== 'undefined') ? UTILIZADOR_EMAILS : null
+        );
+        ok = !!(r2 && r2.ok);
+      }
+      if (ok) {
         res = await fetch(url, { headers: headersFn(), cache: 'no-store' });
       }
     } catch (_) {}
@@ -42233,11 +42263,11 @@ async function initLogin() {
     console.warn('consumirCallbackAuthUrl', e);
   }
 
-  // Sessão Auth expirada → tenta refresh antes de expulsar
+  // Sessão Auth expirada → refresh; se morreu, DF-… guardado neste PC (sem expulsar à toa).
   try {
-    if (typeof lerSessaoAuth === 'function' && lerSessaoAuth() && typeof sessaoAuthValida === 'function' && !sessaoAuthValida()
-        && typeof refrescarSessaoAuth === 'function') {
-      await refrescarSessaoAuth();
+    if (typeof sessaoAuthValida === 'function' && !sessaoAuthValida()
+        && typeof ensureAuthAccessToken === 'function') {
+      await ensureAuthAccessToken();
     }
   } catch (_) {}
 
@@ -42475,6 +42505,16 @@ async function loginEntrarComPin() {
   const pin = pinEl ? String(pinEl.value || '').trim() : '';
   const btn = document.getElementById('login-btn-pin');
   if (btn) btn.disabled = true;
+  const mostrarCodigo = (msg) => {
+    loginShowErro(msg);
+    const pinWrap = document.getElementById('login-pin-wrap');
+    const codWrap = document.getElementById('login-codigo-wrap');
+    if (pinWrap) pinWrap.style.display = 'none';
+    if (codWrap) codWrap.style.display = '';
+    setTimeout(() => {
+      try { document.getElementById('login-codigo-acesso')?.focus(); } catch (_) {}
+    }, 40);
+  };
   try {
     const em = (typeof normEmailAuth === 'function' ? normEmailAuth(email) : String(email || '').trim().toLowerCase());
     const emailGuard = (typeof emailAuthGuardado === 'function' ? emailAuthGuardado() : '') || '';
@@ -42482,7 +42522,12 @@ async function loginEntrarComPin() {
       loginShowErro('Este email não é o guardado neste PC. Usa «Outro utilizador / código de acesso».');
       return;
     }
-    // Renova JWT se puder — falha de rede NÃO apaga o dispositivo / email.
+    if (typeof pinFormatoValido === 'function' && !pinFormatoValido(pin)) {
+      loginShowErro('O PIN tem de ter 4 dígitos.');
+      return;
+    }
+    // Renova JWT ANTES do hash do PIN (utilizador_pins também exige JWT).
+    // include: refresh + DF-… guardado neste PC.
     let tok = '';
     if (typeof ensureAuthAccessToken === 'function') {
       tok = await ensureAuthAccessToken();
@@ -42494,18 +42539,24 @@ async function loginEntrarComPin() {
       loginShowErro('Não há utilizador para este email. Contacta a direcção.');
       return;
     }
-    if (typeof pinFormatoValido === 'function' && !pinFormatoValido(pin)) {
-      loginShowErro('O PIN tem de ter 4 dígitos.');
-      return;
-    }
     let hash = null;
     try {
       hash = await fetchUtilizadorPinHash(nome);
     } catch (e) {
       console.warn('loginEntrarComPin hash', e);
+      // Sem JWT a nuvem devolve 401 — usa o hash em cache deste PC.
+      try {
+        hash = (typeof pinCacheGet === 'function')
+          ? pinCacheGet(typeof normNomeUtilizador === 'function' ? normNomeUtilizador(nome) : String(nome || '').toUpperCase())
+          : null;
+      } catch (_) { hash = null; }
     }
     if (!hash) {
-      // Ainda não criou PIN → entra e o canal pede criar PIN
+      if (!tok) {
+        mostrarCodigo('Neste PC falta o código DF-… uma vez (grava-se e depois é só email + PIN).');
+        return;
+      }
+      // JWT ok, ainda sem PIN → entra e o canal pede criar PIN
       const sel = document.getElementById('login-select');
       if (sel) sel.value = nome;
       if (typeof marcarDispositivoAuth === 'function') marcarDispositivoAuth(emailSess || em);
@@ -42519,7 +42570,7 @@ async function loginEntrarComPin() {
       return;
     }
     if (!tok) {
-      // PIN correcto: renova a sessão cloud com o DF-… guardado neste PC (silencioso).
+      // PIN correcto: última tentativa com DF-… guardado (ensureAuth pode ter falhado sem secret).
       const secret = (typeof lerCodigoAcessoDispositivo === 'function')
         ? lerCodigoAcessoDispositivo(emailSess || em)
         : '';
@@ -42528,25 +42579,11 @@ async function loginEntrarComPin() {
         if (r && r.ok) {
           tok = (typeof accessTokenAuth === 'function' && accessTokenAuth()) || 'ok';
         } else {
-          loginShowErro('PIN correcto, mas o código guardado neste PC já não serve. Cola o DF-… uma vez para renovar (volta a ficar gravado).');
-          const pinWrap = document.getElementById('login-pin-wrap');
-          const codWrap = document.getElementById('login-codigo-wrap');
-          if (pinWrap) pinWrap.style.display = 'none';
-          if (codWrap) codWrap.style.display = '';
-          setTimeout(() => {
-            try { document.getElementById('login-codigo-acesso')?.focus(); } catch (_) {}
-          }, 40);
+          mostrarCodigo('PIN correcto, mas o código guardado neste PC já não serve. Cola o DF-… uma vez para renovar.');
           return;
         }
       } else {
-        loginShowErro('PIN correcto. Neste PC ainda falta gravar o DF-… uma vez — depois é só PIN.');
-        const pinWrap = document.getElementById('login-pin-wrap');
-        const codWrap = document.getElementById('login-codigo-wrap');
-        if (pinWrap) pinWrap.style.display = 'none';
-        if (codWrap) codWrap.style.display = '';
-        setTimeout(() => {
-          try { document.getElementById('login-codigo-acesso')?.focus(); } catch (_) {}
-        }, 40);
+        mostrarCodigo('PIN correcto. Neste PC ainda falta gravar o DF-… uma vez — depois é só PIN (NF e boletos precisam disso).');
         return;
       }
     }
@@ -52466,12 +52503,12 @@ window.addEventListener('DOMContentLoaded', async () => {
 });
 </script>
 <script>
-// v2026-12-09-auth-pin-sempre: email+PIN para sempre; DF-… só 1.ª vez neste PC
+// v2026-12-10-auth-jwt-silent: JWT morto → DF-… guardado; NF/boletos sem 401
 (function registerSwSafe() {
   if (!('serviceWorker' in navigator)) return;
   var SW_URL = '/delta-foods-equipamentos-app/sw.js';
   var SW_SCOPE = '/delta-foods-equipamentos-app/';
-  var CACHE_KEEP = 'v2026-12-09-auth-pin-sempre';
+  var CACHE_KEEP = 'v2026-12-10-auth-jwt-silent';
 
   function tryRegister() {
     try {
