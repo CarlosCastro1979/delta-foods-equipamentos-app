@@ -733,9 +733,6 @@
     var em = emailAuthGuardado();
     var secret = lerCodigoAcessoDispositivo(em);
     if (!em || !secret) {
-      // #region agent log
-      try { var __d={hypothesisId:'C',location:'auth-delta.js:renovarSessaoComCodigoDispositivo',message:'no DF secret stored',data:{hasEmail:!!em,hasSecret:!!secret},timestamp:Date.now()}; if(typeof process!=='undefined'&&process.versions&&process.versions.node){require('fs').appendFileSync('/opt/cursor/logs/debug.log',JSON.stringify(__d)+'\n');} else if(typeof window!=='undefined'){ (window.__agentDbgLogs=window.__agentDbgLogs||[]).push(__d); } } catch(_agent){}
-      // #endregion
       return { ok: false, erro: 'Sem código DF-… guardado neste PC.' };
     }
     return entrarComSenhaAuth(em, secret, emailsMap);
