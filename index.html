@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- dfb-build: v2026-12-10-vendas-data-act Data última carga vendas na nuvem -->
+<!-- dfb-build: v2026-12-10-nfe-pdf-cs-fallback PDF: fallback byte-scan se cs vazio -->
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
@@ -18894,8 +18894,6 @@ async function nfeProcurarChunkPdf(ch, desde, ate) {
   const BATCH = 12;
   const inicio = Math.max(0, Number(desde) || 0);
   const fim = Math.max(inicio, Number(ate) || 0);
-  let batches = 0;
-  let lastLen = -1;
   for (let end = fim; end > inicio; end -= BATCH) {
     const start = Math.max(inicio, end - BATCH);
     const ids = [];
@@ -18903,12 +18901,8 @@ async function nfeProcurarChunkPdf(ch, desde, ate) {
     if (!ids.length) continue;
     const url = base + '?id=in.(' + ids.join(',') + ')&select=id&data-%3Epdfs=cs.' + filtro;
     const rows = await nfeFetchJsonPdf(url);
-    batches++;
-    lastLen = Array.isArray(rows) ? rows.length : -1;
     const id = rows && rows[0] && rows[0].id;
-    if (id) {
-      return String(id);
-    }
+    if (id) return String(id);
   }
   return '';
 }
@@ -18977,6 +18971,14 @@ async function nfeCarregarPdfDaNuvem(ch) {
     }
     if (!rows) rows = [];
     let map = nfeMapaDeRowsPdf(rows);
+    // PostgREST `cs` / índice desactualizado podem devolver vazio mesmo com PDF
+    // nos blocos — varrer bytes antes de dizer «não tem o PDF na nuvem».
+    if (!nfeMapaTemBytes(map, ch)) {
+      const scanned = await nfeChunksPdfPorIndice(ch);
+      if (scanned && scanned.length) {
+        map = Object.assign({}, map || {}, nfeMapaDeRowsPdf(scanned));
+      }
+    }
     if (!nfeMapaTemBytes(map, ch)) {
       const inline = await nfePdfInlineDaCelula(ch);
       if (inline) map = Object.assign({}, map || {}, inline);
@@ -52644,12 +52646,12 @@ window.addEventListener('DOMContentLoaded', async () => {
 });
 </script>
 <script>
-// v2026-12-10-vendas-data-act: data última carga vendas na nuvem
+// v2026-12-10-nfe-pdf-cs-fallback: PDF fallback byte-scan se cs vazio
 (function registerSwSafe() {
   if (!('serviceWorker' in navigator)) return;
   var SW_URL = '/delta-foods-equipamentos-app/sw.js';
   var SW_SCOPE = '/delta-foods-equipamentos-app/';
-  var CACHE_KEEP = 'v2026-12-10-vendas-data-act';
+  var CACHE_KEEP = 'v2026-12-10-nfe-pdf-cs-fallback';
 
   function tryRegister() {
     try {
