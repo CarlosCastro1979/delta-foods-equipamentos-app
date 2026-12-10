@@ -63,7 +63,7 @@ assert.equal(auth.accessTokenAuth(), 'AT-SILENT');
 assert.ok(html.includes('renovarSessaoComCodigoDispositivo'));
 assert.ok(html.includes('ensureAuthAccessToken'));
 assert.ok(html.includes('pinCacheGet'));
-assert.ok(html.includes('v2026-12-10-auth-jwt-silent'));
+assert.ok(html.includes('v2026-12-10-vendas-data-act'));
 
 // extract ensureAuthAccessToken and simulate: no access, refresh hard-fail, secret ok
 function extractEnsure() {
@@ -91,4 +91,4 @@ const tok = await sandbox.ensureAuthAccessToken();
 assert.equal(tok, 'AT-SILENT');
 assert.equal(passwordGrant, 1);
 
-console.log('test-auth-jwt-silent: ok');
+console.log('test-vendas-data-act: ok');

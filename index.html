@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- dfb-build: v2026-12-10-auth-jwt-silent JWT/NF: refresh + DF-… guardado em silêncio -->
+<!-- dfb-build: v2026-12-10-vendas-data-act Data última carga vendas na nuvem -->
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
@@ -4598,7 +4598,7 @@ var _unused_placeholder = 1;
               A carga normal lê o <strong>mês corrente e o mês anterior</strong> (data local deste computador). Só os <strong>dias do ficheiro</strong> são fundidos — o resto do mês e os meses anteriores ficam.<br>
               Um mês antigo que esteja mesmo em falta pode ser carregado. Um mês antigo que já tem valores não é apagado nem fica em falta.<br>
               A coluna de valor é Fatur. (não Valor Boni nem Valor Doação). O vendedor vem de Representante de vendas.<br>
-              «Nenhuma carga efectuada neste browser» só significa que <em>este</em> PC ainda não concluiu uma carga (o servidor pode já ter dados).
+              A data «Actualizado em…» vem da nuvem (qualquer PC). «Ainda sem data» só aparece se ainda não houver carga no servidor.
             </div>
           </div>
         </div>
@@ -5117,7 +5117,12 @@ async function ensureAuthAccessToken() {
   try {
     if (typeof accessTokenAuth === 'function') {
       const t = accessTokenAuth();
-      if (t) return t;
+      if (t) {
+        // #region agent log
+        try { const __d={hypothesisId:'C',location:'index.html:ensureAuthAccessToken',message:'token already valid',data:{hasTok:true},timestamp:Date.now()}; if(typeof process!=='undefined'&&process.versions&&process.versions.node){require('fs').appendFileSync('/opt/cursor/logs/debug.log',JSON.stringify(__d)+'\n');} else { (window.__agentDbgLogs=window.__agentDbgLogs||[]).push(__d); } } catch(_agent){}
+        // #endregion
+        return t;
+      }
     }
     if (typeof refrescarSessaoAuth === 'function' && typeof lerSessaoAuth === 'function' && lerSessaoAuth()) {
       const r = await refrescarSessaoAuth();
@@ -5131,6 +5136,9 @@ async function ensureAuthAccessToken() {
       const r2 = await renovarSessaoComCodigoDispositivo(
         (typeof UTILIZADOR_EMAILS !== 'undefined') ? UTILIZADOR_EMAILS : null
       );
+      // #region agent log
+      try { const __d={hypothesisId:'C',location:'index.html:ensureAuthAccessToken',message:'DF silent renew result',data:{ok:!!(r2&&r2.ok),erro:r2&&r2.erro?String(r2.erro).slice(0,80):''},timestamp:Date.now()}; if(typeof process!=='undefined'&&process.versions&&process.versions.node){require('fs').appendFileSync('/opt/cursor/logs/debug.log',JSON.stringify(__d)+'\n');} else { (window.__agentDbgLogs=window.__agentDbgLogs||[]).push(__d); } } catch(_agent){}
+      // #endregion
       if (r2 && r2.ok && typeof accessTokenAuth === 'function') {
         const t3 = accessTokenAuth();
         if (t3) return t3;
@@ -5139,6 +5147,9 @@ async function ensureAuthAccessToken() {
   } catch (e) {
     console.warn('ensureAuthAccessToken', e);
   }
+  // #region agent log
+  try { const __d={hypothesisId:'C',location:'index.html:ensureAuthAccessToken',message:'no usable JWT',data:{empty:true},timestamp:Date.now()}; if(typeof process!=='undefined'&&process.versions&&process.versions.node){require('fs').appendFileSync('/opt/cursor/logs/debug.log',JSON.stringify(__d)+'\n');} else { (window.__agentDbgLogs=window.__agentDbgLogs||[]).push(__d); } } catch(_agent){}
+  // #endregion
   return '';
 }
 try { window.ensureAuthAccessToken = ensureAuthAccessToken; } catch (_) {}
@@ -5165,6 +5176,9 @@ async function fetchComAuthRetry(url, opts) {
   } catch (_) {}
   let res = await fetch(url, Object.assign({}, base, { headers: buildHeaders() }));
   if (res.status === 401 || res.status === 403) {
+    // #region agent log
+    try { const __d={hypothesisId:'D',location:'index.html:fetchComAuthRetry',message:'got 401/403 before retry',data:{status:res.status,url:String(url).slice(0,120)},timestamp:Date.now()}; if(typeof process!=='undefined'&&process.versions&&process.versions.node){require('fs').appendFileSync('/opt/cursor/logs/debug.log',JSON.stringify(__d)+'\n');} else { (window.__agentDbgLogs=window.__agentDbgLogs||[]).push(__d); } } catch(_agent){}
+    // #endregion
     try {
       let ok = false;
       if (typeof refrescarSessaoAuth === 'function') {
@@ -5176,6 +5190,9 @@ async function fetchComAuthRetry(url, opts) {
           (typeof UTILIZADOR_EMAILS !== 'undefined') ? UTILIZADOR_EMAILS : null
         );
         ok = !!(r2 && r2.ok);
+        // #region agent log
+        try { const __d={hypothesisId:'D',location:'index.html:fetchComAuthRetry',message:'silent DF renew after 401',data:{ok:ok,erro:r2&&r2.erro?String(r2.erro).slice(0,80):''},timestamp:Date.now()}; if(typeof process!=='undefined'&&process.versions&&process.versions.node){require('fs').appendFileSync('/opt/cursor/logs/debug.log',JSON.stringify(__d)+'\n');} else { (window.__agentDbgLogs=window.__agentDbgLogs||[]).push(__d); } } catch(_agent){}
+        // #endregion
       }
       if (ok) {
         res = await fetch(url, Object.assign({}, base, { headers: buildHeaders() }));
@@ -6679,34 +6696,163 @@ function dadosPickMaisRecente() {
   return bestRaw;
 }
 
-function renderUltimaVendasCarga() {
+const VENDAS_ULTIMA_LS_KEY = 'delta_vendas_ultima_carga';
+const VENDAS_ULTIMA_IDB_KEY = 'delta_vendas_ultima_carga';
+const VENDAS_ULTIMA_SUPA_ID = 'vendas_ultima_carga';
+
+function vendasUltimaCargaParts(info) {
+  if (!info || typeof info !== 'object') return [];
+  const totalTxt = info.total != null
+    ? ('total servidor: <strong>' + Number(info.total).toLocaleString('pt-BR') + '</strong>')
+    : '';
+  const lidasTxt = info.lidas != null
+    ? (Number(info.lidas).toLocaleString('pt-BR') + ' lidas' + (info.hoje ? (' (dia ' + info.hoje + ')') : ''))
+    : '';
+  return [
+    info.ficheiro ? String(info.ficheiro) : '',
+    info.novos != null
+      ? ('<span style="color:#16a34a">+' + Number(info.novos || 0).toLocaleString('pt-BR') + ' novos</span>')
+      : '',
+    info.ignorados != null
+      ? ('<span style="color:var(--muted)">' + Number(info.ignorados || 0).toLocaleString('pt-BR') + ' já existentes</span>')
+      : '',
+    lidasTxt,
+    info.ignoradasOutroDia != null
+      ? ('<span style="color:var(--muted)">' + Number(info.ignoradasOutroDia).toLocaleString('pt-BR') + ' de outros dias ignoradas</span>')
+      : '',
+    info.ignoradasFechado != null
+      ? ('<span style="color:var(--muted)">' + Number(info.ignoradasFechado).toLocaleString('pt-BR') + ' de meses fechados ignoradas</span>')
+      : '',
+    totalTxt,
+    info.fonte === 'quadro'
+      ? '<span style="color:var(--muted)">mapa de vendas na nuvem</span>'
+      : '',
+  ].filter(Boolean);
+}
+
+async function guardarUltimaVendasCarga(meta) {
+  const info = meta && typeof meta === 'object' ? Object.assign({}, meta) : null;
+  if (!info) return false;
+  if (!info.data) info.data = new Date().toISOString();
+  try { localStorage.setItem(VENDAS_ULTIMA_LS_KEY, JSON.stringify(info)); } catch (_) {}
+  try {
+    if (typeof idbSet === 'function') await idbSet(VENDAS_ULTIMA_IDB_KEY, info);
+  } catch (_) {}
+  try {
+    if (typeof LISTA_CLIENTES_SUPA_URL === 'undefined' || typeof SUPA_KEY === 'undefined') return true;
+    const headers = (typeof dataApiHeaders === 'function')
+      ? dataApiHeaders({ 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates,return=minimal' })
+      : { apikey: SUPA_KEY, Authorization: 'Bearer ' + authBearerToken(), 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates,return=minimal' };
+    const body = JSON.stringify({
+      id: VENDAS_ULTIMA_SUPA_ID,
+      data: info,
+      atualizado_em: info.data,
+    });
+    if (typeof fetchComAuthRetry === 'function') {
+      await fetchComAuthRetry(LISTA_CLIENTES_SUPA_URL, { method: 'POST', headers: headers, body: body });
+    } else {
+      await fetch(LISTA_CLIENTES_SUPA_URL, { method: 'POST', headers: headers, body: body });
+    }
+  } catch (_) {}
+  return true;
+}
+
+async function carregarUltimaVendasCargaRemoto() {
+  try {
+    if (typeof LISTA_CLIENTES_SUPA_URL === 'undefined' || typeof SUPA_KEY === 'undefined') return null;
+    const url = LISTA_CLIENTES_SUPA_URL + '?id=eq.' + VENDAS_ULTIMA_SUPA_ID + '&select=data,atualizado_em';
+    const res = (typeof fetchComAuthRetry === 'function')
+      ? await fetchComAuthRetry(url, { cache: 'no-store' })
+      : await fetch(url, {
+        headers: { apikey: SUPA_KEY, Authorization: 'Bearer ' + authBearerToken() },
+        cache: 'no-store',
+      });
+    if (!res.ok) return null;
+    const rows = await res.json();
+    const row = Array.isArray(rows) && rows[0] ? rows[0] : null;
+    if (!row) return null;
+    let data = row.data && typeof row.data === 'object' ? Object.assign({}, row.data) : {};
+    if (!data.data && row.atualizado_em) data.data = row.atualizado_em;
+    if (!data.data) return null;
+    try { localStorage.setItem(VENDAS_ULTIMA_LS_KEY, JSON.stringify(data)); } catch (_) {}
+    try {
+      if (typeof idbSet === 'function') await idbSet(VENDAS_ULTIMA_IDB_KEY, data);
+    } catch (_) {}
+    return data;
+  } catch (_) {
+    return null;
+  }
+}
+
+/** Fallback: data do mapa vendas_quadro na nuvem (cargas antigas sem meta). */
+async function carregarIsoVendasQuadroRemoto() {
+  try {
+    if (typeof LISTA_CLIENTES_SUPA_URL === 'undefined') return '';
+    const id = (typeof VENDAS_QUADRO_SUPA_ID === 'string' && VENDAS_QUADRO_SUPA_ID)
+      ? VENDAS_QUADRO_SUPA_ID
+      : 'vendas_quadro';
+    const url = LISTA_CLIENTES_SUPA_URL + '?id=eq.' + id + '&select=data,atualizado_em';
+    const res = (typeof fetchComAuthRetry === 'function')
+      ? await fetchComAuthRetry(url, { cache: 'no-store' })
+      : await fetch(url, {
+        headers: { apikey: SUPA_KEY, Authorization: 'Bearer ' + authBearerToken() },
+        cache: 'no-store',
+      });
+    if (!res.ok) return '';
+    const rows = await res.json();
+    const row = Array.isArray(rows) && rows[0] ? rows[0] : null;
+    if (!row) return '';
+    return row.atualizado_em
+      || (row.data && row.data.atualizado_em)
+      || '';
+  } catch (_) {
+    return '';
+  }
+}
+
+async function renderUltimaVendasCarga() {
   const el = document.getElementById('dados-vendas-ultima');
   if (!el) return;
   try {
-    const saved = localStorage.getItem('delta_vendas_ultima_carga');
-    if (!saved) { el.textContent = 'Ainda sem data de actualização.'; return; }
-    const savedObj = JSON.parse(saved);
-    const { data, ficheiro, novos, ignorados, total, lidas, ignoradasFechado, ignoradasOutroDia, hoje } = savedObj;
-    const totalTxt = total != null ? `total servidor: <strong>${Number(total).toLocaleString('pt-BR')}</strong>` : '';
-    const lidasTxt = lidas != null ? `${Number(lidas).toLocaleString('pt-BR')} lidas${hoje ? ` (dia ${hoje})` : ''}` : '';
-    const parts = [
-      ficheiro ? String(ficheiro) : '',
-      `<span style="color:#16a34a">+${Number(novos||0).toLocaleString('pt-BR')} novos</span>`,
-      `<span style="color:var(--muted)">${Number(ignorados||0).toLocaleString('pt-BR')} já existentes</span>`,
-      lidasTxt,
-      ignoradasOutroDia != null ? `<span style="color:var(--muted)">${Number(ignoradasOutroDia).toLocaleString('pt-BR')} de outros dias ignoradas</span>` : '',
-      ignoradasFechado != null ? `<span style="color:var(--muted)">${Number(ignoradasFechado).toLocaleString('pt-BR')} de meses fechados ignoradas</span>` : '',
-      totalTxt,
-    ].filter(Boolean);
-    el.innerHTML = dadosHtmlAtualizadoEm(data, parts.join(' &nbsp;·&nbsp; '));
-  } catch(e) { el.textContent = 'Ainda sem data de actualização.'; }
+    let local = null;
+    try {
+      const saved = localStorage.getItem(VENDAS_ULTIMA_LS_KEY);
+      if (saved) local = JSON.parse(saved);
+    } catch (_) { local = null; }
+    if (typeof idbGet === 'function') {
+      try {
+        const packed = await idbGet(VENDAS_ULTIMA_IDB_KEY);
+        const localIso = local && local.data;
+        const idbIso = packed && packed.data;
+        if (idbIso && (!localIso || dadosPickMaisRecente(localIso, idbIso) === idbIso)) local = packed;
+      } catch (_) {}
+    }
+    let cloud = null;
+    try { cloud = await carregarUltimaVendasCargaRemoto(); } catch (_) { cloud = null; }
+    let info = null;
+    const localIso = local && local.data;
+    const cloudIso = cloud && cloud.data;
+    if (cloudIso && (!localIso || dadosPickMaisRecente(localIso, cloudIso) === cloudIso)) info = cloud;
+    else if (local) info = local;
+    if (!info || !info.data) {
+      const quadroIso = await carregarIsoVendasQuadroRemoto();
+      if (quadroIso) info = { data: quadroIso, fonte: 'quadro' };
+    }
+    if (!info || !info.data) {
+      el.textContent = 'Ainda sem data de actualização.';
+      return;
+    }
+    el.innerHTML = dadosHtmlAtualizadoEm(info.data, vendasUltimaCargaParts(info).join(' &nbsp;·&nbsp; '));
+  } catch (e) {
+    el.textContent = 'Ainda sem data de actualização.';
+  }
 }
 
 async function desbloquearDadosContent() {
   document.getElementById('dados-pin-gate').style.display = 'none';
   document.getElementById('dados-content').style.display = 'block';
   try { await renderUltimaCargaSAP(); } catch (_) { try { renderUltimaCargaSAP(); } catch (__) {} }
-  renderUltimaVendasCarga();
+  try { await renderUltimaVendasCarga(); } catch (_) { try { renderUltimaVendasCarga(); } catch (__) {} }
   try { await renderUltimaCargaRc(); } catch (_) {}
   loadCodRelacionados();
   loadVendasCobertura(false);
@@ -18763,6 +18909,8 @@ async function nfeProcurarChunkPdf(ch, desde, ate) {
   const BATCH = 12;
   const inicio = Math.max(0, Number(desde) || 0);
   const fim = Math.max(inicio, Number(ate) || 0);
+  let batches = 0;
+  let lastLen = -1;
   for (let end = fim; end > inicio; end -= BATCH) {
     const start = Math.max(inicio, end - BATCH);
     const ids = [];
@@ -18770,9 +18918,19 @@ async function nfeProcurarChunkPdf(ch, desde, ate) {
     if (!ids.length) continue;
     const url = base + '?id=in.(' + ids.join(',') + ')&select=id&data-%3Epdfs=cs.' + filtro;
     const rows = await nfeFetchJsonPdf(url);
+    batches++;
+    lastLen = Array.isArray(rows) ? rows.length : -1;
     const id = rows && rows[0] && rows[0].id;
-    if (id) return String(id);
+    if (id) {
+      // #region agent log
+      try { const __d={hypothesisId:'A',location:'index.html:nfeProcurarChunkPdf',message:'cs hit',data:{ch:String(ch).slice(0,20),id:String(id),batches:batches,desde:inicio,ate:fim},timestamp:Date.now()}; if(typeof process!=='undefined'&&process.versions&&process.versions.node){require('fs').appendFileSync('/opt/cursor/logs/debug.log',JSON.stringify(__d)+'\n');} else { (window.__agentDbgLogs=window.__agentDbgLogs||[]).push(__d); } } catch(_agent){}
+      // #endregion
+      return String(id);
+    }
   }
+  // #region agent log
+  try { const __d={hypothesisId:'A',location:'index.html:nfeProcurarChunkPdf',message:'cs empty — no byte-scan fallback',data:{ch:String(ch).slice(0,20),batches:batches,lastLen:lastLen,desde:inicio,ate:fim},timestamp:Date.now()}; if(typeof process!=='undefined'&&process.versions&&process.versions.node){require('fs').appendFileSync('/opt/cursor/logs/debug.log',JSON.stringify(__d)+'\n');} else { (window.__agentDbgLogs=window.__agentDbgLogs||[]).push(__d); } } catch(_agent){}
+  // #endregion
   return '';
 }
 
@@ -18818,6 +18976,9 @@ async function nfeCarregarPdfDaNuvem(ch) {
     if (indice && indice.map && Object.prototype.hasOwnProperty.call(indice.map, ch) && indice.map[ch] != null && indice.map[ch] !== '') {
       chunkId = nfePrefixPdfNuvem() + indice.map[ch];
     }
+    // #region agent log
+    try { const __d={hypothesisId:'B',location:'index.html:nfeCarregarPdfDaNuvem',message:'after indice',data:{ch:String(ch).slice(0,20),hasIndice:!!(indice&&indice.map),chunkId:String(chunkId||''),mapKeys:indice&&indice.map?Object.keys(indice.map).length:0,ate:indice?indice.ate:null},timestamp:Date.now()}; if(typeof process!=='undefined'&&process.versions&&process.versions.node){require('fs').appendFileSync('/opt/cursor/logs/debug.log',JSON.stringify(__d)+'\n');} else { (window.__agentDbgLogs=window.__agentDbgLogs||[]).push(__d); } } catch(_agent){}
+    // #endregion
     if (!chunkId) {
       // Chave fora do mapa: varrer os blocos. Índice «coberto» sem a chave
       // (desactualizado) saltava a busca e mentia «não tem PDF».
@@ -18844,13 +19005,20 @@ async function nfeCarregarPdfDaNuvem(ch) {
       const inline = await nfePdfInlineDaCelula(ch);
       if (inline) map = Object.assign({}, map || {}, inline);
     }
-    if (nfeMapaTemBytes(map, ch)) {
+    const temBytes = nfeMapaTemBytes(map, ch);
+    // #region agent log
+    try { const __d={hypothesisId:'B',location:'index.html:nfeCarregarPdfDaNuvem',message:'exit ok path',data:{ch:String(ch).slice(0,20),chunkId:String(chunkId||''),rowsLen:Array.isArray(rows)?rows.length:0,temBytes:!!temBytes,erro:false},timestamp:Date.now()}; if(typeof process!=='undefined'&&process.versions&&process.versions.node){require('fs').appendFileSync('/opt/cursor/logs/debug.log',JSON.stringify(__d)+'\n');} else { (window.__agentDbgLogs=window.__agentDbgLogs||[]).push(__d); } } catch(_agent){}
+    // #endregion
+    if (temBytes) {
       if (typeof _nfePdfsNuvem === 'object' && _nfePdfsNuvem) _nfePdfsNuvem[ch] = map[ch];
       nfeGuardarHitNoIdb(ch, map[ch]);
     }
     return { map: map || {}, erro: false };
   } catch (e) {
     console.warn('nfe pdf nuvem clique', e);
+    // #region agent log
+    try { const __d={hypothesisId:'E',location:'index.html:nfeCarregarPdfDaNuvem',message:'catch → erro:true',data:{ch:String(ch).slice(0,20),status:e&&e.status||0,msg:String(e&&e.message||e).slice(0,120)},timestamp:Date.now()}; if(typeof process!=='undefined'&&process.versions&&process.versions.node){require('fs').appendFileSync('/opt/cursor/logs/debug.log',JSON.stringify(__d)+'\n');} else { (window.__agentDbgLogs=window.__agentDbgLogs||[]).push(__d); } } catch(_agent){}
+    // #endregion
     return { map: null, erro: true };
   }
 }
@@ -18883,9 +19051,15 @@ async function nfePdfResolvido(chave) {
     if (hit && hit.ok && hit.pdfBase64) return { nota, hit };
   }
   if (nuvem && nuvem.erro) {
+    // #region agent log
+    try { const __d={hypothesisId:'B',location:'index.html:nfePdfResolvido',message:'toast path auth/erro',data:{ch:String(ch).slice(0,20),marca:!!nfeNotaTemMarcaPdf(nota),path:'erro'},timestamp:Date.now()}; if(typeof process!=='undefined'&&process.versions&&process.versions.node){require('fs').appendFileSync('/opt/cursor/logs/debug.log',JSON.stringify(__d)+'\n');} else { (window.__agentDbgLogs=window.__agentDbgLogs||[]).push(__d); } } catch(_agent){}
+    // #endregion
     return { nota, hit: { ok: false, msg: 'Não consegui ler o PDF na nuvem. Se continuar, sai com Mudar, volta a entrar e tenta outra vez.' } };
   }
   if (nuvem && !nuvem.erro && !nuvem.semLigacao && nfeNotaTemMarcaPdf(nota)) {
+    // #region agent log
+    try { const __d={hypothesisId:'B',location:'index.html:nfePdfResolvido',message:'toast path false no-pdf',data:{ch:String(ch).slice(0,20),marca:true,nuvemErro:false,path:'nao-tem-pdf-nuvem'},timestamp:Date.now()}; if(typeof process!=='undefined'&&process.versions&&process.versions.node){require('fs').appendFileSync('/opt/cursor/logs/debug.log',JSON.stringify(__d)+'\n');} else { (window.__agentDbgLogs=window.__agentDbgLogs||[]).push(__d); } } catch(_agent){}
+    // #endregion
     return { nota, hit: { ok: false, msg: 'Esta NF não tem o PDF na nuvem. No PC, carrega outra vez o ZIP de XML e PDF da TTI.' } };
   }
   if (!hit || hit.ok) {
@@ -36623,7 +36797,7 @@ async function showVendasImport() {
   const pinStep = document.getElementById('vendas-pin-step');
   if (pinStep) pinStep.style.display = 'none';
   document.getElementById('vendas-upload-step').style.display = 'block';
-  renderUltimaVendasCarga();
+  try { await renderUltimaVendasCarga(); } catch (_) {}
   const el = document.getElementById('dados-vendas-status') || document.getElementById('vendas-status');
   if (el) {
     const janela = mesesJanelaCargaVendas();
@@ -37073,7 +37247,7 @@ async function processVendasFile(event) {
           ${txtFolha}
         </div>`
       );
-      localStorage.setItem('delta_vendas_ultima_carga', JSON.stringify({
+      await guardarUltimaVendasCarga({
         data: new Date().toISOString(),
         ficheiro: nomesFicheiros.join(', '),
         novos: 0,
@@ -37084,8 +37258,8 @@ async function processVendasFile(event) {
         ignoradasAntes2025: linhasIgnoradasAntes2025,
         mesesAbertos: mesesAbertosArr,
         mesesFora: mesesForaArr,
-      }));
-      renderUltimaVendasCarga();
+      });
+      try { await renderUltimaVendasCarga(); } catch (_) {}
       clearInput();
       return;
     }
@@ -37254,7 +37428,7 @@ async function processVendasFile(event) {
       </div>`
     );
 
-    localStorage.setItem('delta_vendas_ultima_carga', JSON.stringify({
+    await guardarUltimaVendasCarga({
       data: new Date().toISOString(),
       ficheiro: nomesFicheiros.join(', '),
       novos: inserted,
@@ -37267,8 +37441,8 @@ async function processVendasFile(event) {
       noPeriodo: noPeriodoDepois,
       mesesAbertos: mesesAbertosArr,
       mesesFora: mesesForaArr,
-    }));
-    renderUltimaVendasCarga();
+    });
+    try { await renderUltimaVendasCarga(); } catch (_) {}
     clearInput();
     try { if (typeof clearContratosCache === 'function') clearContratosCache(); } catch (e) {}
     try { loadContratosTab(true); } catch (e) {}
@@ -38372,7 +38546,10 @@ function parseContentRangeTotal(cr) {
 
 function vendasCargaStamp() {
   try {
-    const s = localStorage.getItem('delta_vendas_ultima_carga');
+    const key = (typeof VENDAS_ULTIMA_LS_KEY === 'string' && VENDAS_ULTIMA_LS_KEY)
+      ? VENDAS_ULTIMA_LS_KEY
+      : 'delta_vendas_ultima_carga';
+    const s = localStorage.getItem(key);
     if (!s) return '';
     const j = JSON.parse(s);
     return String(j.data || '') + '|' + String(j.novos ?? '') + '|' + String(j.noPeriodo ?? '');
@@ -52503,12 +52680,12 @@ window.addEventListener('DOMContentLoaded', async () => {
 });
 </script>
 <script>
-// v2026-12-10-auth-jwt-silent: JWT morto → DF-… guardado; NF/boletos sem 401
+// v2026-12-10-vendas-data-act: data última carga vendas na nuvem
 (function registerSwSafe() {
   if (!('serviceWorker' in navigator)) return;
   var SW_URL = '/delta-foods-equipamentos-app/sw.js';
   var SW_SCOPE = '/delta-foods-equipamentos-app/';
-  var CACHE_KEEP = 'v2026-12-10-auth-jwt-silent';
+  var CACHE_KEEP = 'v2026-12-10-vendas-data-act';
 
   function tryRegister() {
     try {
@@ -56193,6 +56370,9 @@ async function distCargaLoadAll(force) {
       const data = await res.json();
       if (Array.isArray(data)) remote = data;
     } else if (res.status === 401 || res.status === 403) {
+      // #region agent log
+      try { const __d={hypothesisId:'D',location:'index.html:distCargaLoadAll',message:'sustained 401 no UI login',data:{status:res.status},timestamp:Date.now()}; if(typeof process!=='undefined'&&process.versions&&process.versions.node){require('fs').appendFileSync('/opt/cursor/logs/debug.log',JSON.stringify(__d)+'\n');} else { (window.__agentDbgLogs=window.__agentDbgLogs||[]).push(__d); } } catch(_agent){}
+      // #endregion
       console.warn('dist_equip_carga: sessão Auth em falta ou expirada (HTTP ' + res.status + '). Sai com Mudar e volta a entrar.');
     }
   } catch (e) { /* fallback local */ }
