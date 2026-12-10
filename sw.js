@@ -1,6 +1,6 @@
-// Service Worker v2026-12-09-auth-pin-sempre — email+PIN para sempre neste PC
+// Service Worker v2026-12-10-auth-jwt-silent — JWT morto → DF-… guardado (NF/boletos)
 // Mantém-se registado (obrigatório para «Instalar aplicação» / PWA standalone).
-const CACHE = 'v2026-12-09-auth-pin-sempre';
+const CACHE = 'v2026-12-10-auth-jwt-silent';
 
 self.addEventListener('install', e => {
   self.skipWaiting();

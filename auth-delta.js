@@ -725,6 +725,20 @@
   }
 
   /**
+   * JWT morto + DF-… já gravado neste PC → password grant silencioso.
+   * Usado por ensureAuthAccessToken / NF / boletos sem pedir o código outra vez.
+   */
+  async function renovarSessaoComCodigoDispositivo(emailsMap) {
+    if (accessTokenAuth()) return { ok: true, email: emailAuthGuardado() };
+    var em = emailAuthGuardado();
+    var secret = lerCodigoAcessoDispositivo(em);
+    if (!em || !secret) {
+      return { ok: false, erro: 'Sem código DF-… guardado neste PC.' };
+    }
+    return entrarComSenhaAuth(em, secret, emailsMap);
+  }
+
+  /**
    * Headers REST/Storage.
    * apikey = anon (exigido pelo gateway); Authorization = JWT da sessão.
    * Sem JWT: Authorization fica anon só se allowAnon !== false (transição).
@@ -799,6 +813,7 @@
     verificarOtpEmailAuth: verificarOtpEmailAuth,
     consumirCallbackAuthUrl: consumirCallbackAuthUrl,
     refrescarSessaoAuth: refrescarSessaoAuth,
+    renovarSessaoComCodigoDispositivo: renovarSessaoComCodigoDispositivo,
     supaAuthHeaders: supaAuthHeaders,
     temJwtAuth: temJwtAuth,
     loginNomesDoDom: loginNomesDoDom,
