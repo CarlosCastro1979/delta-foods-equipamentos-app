@@ -91,4 +91,4 @@ const tok = await sandbox.ensureAuthAccessToken();
 assert.equal(tok, 'AT-SILENT');
 assert.equal(passwordGrant, 1);
 
-console.log('test-vendas-data-act: ok');
+console.log('test-auth-jwt-silent: ok');
