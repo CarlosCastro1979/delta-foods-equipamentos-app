@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- dfb-build: v2026-12-07-auth-pin-persiste Dia-a-dia email+PIN; DF-… só 1.ª vez neste PC -->
+<!-- dfb-build: v2026-12-09-auth-pin-sempre Email+PIN para sempre neste PC; DF-… só 1.ª vez -->
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
@@ -2218,7 +2218,7 @@ var _unused_placeholder = 1;
 <script src="comissao-rc-mapa.js"></script>
 <script src="comissao-rc.js?v=2026-12-02-lista-sap-tel-cpgt"></script>
 <script src="portal-rc.js?v=2026-12-02-lista-sap-tel-cpgt"></script>
-<script src="auth-delta.js?v=2026-12-07-pin-persiste"></script>
+<script src="auth-delta.js?v=2026-12-09-pin-sempre"></script>
 <script src="premios-equipa.js?v=2026-11-24-total-pagar"></script>
 <script src="vendas-volume-familias.js"></script>
 <script src="validades-stock.js"></script>
@@ -42366,8 +42366,8 @@ function loginActualizarModoEntrada(opts) {
   if (title) title.textContent = 'Entrar';
   if (desc) {
     desc.innerHTML = usarPin
-      ? 'Neste PC já entraste. Escreve o teu <b>PIN de 4 dígitos</b> (o código DF-… só na 1.ª vez).'
-      : '1.ª vez ou outro utilizador: email + <b>código de acesso</b>. Depois o dia-a-dia é só email + PIN.';
+      ? 'Neste PC o teu acesso é <b>email + PIN</b>. O código DF-… já não é preciso.'
+      : '1.ª vez neste PC (ou outro utilizador): email + <b>código de acesso</b>. Depois fica só email + PIN — para sempre neste browser.';
   }
   return usarPin;
 }
@@ -42519,16 +42519,36 @@ async function loginEntrarComPin() {
       return;
     }
     if (!tok) {
-      // PIN correcto mas JWT morto: pede DF-… sem limpar email/dispositivo
-      loginShowErro('PIN correcto. A sessão cloud pediu o código DF-… outra vez (só desta vez).');
-      const pinWrap = document.getElementById('login-pin-wrap');
-      const codWrap = document.getElementById('login-codigo-wrap');
-      if (pinWrap) pinWrap.style.display = 'none';
-      if (codWrap) codWrap.style.display = '';
-      setTimeout(() => {
-        try { document.getElementById('login-codigo-acesso')?.focus(); } catch (_) {}
-      }, 40);
-      return;
+      // PIN correcto: renova a sessão cloud com o DF-… guardado neste PC (silencioso).
+      const secret = (typeof lerCodigoAcessoDispositivo === 'function')
+        ? lerCodigoAcessoDispositivo(emailSess || em)
+        : '';
+      if (secret && typeof entrarComSenhaAuth === 'function') {
+        const r = await entrarComSenhaAuth(emailSess || em, secret, UTILIZADOR_EMAILS);
+        if (r && r.ok) {
+          tok = (typeof accessTokenAuth === 'function' && accessTokenAuth()) || 'ok';
+        } else {
+          loginShowErro('PIN correcto, mas o código guardado neste PC já não serve. Cola o DF-… uma vez para renovar (volta a ficar gravado).');
+          const pinWrap = document.getElementById('login-pin-wrap');
+          const codWrap = document.getElementById('login-codigo-wrap');
+          if (pinWrap) pinWrap.style.display = 'none';
+          if (codWrap) codWrap.style.display = '';
+          setTimeout(() => {
+            try { document.getElementById('login-codigo-acesso')?.focus(); } catch (_) {}
+          }, 40);
+          return;
+        }
+      } else {
+        loginShowErro('PIN correcto. Neste PC ainda falta gravar o DF-… uma vez — depois é só PIN.');
+        const pinWrap = document.getElementById('login-pin-wrap');
+        const codWrap = document.getElementById('login-codigo-wrap');
+        if (pinWrap) pinWrap.style.display = 'none';
+        if (codWrap) codWrap.style.display = '';
+        setTimeout(() => {
+          try { document.getElementById('login-codigo-acesso')?.focus(); } catch (_) {}
+        }, 40);
+        return;
+      }
     }
     const sel = document.getElementById('login-select');
     if (sel) sel.value = nome;
@@ -42567,6 +42587,10 @@ async function loginEntrarComCodigo() {
       return;
     }
     if (typeof marcarDispositivoAuth === 'function') marcarDispositivoAuth(r.email || email);
+    // Grava o DF-… neste PC: nos próximos arranques basta email + PIN.
+    if (typeof gravarCodigoAcessoDispositivo === 'function') {
+      gravarCodigoAcessoDispositivo(r.email || email, codigo);
+    }
     const sel = document.getElementById('login-select');
     if (sel) sel.value = nome;
     if (codEl) codEl.value = '';
@@ -42666,7 +42690,7 @@ function confirmarLoginComNome(nome, opts) {
   atualizarHomeCanais();
   if (typeof toast === 'function') {
     if (o.pinOk) toast('Olá, ' + n + '.');
-    else if (o.primeiroAcesso) toast('Olá, ' + n + '. Ao abrires um canal, cria o teu PIN (só 1.ª vez). Depois é só email + PIN.');
+    else if (o.primeiroAcesso) toast('Olá, ' + n + '. Ao abrires um canal, cria o teu PIN (só 1.ª vez). Neste PC fica email + PIN para sempre.');
     else toast('Olá, ' + n + '.');
   }
   if (typeof tentarAbrirComissaoRcDeepLink === 'function') tentarAbrirComissaoRcDeepLink();
@@ -52442,12 +52466,12 @@ window.addEventListener('DOMContentLoaded', async () => {
 });
 </script>
 <script>
-// v2026-12-07-auth-pin-persiste: email+PIN no dia-a-dia; DF-… só 1.ª vez
+// v2026-12-09-auth-pin-sempre: email+PIN para sempre; DF-… só 1.ª vez neste PC
 (function registerSwSafe() {
   if (!('serviceWorker' in navigator)) return;
   var SW_URL = '/delta-foods-equipamentos-app/sw.js';
   var SW_SCOPE = '/delta-foods-equipamentos-app/';
-  var CACHE_KEEP = 'v2026-12-07-auth-pin-persiste';
+  var CACHE_KEEP = 'v2026-12-09-auth-pin-sempre';
 
   function tryRegister() {
     try {
