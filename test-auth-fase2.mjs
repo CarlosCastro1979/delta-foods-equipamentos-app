@@ -27,11 +27,11 @@ assert.ok(/ordem/i.test(md) && md.includes('supabase-rls-fase2.sql'), 'doc ordem
 assert.ok(html.includes('sincronizarDadosPosAuth'), 'sync só pós-Auth');
 assert.ok(html.includes('dataApiHeaders'), 'helper headers JWT');
 assert.ok(
-  html.includes('nfe-pdf-abrir-ids') || html.includes('vendas-data-act') || html.includes('auth-rls') || html.includes('portal-rc-auth-rls') || html.includes('contratos-cache-algo') || html.includes('lista-sap-tel-cpgt'),
+  html.includes('nfe-pdf-sem-hang') || html.includes('vendas-data-act') || html.includes('auth-rls') || html.includes('portal-rc-auth-rls') || html.includes('contratos-cache-algo') || html.includes('lista-sap-tel-cpgt'),
   'cache bump html'
 );
 assert.ok(
-  sw.includes('nfe-pdf-abrir-ids') || sw.includes('vendas-data-act') || sw.includes('auth-rls') || sw.includes('portal-rc-auth-rls') || sw.includes('contratos-cache-algo') || sw.includes('lista-sap-tel-cpgt'),
+  sw.includes('nfe-pdf-sem-hang') || sw.includes('vendas-data-act') || sw.includes('auth-rls') || sw.includes('portal-rc-auth-rls') || sw.includes('contratos-cache-algo') || sw.includes('lista-sap-tel-cpgt'),
   'cache bump sw'
 );
 assert.ok(!html.includes('object/public/contratos'), 'sem URLs Storage públicas');

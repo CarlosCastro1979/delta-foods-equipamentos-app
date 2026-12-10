@@ -328,9 +328,9 @@ check('switchSubTab redirecciona Novo/Por Registar no Varejo via canalRegistosTa
 });
 
 check('Cache SW / dfb-build alinhados (dist-sem-equip-auto)', () => {
-  assert.ok(html.includes('v2026-12-10-nfe-pdf-abrir-ids'));
-  assert.ok(sw.includes('v2026-12-10-nfe-pdf-abrir-ids'));
-  assert.ok(/<!--\s*dfb-build:[^>]*nfe-pdf-abrir-ids[^>]*-->/.test(html.slice(0, 300)));
+  assert.ok(html.includes('v2026-12-10-nfe-pdf-sem-hang'));
+  assert.ok(sw.includes('v2026-12-10-nfe-pdf-sem-hang'));
+  assert.ok(/<!--\s*dfb-build:[^>]*nfe-pdf-sem-hang[^>]*-->/.test(html.slice(0, 300)));
 });
 
 if (process.exitCode) process.exit(process.exitCode);
