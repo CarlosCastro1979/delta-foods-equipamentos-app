@@ -1,6 +1,6 @@
-// Service Worker v2026-12-10-vendas-data-act — data última carga vendas na nuvem
+// Service Worker v2026-12-10-nfe-pdf-cs-fallback — PDF fallback byte-scan se cs vazio
 // Mantém-se registado (obrigatório para «Instalar aplicação» / PWA standalone).
-const CACHE = 'v2026-12-10-vendas-data-act';
+const CACHE = 'v2026-12-10-nfe-pdf-cs-fallback';
 
 self.addEventListener('install', e => {
   self.skipWaiting();
