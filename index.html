@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- dfb-build: v2026-12-10-nfe-pdf-abrir-ids PDF: procura por IDs reais dos blocos -->
+<!-- dfb-build: v2026-12-10-nfe-pdf-sem-hang PDF: sem hang na procura -->
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
@@ -18869,15 +18869,34 @@ async function nfeArquivarPdfsForaDaJanela(notas) {
   await nfeGravarIndicePdf(plano.manter, indice.ate);
 }
 
+/** Cache curto dos IDs — evitar 3× like na mesma abertura. */
+let _nfePdfIdsCache = null;
+let _nfePdfIdsCacheAt = 0;
+
+/** GET de procura: 400/406 = filtro não aplica, não abortar a abertura. */
+async function nfeFetchJsonPdfSoft(url) {
+  try {
+    return await nfeFetchJsonPdf(url);
+  } catch (e) {
+    if (e && (e.status === 400 || e.status === 406 || e.status === 404)) return [];
+    throw e;
+  }
+}
+
 /** IDs reais dos blocos na nuvem (não inventar 0..ate a partir de meta stale). */
 async function nfeListarIdsChunksPdf() {
+  const agora = Date.now();
+  if (_nfePdfIdsCache && (agora - _nfePdfIdsCacheAt) < 60000) return _nfePdfIdsCache.slice();
   const base = nfeListaUrlPdf();
   const prefix = nfePrefixPdfNuvem();
   if (!base) return [];
-  const idRes = await nfeFetchJsonPdf(base + '?id=like.' + prefix + '*&select=id');
-  return (idRes || []).map(r => r && r.id).filter(id => new RegExp('^' + prefix + '\\d+$').test(String(id || ''))).sort((a, b) => {
+  const idRes = await nfeFetchJsonPdfSoft(base + '?id=like.' + prefix + '*&select=id');
+  const ids = (idRes || []).map(r => r && r.id).filter(id => new RegExp('^' + prefix + '\\d+$').test(String(id || ''))).sort((a, b) => {
     return parseInt(String(a).slice(prefix.length), 10) - parseInt(String(b).slice(prefix.length), 10);
   });
+  _nfePdfIdsCache = ids;
+  _nfePdfIdsCacheAt = agora;
+  return ids.slice();
 }
 
 async function nfeLimiteChunksPdf() {
@@ -18897,9 +18916,22 @@ async function nfeLimiteChunksPdf() {
   return total > 0 ? total : 0;
 }
 
+/** Último recurso leve: a chave aparece no JSON do bloco (sem descarregar todos os PDF). */
+async function nfeProcurarChunkPorTexto(ch) {
+  const base = nfeListaUrlPdf();
+  const prefix = nfePrefixPdfNuvem();
+  const safe = String(ch || '').replace(/[^0-9A-Za-z]/g, '');
+  if (!base || !safe) return '';
+  const url = base + '?id=like.' + prefix + '*&select=id&limit=3&data%3A%3Atext=like.*' + safe + '*';
+  const rows = await nfeFetchJsonPdfSoft(url);
+  const id = rows && rows[0] && rows[0].id;
+  return id ? String(id) : '';
+}
+
 /**
  * Procura o bloco da chave com filtro cs. Usa IDs reais; se a listagem falhar,
- * cai no intervalo desde..ate. Tenta cs em array e em objecto (PostgREST/@>).
+ * cai no intervalo desde..ate. Tenta cs em array e em objecto (PostgREST/@>),
+ * depois like global e data::text — nunca descarrega todos os binários.
  */
 async function nfeProcurarChunkPdf(ch, desde, ate) {
   const base = nfeListaUrlPdf();
@@ -18923,22 +18955,37 @@ async function nfeProcurarChunkPdf(ch, desde, ate) {
       const batch = ids.slice(start, end);
       if (!batch.length) continue;
       const url = base + '?id=in.(' + batch.join(',') + ')&select=id&data-%3Epdfs=cs.' + filtro;
-      const rows = await nfeFetchJsonPdf(url);
+      const rows = await nfeFetchJsonPdfSoft(url);
       const id = rows && rows[0] && rows[0].id;
       if (id) return String(id);
     }
   }
-  return '';
+  // cs por lote falhou: um pedido global (só id) + texto no JSON.
+  for (let f = 0; f < filtros.length; f++) {
+    const url = base + '?id=like.' + prefix + '*&select=id&limit=1&data-%3Epdfs=cs.' + filtros[f];
+    const rows = await nfeFetchJsonPdfSoft(url);
+    const id = rows && rows[0] && rows[0].id;
+    if (id) return String(id);
+  }
+  return await nfeProcurarChunkPorTexto(ch);
 }
 
+/** Resolve o bloco sem varrer megabytes de PDF um a um (isso pendurava «A carregar…»). */
 async function nfeChunksPdfPorIndice(ch) {
   const base = nfeListaUrlPdf();
-  const ids = await nfeListarIdsChunksPdf();
-  for (let i = 0; i < ids.length; i++) {
-    const rows = await nfeFetchJsonPdf(base + '?id=eq.' + encodeURIComponent(ids[i]) + '&select=data');
-    if (nfeMapaTemBytes(nfeMapaDeRowsPdf(rows), ch)) return rows;
+  let id = '';
+  try { id = await nfeProcurarChunkPorTexto(ch); } catch (_) { id = ''; }
+  if (!id) {
+    const prefix = nfePrefixPdfNuvem();
+    const filtro = encodeURIComponent(JSON.stringify([{ chave: ch }]));
+    const rows = await nfeFetchJsonPdfSoft(
+      base + '?id=like.' + prefix + '*&select=id&limit=1&data-%3Epdfs=cs.' + filtro
+    );
+    id = rows && rows[0] && rows[0].id ? String(rows[0].id) : '';
   }
-  return [];
+  if (!id) return [];
+  const dataRows = await nfeFetchJsonPdf(base + '?id=eq.' + encodeURIComponent(id) + '&select=data');
+  return nfeMapaTemBytes(nfeMapaDeRowsPdf(dataRows), ch) ? (dataRows || []) : [];
 }
 
 async function nfePdfInlineDaCelula(ch) {
@@ -19338,35 +19385,66 @@ async function nfeAbrirPdf(chave) {
   const ch = String(chave || '').replace(/[^0-9A-Za-z]/g, '');
   // No Android o window.open depois do await é bloqueado. A janela abre já no toque.
   let popup = null;
+  let loadingTimer = null;
   if (nfeEhTelemovel() && typeof window !== 'undefined' && typeof window.open === 'function') {
     try { popup = window.open('about:blank', '_blank'); } catch (_) { popup = null; }
   }
+  const limparLoading = () => {
+    if (loadingTimer != null) {
+      try { clearTimeout(loadingTimer); } catch (_) {}
+      loadingTimer = null;
+    }
+  };
   try {
     let pack = _nfeWaCache.get(ch);
     if (!pack || !pack.file || !pack.file.size) {
-      // Feedback imediato: a procura por IDs/`cs`/bytes pode demorar sem isto.
-      if (typeof toast === 'function') toast('A carregar o PDF…');
+      // Só avisa se a procura demorar — evita toast preso em falhas rápidas.
+      if (typeof toast === 'function' && typeof setTimeout === 'function') {
+        loadingTimer = setTimeout(() => { toast('A carregar o PDF…'); }, 450);
+      }
       let pendente = _nfeWaPronto.get(ch);
       if (!pendente) pendente = nfeIniciarPacoteWhatsapp(ch);
-      pack = await pendente;
+      const comTempo = (typeof Promise !== 'undefined' && Promise.race)
+        ? Promise.race([
+          pendente,
+          new Promise((_, rej) => {
+            const t = setTimeout(() => {
+              const err = new Error('timeout PDF');
+              err.status = 408;
+              rej(err);
+            }, 45000);
+            if (pendente && typeof pendente.finally === 'function') {
+              pendente.finally(() => { try { clearTimeout(t); } catch (_) {} });
+            }
+          }),
+        ])
+        : pendente;
+      pack = await comTempo;
+      limparLoading();
       _nfeWaPronto.delete(ch);
     }
     const hit = pack && pack.hit;
     const file = pack && pack.file;
     if (!hit || !hit.ok || !file || !file.size) {
+      limparLoading();
       if (popup && popup.close) { try { popup.close(); } catch (_) {} }
       if (typeof toast === 'function') toast((hit && hit.msg) || 'Esta NF não tem PDF.', 'error');
       _nfeWaCache.delete(ch);
       return;
     }
+    limparLoading();
     const url = URL.createObjectURL(file);
     nfeAbrirBlobPdf(url, popup);
     setTimeout(() => { try { URL.revokeObjectURL(url); } catch (_) {} }, 120000);
   } catch (e) {
+    limparLoading();
     if (popup && popup.close) { try { popup.close(); } catch (_) {} }
     _nfeWaPronto.delete(ch);
     console.warn('nfe pdf', e);
-    if (typeof toast === 'function') toast('O PDF está gravado, mas este ecrã não conseguiu abri-lo. Tenta outra vez.', 'error');
+    const msg = (e && e.status === 408)
+      ? 'A procura do PDF demorou demais. Tenta outra vez.'
+      : 'O PDF está gravado, mas este ecrã não conseguiu abri-lo. Tenta outra vez.';
+    if (typeof toast === 'function') toast(msg, 'error');
   }
 }
 
@@ -52670,12 +52748,12 @@ window.addEventListener('DOMContentLoaded', async () => {
 });
 </script>
 <script>
-// v2026-12-10-nfe-pdf-abrir-ids: PDF procura por IDs reais dos blocos
+// v2026-12-10-nfe-pdf-sem-hang: PDF sem hang na procura
 (function registerSwSafe() {
   if (!('serviceWorker' in navigator)) return;
   var SW_URL = '/delta-foods-equipamentos-app/sw.js';
   var SW_SCOPE = '/delta-foods-equipamentos-app/';
-  var CACHE_KEEP = 'v2026-12-10-nfe-pdf-abrir-ids';
+  var CACHE_KEEP = 'v2026-12-10-nfe-pdf-sem-hang';
 
   function tryRegister() {
     try {

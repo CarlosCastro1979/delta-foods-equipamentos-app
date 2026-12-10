@@ -1,6 +1,6 @@
-// Service Worker v2026-12-10-nfe-pdf-abrir-ids — PDF procura por IDs reais dos blocos
+// Service Worker v2026-12-10-nfe-pdf-sem-hang — PDF sem hang na procura
 // Mantém-se registado (obrigatório para «Instalar aplicação» / PWA standalone).
-const CACHE = 'v2026-12-10-nfe-pdf-abrir-ids';
+const CACHE = 'v2026-12-10-nfe-pdf-sem-hang';
 
 self.addEventListener('install', e => {
   self.skipWaiting();
