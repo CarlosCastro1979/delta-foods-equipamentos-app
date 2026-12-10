@@ -1,6 +1,6 @@
-// Service Worker v2026-12-10-auth-jwt-silent — JWT morto → DF-… guardado (NF/boletos)
+// Service Worker v2026-12-10-vendas-data-act — data última carga vendas na nuvem
 // Mantém-se registado (obrigatório para «Instalar aplicação» / PWA standalone).
-const CACHE = 'v2026-12-10-auth-jwt-silent';
+const CACHE = 'v2026-12-10-vendas-data-act';
 
 self.addEventListener('install', e => {
   self.skipWaiting();
