@@ -1,6 +1,6 @@
-// Service Worker v2026-12-10-nfe-pdf-cs-fallback — PDF fallback byte-scan se cs vazio
+// Service Worker v2026-12-10-nfe-pdf-abrir-ids — PDF procura por IDs reais dos blocos
 // Mantém-se registado (obrigatório para «Instalar aplicação» / PWA standalone).
-const CACHE = 'v2026-12-10-nfe-pdf-cs-fallback';
+const CACHE = 'v2026-12-10-nfe-pdf-abrir-ids';
 
 self.addEventListener('install', e => {
   self.skipWaiting();

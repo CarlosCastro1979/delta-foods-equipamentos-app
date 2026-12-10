@@ -334,7 +334,7 @@ function testUiCarga() {
   assert(canal.includes('id="canal-nfe-host"'), 'as notas renderizam-se no menu do canal');
   assert(!canal.includes('type="file"'), 'o menu do canal não carrega o zip');
   assert(html.includes('nfeNotasDoCanal(_nfeNotas, canalId)'), 'o menu do canal usa o filtro por canal');
-  assert(html.includes('v2026-12-10-nfe-pdf-cs-fallback'), 'service worker referido no index');
+  assert(html.includes('v2026-12-10-nfe-pdf-abrir-ids'), 'service worker referido no index');
   assert(!html.includes('v2026-10-21-nfe-mes-quente'), 'service worker antigo já não está no index');
   assert(!html.includes('v2026-10-21-nfe-filtros-rapidos'), 'service worker antigo já não está no index');
   assert(!html.includes('v2026-10-21-contratos-autosave'), 'service worker antigo já não está no index');
@@ -346,7 +346,7 @@ function testUiCarga() {
   assert(!html.includes('v2026-10-02-nf-mesmo-vendedor'), 'service worker referido no index');
   assert(!html.includes('v2026-10-02-vendedor-atual'), 'service worker referido no index');
   assert(!html.includes('v2026-10-02-nfe-pdf'), 'service worker referido no index');
-  assert(sw.includes('v2026-12-10-nfe-pdf-cs-fallback'), 'service worker actualizado');
+  assert(sw.includes('v2026-12-10-nfe-pdf-abrir-ids'), 'service worker actualizado');
   assert(!sw.includes('v2026-10-21-nfe-mes-quente'), 'service worker antigo já não está no sw');
   assert(!sw.includes('v2026-10-21-nfe-filtros-rapidos'), 'service worker antigo já não está no sw');
   assert(!sw.includes('v2026-10-21-contratos-autosave'), 'service worker antigo já não está no sw');
@@ -1371,6 +1371,8 @@ function testCargaLeve() {
   const carregarFim = html.indexOf('\nasync function nfePdfResolvido(', carregarIni);
   const carregar = html.slice(carregarIni, carregarFim > carregarIni ? carregarFim : carregarIni + 4000);
   assert(carregar.includes('nfeChunksPdfPorIndice(ch)'), 'cs/índice vazio cai no fallback de bytes antes do toast');
+  assert(html.includes('async function nfeListarIdsChunksPdf(') && html.includes('nfeListarIdsChunksPdf'), 'procura usa IDs reais dos blocos');
+  assert(html.includes("JSON.stringify({ chave: ch })"), 'cs tenta também contenção em objecto');
   const vista = html.slice(html.indexOf('async function nfeMontarVista('), html.indexOf('async function nfeMontarVista(') + 400);
   const canal = html.slice(html.indexOf('async function nfeMontarCanal('), html.indexOf('async function nfeMontarCanal(') + 400);
   const dados = html.slice(html.indexOf('async function nfeAoAbrirDados('), html.indexOf('async function nfeAoAbrirDados(') + 400);
@@ -2271,7 +2273,8 @@ async function testPdfTabletNuvem() {
   const apiFalha = loadNfeUi([notaLeve()], '', 'nfe');
   await apiFalha.nfeAbrirPdf(chave);
   await apiFalha.nfePartilharWhatsapp(chave);
-  assert(toastsFalha.length >= 2 && toastsFalha.every(t => t.indexOf('Não consegui ler o PDF na nuvem') >= 0), 'se o bloco falha e a marca existe, não diz que o PDF não foi carregado, veio ' + toastsFalha.join('|'));
+  const errosFalha = toastsFalha.filter(t => t.indexOf('A carregar o PDF') < 0);
+  assert(errosFalha.length >= 2 && errosFalha.every(t => t.indexOf('Não consegui ler o PDF na nuvem') >= 0), 'se o bloco falha e a marca existe, não diz que o PDF não foi carregado, veio ' + toastsFalha.join('|'));
   assert(!toastsFalha.some(t => t.indexOf('Esta NF não tem PDF') >= 0), 'falha de leitura não usa a mensagem de NF sem PDF');
 
   global.fetch = async () => ({ ok: true, status: 200, json: async () => [] });
@@ -2335,7 +2338,7 @@ async function testPdfTabletNuvem() {
   const cobBlob = blobs.find(b => b && b.size > 0);
   assert(cobBlob && Buffer.from(await cobBlob.arrayBuffer()).equals(junto), 'PDF encontrado apesar do índice coberto vazio');
 
-  // PostgREST `cs` devolve [] mesmo com PDF no bloco — varrer bytes e abrir.
+  // PostgREST `cs` array devolve []; objecto cs ou bytes encontram o PDF.
   const fetchesCsVazio = [];
   blobs.length = 0;
   global._nfePdfChunks = 2;
@@ -2346,11 +2349,15 @@ async function testPdfTabletNuvem() {
     if (u.indexOf('nfe_pdfs_indice') >= 0) {
       return { ok: true, status: 200, json: async () => [{ data: { __format: 'nfe_pdfs_indice', ate: 1, chunks: {} } }] };
     }
-    if (u.indexOf('cs.') >= 0) {
-      return { ok: true, status: 200, json: async () => [] };
-    }
     if (u.indexOf('id=like.') >= 0 && u.indexOf('select=id') >= 0) {
       return { ok: true, status: 200, json: async () => [{ id: 'nfe_pdfs_0' }, { id: 'nfe_pdfs_1' }] };
+    }
+    // só o cs em array falha; o cs em objecto aponta o bloco certo
+    if (u.indexOf('cs.') >= 0 && u.indexOf('%7B%22chave%22') >= 0 && u.indexOf('%5B%7B%22chave%22') < 0) {
+      return { ok: true, status: 200, json: async () => [{ id: 'nfe_pdfs_1' }] };
+    }
+    if (u.indexOf('cs.') >= 0) {
+      return { ok: true, status: 200, json: async () => [] };
     }
     if (u.indexOf('id=eq.nfe_pdfs_0') >= 0 && u.indexOf('select=data') >= 0) {
       return { ok: true, status: 200, json: async () => [{ data: { __format: 'nfe_pdfs', pdfs: [] } }] };
@@ -2364,12 +2371,49 @@ async function testPdfTabletNuvem() {
   global.toast = (m) => { toastsCsVazio.push(String(m)); };
   const apiCsVazio = loadNfeUi([notaLeve()], '', 'nfe');
   await apiCsVazio.nfeAbrirPdf(chave);
+  assert(toastsCsVazio.some(t => t.indexOf('A carregar o PDF') >= 0), 'mostra feedback enquanto procura, veio ' + toastsCsVazio.join('|'));
   assert(!toastsCsVazio.some(t => /não tem o PDF na nuvem|não tem PDF|nao tem pdf/i.test(t)), 'cs vazio com bytes no bloco não mente «sem PDF», veio ' + toastsCsVazio.join('|'));
-  assert(fetchesCsVazio.some(u => u.indexOf('cs.') >= 0), 'tenta primeiro o filtro cs');
-  assert(fetchesCsVazio.some(u => u.indexOf('id=like.') >= 0 && u.indexOf('select=id') >= 0), 'fallback lista ids dos blocos');
-  assert(fetchesCsVazio.some(u => u.indexOf('id=eq.nfe_pdfs_1') >= 0 && u.indexOf('select=data') >= 0), 'fallback lê o bloco com o PDF');
+  assert(fetchesCsVazio.some(u => u.indexOf('id=like.') >= 0 && u.indexOf('select=id') >= 0), 'lista ids reais dos blocos');
+  assert(fetchesCsVazio.some(u => u.indexOf('id=eq.nfe_pdfs_1') >= 0 && u.indexOf('select=data') >= 0), 'lê o bloco com o PDF');
   const csBlob = blobs.find(b => b && b.size > 0);
-  assert(csBlob && Buffer.from(await csBlob.arrayBuffer()).equals(junto), 'abre o PDF apesar do cs vazio');
+  assert(csBlob && Buffer.from(await csBlob.arrayBuffer()).equals(junto), 'abre o PDF apesar do cs array vazio');
+
+  // Índice aponta bloco errado; IDs reais + cs objecto abrem o PDF sem descarregar tudo.
+  const fetchesStale = [];
+  blobs.length = 0;
+  global._nfePdfChunks = 1;
+  global._nfeIndicePdfMem = null;
+  global.fetch = async (url) => {
+    fetchesStale.push(String(url));
+    const u = String(url);
+    if (u.indexOf('nfe_pdfs_indice') >= 0) {
+      return { ok: true, status: 200, json: async () => [{ data: { __format: 'nfe_pdfs_indice', ate: 0, chunks: { [chave]: 0 } } }] };
+    }
+    if (u.indexOf('id=like.') >= 0 && u.indexOf('select=id') >= 0) {
+      return { ok: true, status: 200, json: async () => [{ id: 'nfe_pdfs_0' }, { id: 'nfe_pdfs_7' }] };
+    }
+    if (u.indexOf('id=eq.nfe_pdfs_0') >= 0 && u.indexOf('select=data') >= 0) {
+      return { ok: true, status: 200, json: async () => [{ data: { __format: 'nfe_pdfs', pdfs: [{ chave: 'OUTRA', b64: 'eA==' }] } }] };
+    }
+    if (u.indexOf('cs.') >= 0 && u.indexOf('nfe_pdfs_7') >= 0) {
+      return { ok: true, status: 200, json: async () => [{ id: 'nfe_pdfs_7' }] };
+    }
+    if (u.indexOf('id=eq.nfe_pdfs_7') >= 0 && u.indexOf('select=data') >= 0) {
+      return { ok: true, status: 200, json: async () => chunk };
+    }
+    if (u.indexOf('cs.') >= 0) return { ok: true, status: 200, json: async () => [] };
+    return { ok: true, status: 200, json: async () => [] };
+  };
+  const toastsStale = [];
+  global.toast = (m) => { toastsStale.push(String(m)); };
+  const apiStale = loadNfeUi([notaLeve()], '', 'nfe');
+  await apiStale.nfeAbrirPdf(chave);
+  assert(!toastsStale.some(t => /não tem o PDF na nuvem|não tem PDF|nao tem pdf/i.test(t)), 'índice stale ainda abre, veio ' + toastsStale.join('|'));
+  assert(fetchesStale.some(u => u.indexOf('id=eq.nfe_pdfs_0') >= 0), 'tenta o bloco do índice');
+  assert(fetchesStale.some(u => u.indexOf('nfe_pdfs_7') >= 0), 'depois encontra o bloco real 7');
+  assert(fetchesStale.some(u => u.indexOf('id=eq.nfe_pdfs_7') >= 0 && u.indexOf('select=data') >= 0), 'lê só o bloco 7 com dados');
+  const staleBlob = blobs.find(b => b && b.size > 0);
+  assert(staleBlob && Buffer.from(await staleBlob.arrayBuffer()).equals(junto), 'PDF do bloco 7 abre com índice stale');
 
   fetches.length = 0;
   global.fetch = async () => { fetches.push('falha-sem-marca'); throw new Error('offline'); };

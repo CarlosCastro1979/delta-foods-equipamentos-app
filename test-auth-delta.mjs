@@ -27,7 +27,7 @@ assert.ok(html.includes('nfeFetchJsonPdf'), 'fetch PDF');
 
 assert.ok(!html.includes('Enviar código</button>'), 'já não envia OTP por email no botão principal');
 assert.ok(html.includes('authBearerToken'), 'bearer dinâmico');
-assert.ok(sw.includes('v2026-12-10-nfe-pdf-cs-fallback') || sw.includes('vendas-data') || sw.includes('auth-jwt'), 'cache SW');
+assert.ok(sw.includes('v2026-12-10-nfe-pdf-abrir-ids') || sw.includes('vendas-data') || sw.includes('auth-jwt'), 'cache SW');
 assert.ok(html.includes('renovarSessaoComCodigoDispositivo'), 'ensureAuth usa DF-… guardado');
 assert.ok(typeof auth.renovarSessaoComCodigoDispositivo === 'function', 'API renovar sessão com secret');
 assert.ok(md.includes('código de acesso'), 'docs código manual');
