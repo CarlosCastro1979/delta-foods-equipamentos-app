@@ -304,9 +304,9 @@ check('scorecard email: só tabela, sem saudação', () => {
 });
 
 check('Cache SW / dfb-build alinhados (dist-sem-equip-auto)', () => {
-  assert.ok(html.includes('v2026-12-10-nfe-pdf-cs-fallback'));
-  assert.ok(sw.includes('v2026-12-10-nfe-pdf-cs-fallback'));
-  assert.ok(/<!--\s*dfb-build:[^>]*nfe-pdf-cs-fallback[^>]*-->/.test(html.slice(0, 400)));
+  assert.ok(html.includes('v2026-12-10-nfe-pdf-abrir-ids'));
+  assert.ok(sw.includes('v2026-12-10-nfe-pdf-abrir-ids'));
+  assert.ok(/<!--\s*dfb-build:[^>]*nfe-pdf-abrir-ids[^>]*-->/.test(html.slice(0, 400)));
 });
 
 if (!process.exitCode) console.log('\nTodos os testes Prémios Equipa passaram.');

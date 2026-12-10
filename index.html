@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- dfb-build: v2026-12-10-nfe-pdf-cs-fallback PDF: fallback byte-scan se cs vazio -->
+<!-- dfb-build: v2026-12-10-nfe-pdf-abrir-ids PDF: procura por IDs reais dos blocos -->
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
@@ -18869,51 +18869,71 @@ async function nfeArquivarPdfsForaDaJanela(notas) {
   await nfeGravarIndicePdf(plano.manter, indice.ate);
 }
 
-async function nfeLimiteChunksPdf() {
-  const anunciados = nfeChunksAnunciadosPdf();
-  if (anunciados > 0) return anunciados;
+/** IDs reais dos blocos na nuvem (não inventar 0..ate a partir de meta stale). */
+async function nfeListarIdsChunksPdf() {
   const base = nfeListaUrlPdf();
   const prefix = nfePrefixPdfNuvem();
-  if (!base) return 0;
+  if (!base) return [];
   const idRes = await nfeFetchJsonPdf(base + '?id=like.' + prefix + '*&select=id');
-  let max = -1;
-  (idRes || []).forEach(r => {
-    const id = r && r.id;
-    const m = String(id || '').match(new RegExp('^' + prefix + '(\\d+)$'));
-    if (m) max = Math.max(max, parseInt(m[1], 10));
+  return (idRes || []).map(r => r && r.id).filter(id => new RegExp('^' + prefix + '\\d+$').test(String(id || ''))).sort((a, b) => {
+    return parseInt(String(a).slice(prefix.length), 10) - parseInt(String(b).slice(prefix.length), 10);
   });
-  const total = max + 1;
+}
+
+async function nfeLimiteChunksPdf() {
+  const anunciados = nfeChunksAnunciadosPdf();
+  let max = -1;
+  try {
+    const ids = await nfeListarIdsChunksPdf();
+    const prefix = nfePrefixPdfNuvem();
+    (ids || []).forEach(id => {
+      const m = String(id || '').match(new RegExp('^' + prefix + '(\\d+)$'));
+      if (m) max = Math.max(max, parseInt(m[1], 10));
+    });
+  } catch (_) { /* fallback aos anunciados */ }
+  const real = max + 1;
+  const total = Math.max(anunciados, real > 0 ? real : 0);
   if (total > 0 && typeof _nfePdfChunks !== 'undefined') _nfePdfChunks = total;
   return total > 0 ? total : 0;
 }
 
+/**
+ * Procura o bloco da chave com filtro cs. Usa IDs reais; se a listagem falhar,
+ * cai no intervalo desde..ate. Tenta cs em array e em objecto (PostgREST/@>).
+ */
 async function nfeProcurarChunkPdf(ch, desde, ate) {
   const base = nfeListaUrlPdf();
   const prefix = nfePrefixPdfNuvem();
-  const filtro = encodeURIComponent(JSON.stringify([{ chave: ch }]));
+  const filtros = [
+    encodeURIComponent(JSON.stringify([{ chave: ch }])),
+    encodeURIComponent(JSON.stringify({ chave: ch })),
+  ];
+  let ids = [];
+  try { ids = await nfeListarIdsChunksPdf(); } catch (_) { ids = []; }
+  if (!ids.length) {
+    const inicio = Math.max(0, Number(desde) || 0);
+    const fim = Math.max(inicio, Number(ate) || 0);
+    for (let i = inicio; i < fim; i++) ids.push(prefix + i);
+  }
   const BATCH = 12;
-  const inicio = Math.max(0, Number(desde) || 0);
-  const fim = Math.max(inicio, Number(ate) || 0);
-  for (let end = fim; end > inicio; end -= BATCH) {
-    const start = Math.max(inicio, end - BATCH);
-    const ids = [];
-    for (let i = start; i < end; i++) ids.push(prefix + i);
-    if (!ids.length) continue;
-    const url = base + '?id=in.(' + ids.join(',') + ')&select=id&data-%3Epdfs=cs.' + filtro;
-    const rows = await nfeFetchJsonPdf(url);
-    const id = rows && rows[0] && rows[0].id;
-    if (id) return String(id);
+  for (let f = 0; f < filtros.length; f++) {
+    const filtro = filtros[f];
+    for (let end = ids.length; end > 0; end -= BATCH) {
+      const start = Math.max(0, end - BATCH);
+      const batch = ids.slice(start, end);
+      if (!batch.length) continue;
+      const url = base + '?id=in.(' + batch.join(',') + ')&select=id&data-%3Epdfs=cs.' + filtro;
+      const rows = await nfeFetchJsonPdf(url);
+      const id = rows && rows[0] && rows[0].id;
+      if (id) return String(id);
+    }
   }
   return '';
 }
 
 async function nfeChunksPdfPorIndice(ch) {
   const base = nfeListaUrlPdf();
-  const prefix = nfePrefixPdfNuvem();
-  const idRes = await nfeFetchJsonPdf(base + '?id=like.' + prefix + '*&select=id');
-  const ids = (idRes || []).map(r => r && r.id).filter(id => new RegExp('^' + prefix + '\\d+$').test(String(id || ''))).sort((a, b) => {
-    return parseInt(String(a).slice(prefix.length), 10) - parseInt(String(b).slice(prefix.length), 10);
-  });
+  const ids = await nfeListarIdsChunksPdf();
   for (let i = 0; i < ids.length; i++) {
     const rows = await nfeFetchJsonPdf(base + '?id=eq.' + encodeURIComponent(ids[i]) + '&select=data');
     if (nfeMapaTemBytes(nfeMapaDeRowsPdf(rows), ch)) return rows;
@@ -18948,14 +18968,20 @@ async function nfeCarregarPdfDaNuvem(ch) {
     try { indice = await nfeLerIndicePdfNuvem(); } catch (_) { indice = null; }
     if (indice && indice.map && Object.prototype.hasOwnProperty.call(indice.map, ch) && indice.map[ch] != null && indice.map[ch] !== '') {
       chunkId = nfePrefixPdfNuvem() + indice.map[ch];
+      rows = await nfeFetchJsonPdf(base + '?id=eq.' + encodeURIComponent(chunkId) + '&select=data');
+      // Índice stale: apontava para bloco sem esta chave — procura de novo.
+      if (!nfeMapaTemBytes(nfeMapaDeRowsPdf(rows), ch)) {
+        chunkId = '';
+        rows = null;
+      }
     }
     if (!chunkId) {
-      // Chave fora do mapa: varrer os blocos. Índice «coberto» sem a chave
-      // (desactualizado) saltava a busca e mentia «não tem PDF».
+      // IDs reais + cs (array e objecto). Meta `_nfePdfChunks` stale já não corta a busca.
       const total = await nfeLimiteChunksPdf();
-      if (total > 0) {
-        chunkId = await nfeProcurarChunkPdf(ch, 0, total);
-      } else {
+      chunkId = await nfeProcurarChunkPdf(ch, 0, total);
+      if (chunkId) {
+        rows = await nfeFetchJsonPdf(base + '?id=eq.' + encodeURIComponent(chunkId) + '&select=data');
+      } else if (total <= 0) {
         const filtro = encodeURIComponent(JSON.stringify([{ chave: ch }]));
         const url = base + '?id=like.' + nfePrefixPdfNuvem() + '*&select=data&data-%3Epdfs=cs.' + filtro;
         try {
@@ -18966,13 +18992,9 @@ async function nfeCarregarPdfDaNuvem(ch) {
         }
       }
     }
-    if (chunkId) {
-      rows = await nfeFetchJsonPdf(base + '?id=eq.' + encodeURIComponent(chunkId) + '&select=data');
-    }
     if (!rows) rows = [];
     let map = nfeMapaDeRowsPdf(rows);
-    // PostgREST `cs` / índice desactualizado podem devolver vazio mesmo com PDF
-    // nos blocos — varrer bytes antes de dizer «não tem o PDF na nuvem».
+    // cs/índice ainda vazios: último recurso — descarregar blocos até achar bytes.
     if (!nfeMapaTemBytes(map, ch)) {
       const scanned = await nfeChunksPdfPorIndice(ch);
       if (scanned && scanned.length) {
@@ -19322,6 +19344,8 @@ async function nfeAbrirPdf(chave) {
   try {
     let pack = _nfeWaCache.get(ch);
     if (!pack || !pack.file || !pack.file.size) {
+      // Feedback imediato: a procura por IDs/`cs`/bytes pode demorar sem isto.
+      if (typeof toast === 'function') toast('A carregar o PDF…');
       let pendente = _nfeWaPronto.get(ch);
       if (!pendente) pendente = nfeIniciarPacoteWhatsapp(ch);
       pack = await pendente;
@@ -52646,12 +52670,12 @@ window.addEventListener('DOMContentLoaded', async () => {
 });
 </script>
 <script>
-// v2026-12-10-nfe-pdf-cs-fallback: PDF fallback byte-scan se cs vazio
+// v2026-12-10-nfe-pdf-abrir-ids: PDF procura por IDs reais dos blocos
 (function registerSwSafe() {
   if (!('serviceWorker' in navigator)) return;
   var SW_URL = '/delta-foods-equipamentos-app/sw.js';
   var SW_SCOPE = '/delta-foods-equipamentos-app/';
-  var CACHE_KEEP = 'v2026-12-10-nfe-pdf-cs-fallback';
+  var CACHE_KEEP = 'v2026-12-10-nfe-pdf-abrir-ids';
 
   function tryRegister() {
     try {

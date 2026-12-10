@@ -10,7 +10,7 @@ import { createRequire } from 'node:module';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
-const CACHE = 'v2026-12-10-nfe-pdf-cs-fallback';
+const CACHE = 'v2026-12-10-nfe-pdf-abrir-ids';
 const CACHE_QS = '2026-12-02-lista-sap-tel-cpgt';
 
 const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
