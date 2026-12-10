@@ -334,7 +334,7 @@ function testUiCarga() {
   assert(canal.includes('id="canal-nfe-host"'), 'as notas renderizam-se no menu do canal');
   assert(!canal.includes('type="file"'), 'o menu do canal não carrega o zip');
   assert(html.includes('nfeNotasDoCanal(_nfeNotas, canalId)'), 'o menu do canal usa o filtro por canal');
-  assert(html.includes('v2026-12-10-nfe-pdf-sem-404'), 'service worker referido no index');
+  assert(html.includes('v2026-12-10-nfe-pdf-popup-pc'), 'service worker referido no index');
   assert(!html.includes('v2026-10-21-nfe-mes-quente'), 'service worker antigo já não está no index');
   assert(!html.includes('v2026-10-21-nfe-filtros-rapidos'), 'service worker antigo já não está no index');
   assert(!html.includes('v2026-10-21-contratos-autosave'), 'service worker antigo já não está no index');
@@ -346,7 +346,7 @@ function testUiCarga() {
   assert(!html.includes('v2026-10-02-nf-mesmo-vendedor'), 'service worker referido no index');
   assert(!html.includes('v2026-10-02-vendedor-atual'), 'service worker referido no index');
   assert(!html.includes('v2026-10-02-nfe-pdf'), 'service worker referido no index');
-  assert(sw.includes('v2026-12-10-nfe-pdf-sem-404'), 'service worker actualizado');
+  assert(sw.includes('v2026-12-10-nfe-pdf-popup-pc'), 'service worker actualizado');
   assert(!sw.includes('v2026-10-21-nfe-mes-quente'), 'service worker antigo já não está no sw');
   assert(!sw.includes('v2026-10-21-nfe-filtros-rapidos'), 'service worker antigo já não está no sw');
   assert(!sw.includes('v2026-10-21-contratos-autosave'), 'service worker antigo já não está no sw');
@@ -1375,6 +1375,10 @@ function testCargaLeve() {
   assert(html.includes('nfeChunksPdfRecentes') && html.includes('nfeFetchJsonPdfSoft'), 'fallback recente + soft 400');
   assert(!html.includes('data%3A%3Atext=like') && !html.includes('nfeProcurarChunkPorTexto'), 'sem data::text (404 no PostgREST)');
   assert(html.includes("JSON.stringify({ chave: ch })"), 'cs tenta também contenção em objecto');
+  assert(html.includes('function nfeAbrirJanelaPdfImediata('), 'PC/tablet abrem a janela no gesto do clique');
+  const abrirPdfFn = html.slice(html.indexOf('async function nfeAbrirPdf('), html.indexOf('async function nfeEntregarWhatsapp('));
+  assert(abrirPdfFn.includes('nfeAbrirJanelaPdfImediata()'), 'nfeAbrirPdf usa janela imediata');
+  assert(!/nfeEhTelemovel\(\)\s*&&/.test(abrirPdfFn), 'abrir PDF já não limita o popup ao telemóvel');
   const vista = html.slice(html.indexOf('async function nfeMontarVista('), html.indexOf('async function nfeMontarVista(') + 400);
   const canal = html.slice(html.indexOf('async function nfeMontarCanal('), html.indexOf('async function nfeMontarCanal(') + 400);
   const dados = html.slice(html.indexOf('async function nfeAoAbrirDados('), html.indexOf('async function nfeAoAbrirDados(') + 400);
@@ -2205,11 +2209,17 @@ async function testPdfTabletNuvem() {
     return 'blob:nfe-teste';
   };
   global.URL.revokeObjectURL = () => {};
-  function popup() {
+  function popup(sink) {
+    const dest = sink || abertos;
     const loc = {};
-    Object.defineProperty(loc, 'href', { set(v) { abertos.push(v); }, configurable: true });
-    loc.replace = (v) => { abertos.push(v); };
-    return { closed: false, location: loc, close() { abertos.push('close'); } };
+    Object.defineProperty(loc, 'href', { set(v) { dest.push(v); }, configurable: true });
+    loc.replace = (v) => { dest.push(v); };
+    return {
+      closed: false,
+      location: loc,
+      document: { write() {}, close() {} },
+      close() { dest.push('close'); },
+    };
   }
   global.window = { open(url) { abertos.push(url); return url === 'about:blank' ? popup() : {}; } };
   function porNavigator(nav) {
@@ -2227,9 +2237,52 @@ async function testPdfTabletNuvem() {
   const aberto = blobs.find(b => b && b.size > 0);
   assert(Buffer.from(await aberto.arrayBuffer()).equals(junto), 'o número abre o PDF junto que estava só no bloco');
 
+  // PC Windows: também abre about:blank no clique — senão o Chrome bloqueia depois do await.
+  const abertosPcPdf = [];
+  blobs.length = 0;
+  global.window = {
+    open(url) {
+      abertosPcPdf.push(url);
+      if (url === 'about:blank') return popup(abertosPcPdf);
+      abertosPcPdf.push('blocked-late-open');
+      return null;
+    },
+  };
+  global.fetch = async (url) => {
+    assert(abertosPcPdf.indexOf('about:blank') === 0, 'PC tem de abrir blank ANTES do fetch (gesto do clique)');
+    return { ok: true, status: 200, json: async () => chunk };
+  };
+  porNavigator({ userAgent: UA_DESKTOP, maxTouchPoints: 0, canShare() { return false; }, share() { return Promise.resolve(); } });
+  const toastsPcPdf = [];
+  global.toast = (m) => { toastsPcPdf.push(String(m)); };
+  const apiPcPdf = loadNfeUi([notaLeve()], '', 'nfe');
+  await apiPcPdf.nfeAbrirPdf(chave);
+  assert(abertosPcPdf[0] === 'about:blank', 'PC abre about:blank no clique, veio ' + abertosPcPdf.join('|'));
+  assert(abertosPcPdf.some(u => u === 'blob:nfe-teste'), 'PC navega a janela para o blob do PDF');
+  assert(!abertosPcPdf.includes('blocked-late-open'), 'PC não tenta window.open do blob depois do await');
+  assert(!toastsPcPdf.some(t => /não tem PDF|Não consegui ler|descarregado/i.test(t)), 'PC abre sem toast de falha, veio ' + toastsPcPdf.join('|'));
+  assert(blobs.some(b => b && b.size > 0), 'PC recebe PDF não vazio');
+
+  // PC com popup totalmente bloqueado → descarga + aviso (nunca «nada acontece»).
+  global._nfeAnchorClicks = [];
+  blobs.length = 0;
+  global.window = { open() { return null; } };
+  global.fetch = async () => ({ ok: true, status: 200, json: async () => chunk });
+  const toastsBlocked = [];
+  global.toast = (m) => { toastsBlocked.push(String(m)); };
+  const apiBlocked = loadNfeUi([notaLeve()], '', 'nfe');
+  await apiBlocked.nfeAbrirPdf(chave);
+  assert(toastsBlocked.some(t => /descarregado|Transferências/i.test(t)), 'popup bloqueado avisa descarga, veio ' + toastsBlocked.join('|'));
+  assert((global._nfeAnchorClicks || []).some(c => c && c.download), 'popup bloqueado dispara download do PDF, veio ' + JSON.stringify(global._nfeAnchorClicks || []));
+
   const partilhas = [];
   blobs.length = 0;
   fetches.length = 0;
+  global.fetch = async (url) => {
+    fetches.push(String(url));
+    return { ok: true, status: 200, json: async () => chunk };
+  };
+  global.window = { open(url) { abertos.push(url); return url === 'about:blank' ? popup() : {}; } };
   porNavigator({
     userAgent: UA_ANDROID,
     maxTouchPoints: 5,
