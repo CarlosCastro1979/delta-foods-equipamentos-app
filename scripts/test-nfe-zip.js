@@ -334,7 +334,7 @@ function testUiCarga() {
   assert(canal.includes('id="canal-nfe-host"'), 'as notas renderizam-se no menu do canal');
   assert(!canal.includes('type="file"'), 'o menu do canal não carrega o zip');
   assert(html.includes('nfeNotasDoCanal(_nfeNotas, canalId)'), 'o menu do canal usa o filtro por canal');
-  assert(html.includes('v2026-12-10-nfe-pdf-sem-hang'), 'service worker referido no index');
+  assert(html.includes('v2026-12-10-nfe-pdf-sem-404'), 'service worker referido no index');
   assert(!html.includes('v2026-10-21-nfe-mes-quente'), 'service worker antigo já não está no index');
   assert(!html.includes('v2026-10-21-nfe-filtros-rapidos'), 'service worker antigo já não está no index');
   assert(!html.includes('v2026-10-21-contratos-autosave'), 'service worker antigo já não está no index');
@@ -346,7 +346,7 @@ function testUiCarga() {
   assert(!html.includes('v2026-10-02-nf-mesmo-vendedor'), 'service worker referido no index');
   assert(!html.includes('v2026-10-02-vendedor-atual'), 'service worker referido no index');
   assert(!html.includes('v2026-10-02-nfe-pdf'), 'service worker referido no index');
-  assert(sw.includes('v2026-12-10-nfe-pdf-sem-hang'), 'service worker actualizado');
+  assert(sw.includes('v2026-12-10-nfe-pdf-sem-404'), 'service worker actualizado');
   assert(!sw.includes('v2026-10-21-nfe-mes-quente'), 'service worker antigo já não está no sw');
   assert(!sw.includes('v2026-10-21-nfe-filtros-rapidos'), 'service worker antigo já não está no sw');
   assert(!sw.includes('v2026-10-21-contratos-autosave'), 'service worker antigo já não está no sw');
@@ -1372,9 +1372,9 @@ function testCargaLeve() {
   const carregar = html.slice(carregarIni, carregarFim > carregarIni ? carregarFim : carregarIni + 4000);
   assert(carregar.includes('nfeChunksPdfPorIndice(ch)'), 'cs/índice vazio cai no fallback antes do toast');
   assert(html.includes('async function nfeListarIdsChunksPdf(') && html.includes('nfeListarIdsChunksPdf'), 'procura usa IDs reais dos blocos');
-  assert(html.includes('nfeProcurarChunkPorTexto') && html.includes('nfeFetchJsonPdfSoft'), 'procura leve por texto / soft 400');
+  assert(html.includes('nfeChunksPdfRecentes') && html.includes('nfeFetchJsonPdfSoft'), 'fallback recente + soft 400');
+  assert(!html.includes('data%3A%3Atext=like') && !html.includes('nfeProcurarChunkPorTexto'), 'sem data::text (404 no PostgREST)');
   assert(html.includes("JSON.stringify({ chave: ch })"), 'cs tenta também contenção em objecto');
-  assert(!/for \(let i = 0; i < ids\.length; i\+\+\) \{\s*const rows = await nfeFetchJsonPdf\(base \+ '\?id=eq\.'/.test(html), 'já não descarrega todos os blocos em sequência');
   const vista = html.slice(html.indexOf('async function nfeMontarVista('), html.indexOf('async function nfeMontarVista(') + 400);
   const canal = html.slice(html.indexOf('async function nfeMontarCanal('), html.indexOf('async function nfeMontarCanal(') + 400);
   const dados = html.slice(html.indexOf('async function nfeAoAbrirDados('), html.indexOf('async function nfeAoAbrirDados(') + 400);
@@ -2379,19 +2379,16 @@ async function testPdfTabletNuvem() {
   const csBlob = blobs.find(b => b && b.size > 0);
   assert(csBlob && Buffer.from(await csBlob.arrayBuffer()).equals(junto), 'abre o PDF apesar do cs array vazio');
 
-  // Ambos os cs falham: data::text encontra o id — sem descarregar nfe_pdfs_0 + _1 em série.
-  const fetchesTexto = [];
+  // Ambos os cs falham: lê só blocos recentes (mais novos primeiro), sem data::text.
+  const fetchesRec = [];
   blobs.length = 0;
   global._nfePdfChunks = 2;
   global._nfeIndicePdfMem = null;
   global.fetch = async (url) => {
-    fetchesTexto.push(String(url));
+    fetchesRec.push(String(url));
     const u = String(url);
     if (u.indexOf('nfe_pdfs_indice') >= 0) {
       return { ok: true, status: 200, json: async () => [{ data: { __format: 'nfe_pdfs_indice', ate: 1, chunks: {} } }] };
-    }
-    if (u.indexOf('data%3A%3Atext=like.') >= 0) {
-      return { ok: true, status: 200, json: async () => [{ id: 'nfe_pdfs_1' }] };
     }
     if (u.indexOf('cs.') >= 0) return { ok: true, status: 200, json: async () => [] };
     if (u.indexOf('id=like.') >= 0 && u.indexOf('select=id') >= 0) {
@@ -2400,17 +2397,20 @@ async function testPdfTabletNuvem() {
     if (u.indexOf('id=eq.nfe_pdfs_1') >= 0 && u.indexOf('select=data') >= 0) {
       return { ok: true, status: 200, json: async () => chunk };
     }
+    if (u.indexOf('id=eq.nfe_pdfs_0') >= 0 && u.indexOf('select=data') >= 0) {
+      return { ok: true, status: 200, json: async () => [{ data: { __format: 'nfe_pdfs', pdfs: [] } }] };
+    }
     return { ok: true, status: 200, json: async () => [] };
   };
-  const toastsTexto = [];
-  global.toast = (m) => { toastsTexto.push(String(m)); };
-  const apiTexto = loadNfeUi([notaLeve()], '', 'nfe');
-  await apiTexto.nfeAbrirPdf(chave);
-  assert(!toastsTexto.some(t => /não tem o PDF|nao tem pdf/i.test(t)), 'texto encontra o PDF, veio ' + toastsTexto.join('|'));
-  assert(fetchesTexto.some(u => u.indexOf('data%3A%3Atext=like.') >= 0), 'usa data::text quando cs falha');
-  assert(!fetchesTexto.some(u => u.indexOf('id=eq.nfe_pdfs_0') >= 0 && u.indexOf('select=data') >= 0), 'não descarrega o bloco 0 à toa');
-  const textoBlob = blobs.find(b => b && b.size > 0);
-  assert(textoBlob && Buffer.from(await textoBlob.arrayBuffer()).equals(junto), 'abre via procura por texto');
+  const toastsRec = [];
+  global.toast = (m) => { toastsRec.push(String(m)); };
+  const apiRec = loadNfeUi([notaLeve()], '', 'nfe');
+  await apiRec.nfeAbrirPdf(chave);
+  assert(!toastsRec.some(t => /não tem o PDF|nao tem pdf|Não consegui ler/i.test(t)), 'blocos recentes abrem o PDF, veio ' + toastsRec.join('|'));
+  assert(!fetchesRec.some(u => u.indexOf('data%3A%3Atext') >= 0 || u.indexOf('data::text') >= 0), 'não usa data::text');
+  assert(fetchesRec.some(u => u.indexOf('id=eq.nfe_pdfs_1') >= 0 && u.indexOf('select=data') >= 0), 'tenta o bloco mais recente');
+  const recBlob = blobs.find(b => b && b.size > 0);
+  assert(recBlob && Buffer.from(await recBlob.arrayBuffer()).equals(junto), 'abre via blocos recentes');
 
   // Índice aponta bloco errado; IDs reais + cs objecto abrem o PDF sem descarregar tudo.
   const fetchesStale = [];

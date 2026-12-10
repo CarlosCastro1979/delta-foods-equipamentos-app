@@ -16,8 +16,8 @@ assert.ok(html.includes('guardarUltimaVendasCarga'));
 assert.ok(html.includes('carregarUltimaVendasCargaRemoto'));
 assert.ok(html.includes('carregarIsoVendasQuadroRemoto'));
 assert.ok(html.includes('async function renderUltimaVendasCarga'));
-assert.ok(html.includes('v2026-12-10-nfe-pdf-sem-hang'));
-assert.ok(sw.includes('v2026-12-10-nfe-pdf-sem-hang'));
+assert.ok(html.includes('v2026-12-10-nfe-pdf-sem-404'));
+assert.ok(sw.includes('v2026-12-10-nfe-pdf-sem-404'));
 assert.ok(html.includes('vem da nuvem'));
 
 function extractFn(src, name) {
