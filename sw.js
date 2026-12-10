@@ -1,6 +1,6 @@
-// Service Worker v2026-12-10-nfe-pdf-sem-hang — PDF sem hang na procura
+// Service Worker v2026-12-10-nfe-pdf-sem-404 — PDF sem data::text 404
 // Mantém-se registado (obrigatório para «Instalar aplicação» / PWA standalone).
-const CACHE = 'v2026-12-10-nfe-pdf-sem-hang';
+const CACHE = 'v2026-12-10-nfe-pdf-sem-404';
 
 self.addEventListener('install', e => {
   self.skipWaiting();

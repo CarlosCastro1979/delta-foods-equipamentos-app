@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- dfb-build: v2026-12-10-nfe-pdf-sem-hang PDF: sem hang na procura -->
+<!-- dfb-build: v2026-12-10-nfe-pdf-sem-404 PDF: sem data::text 404 -->
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
@@ -18916,22 +18916,30 @@ async function nfeLimiteChunksPdf() {
   return total > 0 ? total : 0;
 }
 
-/** Último recurso leve: a chave aparece no JSON do bloco (sem descarregar todos os PDF). */
-async function nfeProcurarChunkPorTexto(ch) {
+/**
+ * Último recurso: ler só os N blocos mais recentes (NF novas estão no fim).
+ * Nunca usa data::text=like — no PostgREST/jsonb isso dá 404 e enche a consola.
+ * Nunca varre todos os blocos (pendurava «A carregar…»).
+ */
+async function nfeChunksPdfRecentes(ch, maxBlocos) {
   const base = nfeListaUrlPdf();
-  const prefix = nfePrefixPdfNuvem();
-  const safe = String(ch || '').replace(/[^0-9A-Za-z]/g, '');
-  if (!base || !safe) return '';
-  const url = base + '?id=like.' + prefix + '*&select=id&limit=3&data%3A%3Atext=like.*' + safe + '*';
-  const rows = await nfeFetchJsonPdfSoft(url);
-  const id = rows && rows[0] && rows[0].id;
-  return id ? String(id) : '';
+  if (!base || !ch) return [];
+  let ids = [];
+  try { ids = await nfeListarIdsChunksPdf(); } catch (_) { ids = []; }
+  if (!ids.length) return [];
+  const lim = Math.min(Math.max(1, Number(maxBlocos) || 12), ids.length);
+  const ordem = ids.slice().reverse();
+  for (let i = 0; i < lim; i++) {
+    const rows = await nfeFetchJsonPdf(base + '?id=eq.' + encodeURIComponent(ordem[i]) + '&select=data');
+    if (nfeMapaTemBytes(nfeMapaDeRowsPdf(rows), ch)) return rows || [];
+  }
+  return [];
 }
 
 /**
  * Procura o bloco da chave com filtro cs. Usa IDs reais; se a listagem falhar,
  * cai no intervalo desde..ate. Tenta cs em array e em objecto (PostgREST/@>),
- * depois like global e data::text — nunca descarrega todos os binários.
+ * depois like global — sem data::text (404) e sem varrer todos os binários.
  */
 async function nfeProcurarChunkPdf(ch, desde, ate) {
   const base = nfeListaUrlPdf();
@@ -18960,32 +18968,18 @@ async function nfeProcurarChunkPdf(ch, desde, ate) {
       if (id) return String(id);
     }
   }
-  // cs por lote falhou: um pedido global (só id) + texto no JSON.
   for (let f = 0; f < filtros.length; f++) {
     const url = base + '?id=like.' + prefix + '*&select=id&limit=1&data-%3Epdfs=cs.' + filtros[f];
     const rows = await nfeFetchJsonPdfSoft(url);
     const id = rows && rows[0] && rows[0].id;
     if (id) return String(id);
   }
-  return await nfeProcurarChunkPorTexto(ch);
+  return '';
 }
 
-/** Resolve o bloco sem varrer megabytes de PDF um a um (isso pendurava «A carregar…»). */
+/** Fallback quando cs falha: só blocos recentes (ver nfeChunksPdfRecentes). */
 async function nfeChunksPdfPorIndice(ch) {
-  const base = nfeListaUrlPdf();
-  let id = '';
-  try { id = await nfeProcurarChunkPorTexto(ch); } catch (_) { id = ''; }
-  if (!id) {
-    const prefix = nfePrefixPdfNuvem();
-    const filtro = encodeURIComponent(JSON.stringify([{ chave: ch }]));
-    const rows = await nfeFetchJsonPdfSoft(
-      base + '?id=like.' + prefix + '*&select=id&limit=1&data-%3Epdfs=cs.' + filtro
-    );
-    id = rows && rows[0] && rows[0].id ? String(rows[0].id) : '';
-  }
-  if (!id) return [];
-  const dataRows = await nfeFetchJsonPdf(base + '?id=eq.' + encodeURIComponent(id) + '&select=data');
-  return nfeMapaTemBytes(nfeMapaDeRowsPdf(dataRows), ch) ? (dataRows || []) : [];
+  return nfeChunksPdfRecentes(ch, 12);
 }
 
 async function nfePdfInlineDaCelula(ch) {
@@ -52748,12 +52742,12 @@ window.addEventListener('DOMContentLoaded', async () => {
 });
 </script>
 <script>
-// v2026-12-10-nfe-pdf-sem-hang: PDF sem hang na procura
+// v2026-12-10-nfe-pdf-sem-404: PDF sem data::text 404
 (function registerSwSafe() {
   if (!('serviceWorker' in navigator)) return;
   var SW_URL = '/delta-foods-equipamentos-app/sw.js';
   var SW_SCOPE = '/delta-foods-equipamentos-app/';
-  var CACHE_KEEP = 'v2026-12-10-nfe-pdf-sem-hang';
+  var CACHE_KEEP = 'v2026-12-10-nfe-pdf-sem-404';
 
   function tryRegister() {
     try {
