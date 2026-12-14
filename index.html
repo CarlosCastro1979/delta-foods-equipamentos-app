@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- dfb-build: v2026-12-10-nfe-pdf-sem-404 PDF: sem data::text 404 -->
+<!-- dfb-build: v2026-12-10-nfe-pdf-popup-pc PDF: popup no clique no PC -->
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
@@ -19348,12 +19348,15 @@ function nfeErroSemFicheiro(err) {
   return !!(err && (err.name === 'TypeError' || err.name === 'DataError' || err.name === 'NotSupportedError'));
 }
 
+/** Devolve true se a janela/aba do PDF ficou utilizável. */
 function nfeAbrirBlobPdf(url, popup) {
-  if (popup && !popup.closed && popup.location) {
+  if (popup && !popup.closed) {
     try {
-      if (typeof popup.location.replace === 'function') popup.location.replace(url);
-      else popup.location.href = url;
-      return true;
+      if (popup.location) {
+        if (typeof popup.location.replace === 'function') popup.location.replace(url);
+        else popup.location.href = url;
+        return true;
+      }
     } catch (_) {}
   }
   let aberto = false;
@@ -19371,18 +19374,36 @@ function nfeAbrirBlobPdf(url, popup) {
     if (document.body) document.body.appendChild(a);
     a.click();
     if (a.remove) a.remove();
+    // target=_blank depois do await também pode ser bloqueado — o caller faz download.
+    return false;
   }
-  return true;
+  return !!aberto;
+}
+
+/** Janela no gesto do clique (PC e tablet). Depois do await o Chrome bloqueia popups. */
+function nfeAbrirJanelaPdfImediata() {
+  if (typeof window === 'undefined' || typeof window.open !== 'function') return null;
+  let popup = null;
+  try { popup = window.open('about:blank', '_blank'); } catch (_) { popup = null; }
+  if (popup) {
+    try {
+      if (popup.document && typeof popup.document.write === 'function') {
+        popup.document.write(
+          '<!DOCTYPE html><html><head><meta charset="utf-8"><title>A carregar PDF…</title></head>'
+          + '<body style="font-family:system-ui,sans-serif;padding:24px;color:#334155">A carregar o PDF…</body></html>'
+        );
+        if (typeof popup.document.close === 'function') popup.document.close();
+      }
+    } catch (_) {}
+  }
+  return popup;
 }
 
 async function nfeAbrirPdf(chave) {
   const ch = String(chave || '').replace(/[^0-9A-Za-z]/g, '');
-  // No Android o window.open depois do await é bloqueado. A janela abre já no toque.
-  let popup = null;
+  // PC Windows + tablet: abrir já no clique. window.open depois do await = bloqueado.
+  let popup = nfeAbrirJanelaPdfImediata();
   let loadingTimer = null;
-  if (nfeEhTelemovel() && typeof window !== 'undefined' && typeof window.open === 'function') {
-    try { popup = window.open('about:blank', '_blank'); } catch (_) { popup = null; }
-  }
   const limparLoading = () => {
     if (loadingTimer != null) {
       try { clearTimeout(loadingTimer); } catch (_) {}
@@ -19392,7 +19413,6 @@ async function nfeAbrirPdf(chave) {
   try {
     let pack = _nfeWaCache.get(ch);
     if (!pack || !pack.file || !pack.file.size) {
-      // Só avisa se a procura demorar — evita toast preso em falhas rápidas.
       if (typeof toast === 'function' && typeof setTimeout === 'function') {
         loadingTimer = setTimeout(() => { toast('A carregar o PDF…'); }, 450);
       }
@@ -19428,7 +19448,14 @@ async function nfeAbrirPdf(chave) {
     }
     limparLoading();
     const url = URL.createObjectURL(file);
-    nfeAbrirBlobPdf(url, popup);
+    const aberto = nfeAbrirBlobPdf(url, popup);
+    if (!aberto) {
+      // Popup bloqueado: descarregar para o utilizador não ficar sem nada.
+      try { nfeDescarregarPdf(file); } catch (_) {}
+      if (typeof toast === 'function') {
+        toast('PDF descarregado. Abre o ficheiro nas Transferências.', 'warn');
+      }
+    }
     setTimeout(() => { try { URL.revokeObjectURL(url); } catch (_) {} }, 120000);
   } catch (e) {
     limparLoading();
@@ -52742,12 +52769,12 @@ window.addEventListener('DOMContentLoaded', async () => {
 });
 </script>
 <script>
-// v2026-12-10-nfe-pdf-sem-404: PDF sem data::text 404
+// v2026-12-10-nfe-pdf-popup-pc: PDF popup no clique no PC
 (function registerSwSafe() {
   if (!('serviceWorker' in navigator)) return;
   var SW_URL = '/delta-foods-equipamentos-app/sw.js';
   var SW_SCOPE = '/delta-foods-equipamentos-app/';
-  var CACHE_KEEP = 'v2026-12-10-nfe-pdf-sem-404';
+  var CACHE_KEEP = 'v2026-12-10-nfe-pdf-popup-pc';
 
   function tryRegister() {
     try {

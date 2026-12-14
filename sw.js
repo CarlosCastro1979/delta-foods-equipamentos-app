@@ -1,6 +1,6 @@
-// Service Worker v2026-12-10-nfe-pdf-sem-404 — PDF sem data::text 404
+// Service Worker v2026-12-10-nfe-pdf-popup-pc — PDF popup no clique no PC
 // Mantém-se registado (obrigatório para «Instalar aplicação» / PWA standalone).
-const CACHE = 'v2026-12-10-nfe-pdf-sem-404';
+const CACHE = 'v2026-12-10-nfe-pdf-popup-pc';
 
 self.addEventListener('install', e => {
   self.skipWaiting();
