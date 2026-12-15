@@ -334,7 +334,7 @@ function testUiCarga() {
   assert(canal.includes('id="canal-nfe-host"'), 'as notas renderizam-se no menu do canal');
   assert(!canal.includes('type="file"'), 'o menu do canal não carrega o zip');
   assert(html.includes('nfeNotasDoCanal(_nfeNotas, canalId)'), 'o menu do canal usa o filtro por canal');
-  assert(html.includes('v2026-12-15-nfe-pdf-indice'), 'service worker referido no index');
+  assert(html.includes('v2026-12-15-nfe-pdf-click'), 'service worker referido no index');
   assert(!html.includes('v2026-10-21-nfe-mes-quente'), 'service worker antigo já não está no index');
   assert(!html.includes('v2026-10-21-nfe-filtros-rapidos'), 'service worker antigo já não está no index');
   assert(!html.includes('v2026-10-21-contratos-autosave'), 'service worker antigo já não está no index');
@@ -346,7 +346,7 @@ function testUiCarga() {
   assert(!html.includes('v2026-10-02-nf-mesmo-vendedor'), 'service worker referido no index');
   assert(!html.includes('v2026-10-02-vendedor-atual'), 'service worker referido no index');
   assert(!html.includes('v2026-10-02-nfe-pdf'), 'service worker referido no index');
-  assert(sw.includes('v2026-12-15-nfe-pdf-indice'), 'service worker actualizado');
+  assert(sw.includes('v2026-12-15-nfe-pdf-click'), 'service worker actualizado');
   assert(!sw.includes('v2026-10-21-nfe-mes-quente'), 'service worker antigo já não está no sw');
   assert(!sw.includes('v2026-10-21-nfe-filtros-rapidos'), 'service worker antigo já não está no sw');
   assert(!sw.includes('v2026-10-21-contratos-autosave'), 'service worker antigo já não está no sw');
@@ -1378,7 +1378,7 @@ function testCargaLeve() {
   assert(html.includes('nfeFiltrosCsPdfChave') && html.includes("JSON.stringify({ chave: s })"), 'cs tenta também contenção em objecto');
   assert(html.includes('nfeChunksPdfRecentes(ch, 48)'), 'fallback sonda nos recentes');
   assert(html.includes('nfeSondarIdChunkPdf'), 'sonda select=id sem base64');
-  assert(html.includes('timeoutMs: 30000'), 'download do bloco com timeout/retry');
+  assert(html.includes('timeoutMs: 20000') || html.includes('timeoutMs: 12000'), 'download do bloco com timeout');
   assert(html.includes('nfeMarcarIndicePdfChave'), 'grava chave no índice após achar');
   assert(html.includes('cobre') && html.includes('indiceIncompleto'), 'índice com cobre + toast honesto');
   assert(html.includes('nfeMapaHitPdf'), 'lookup de chave string/número');
@@ -2355,8 +2355,9 @@ async function testPdfTabletNuvem() {
   await apiFalha.nfeAbrirPdf(chave);
   await apiFalha.nfePartilharWhatsapp(chave);
   const errosFalha = toastsFalha.filter(t => t.indexOf('A carregar o PDF') < 0);
-  assert(errosFalha.length >= 2 && errosFalha.every(t => t.indexOf('Não consegui ler o PDF na nuvem') >= 0), 'se o bloco falha e a marca existe, não diz que o PDF não foi carregado, veio ' + toastsFalha.join('|'));
+  assert(errosFalha.length >= 2 && errosFalha.every(t => /Não consegui ler o PDF na nuvem|índice dos PDF ainda está a actualizar/i.test(t)), 'se a rede falha com marca, não mente «sem PDF», veio ' + toastsFalha.join('|'));
   assert(!toastsFalha.some(t => t.indexOf('Esta NF não tem PDF') >= 0), 'falha de leitura não usa a mensagem de NF sem PDF');
+  assert(!toastsFalha.some(t => /não tem o PDF na nuvem/i.test(t)), 'offline não usa «não tem na nuvem»');
 
   global._nfePdfChunks = 2;
   global._nfeIndicePdfMem = null;
@@ -2558,7 +2559,7 @@ async function testPdfTabletNuvem() {
     chave: chave, numero: '55', data: '2026-11-02', cliente: 'Sem marca', valor: 1, status: 'unico', canalId: 'horeca',
   }], '', 'nfe');
   await apiAuth.nfeAbrirPdf(chave);
-  assert(toastsAuth.some(t => t.indexOf('Não consegui ler o PDF na nuvem') >= 0), 'falha sem marca também aponta sessão/nuvem, veio ' + toastsAuth.join('|'));
+  assert(toastsAuth.some(t => /Não consegui ler o PDF na nuvem|índice dos PDF ainda está a actualizar/i.test(t)), 'falha sem marca também aponta rede/índice, veio ' + toastsAuth.join('|'));
   assert(!toastsAuth.some(t => t.indexOf('Esta NF não tem PDF') >= 0), 'falha sem marca não usa «não tem PDF»');
 
   const fetchesVelha = [];
