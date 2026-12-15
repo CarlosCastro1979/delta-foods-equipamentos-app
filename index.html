@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- dfb-build: v2026-12-15-nfe-pdf-honest PDF: sem toast mentiroso + scan rápido -->
+<!-- dfb-build: v2026-12-15-nfe-pdf-espera PDF: espera índice e abre neste clique -->
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
@@ -18880,21 +18880,40 @@ async function nfeMapaChavesDosChunks(desde, ateExclusive) {
   const ini = Math.max(0, Number(desde) || 0);
   const fim = Math.max(ini, Number(ateExclusive) || 0);
   if (!base || fim <= ini) return map;
-  const BATCH = 12;
+  try {
+    if (typeof ensureAuthAccessToken === 'function') await ensureAuthAccessToken();
+  } catch (_) {}
+  const BATCH = 6;
+  const CONC = 4;
   const reId = new RegExp('^' + prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(\\d+)$');
+  const faixas = [];
   for (let start = ini; start < fim; start += BATCH) {
-    const end = Math.min(fim, start + BATCH);
-    const ids = [];
-    for (let i = start; i < end; i++) ids.push(prefix + i);
-    const rows = await nfeFetchJsonPdf(base + '?id=in.(' + ids.join(',') + ')&select=id,data');
-    (rows || []).forEach(r => {
-      const m = String((r && r.id) || '').match(reId);
-      if (!m) return;
-      const idx = parseInt(m[1], 10);
-      const data = r && r.data;
-      const pdfs = data && Array.isArray(data.pdfs) ? data.pdfs : [];
-      pdfs.forEach(p => {
-        if (p && p.chave) map[String(p.chave)] = idx;
+    faixas.push([start, Math.min(fim, start + BATCH)]);
+  }
+  for (let i = 0; i < faixas.length; i += CONC) {
+    const slice = faixas.slice(i, i + CONC);
+    const packs = await Promise.all(slice.map(async (par) => {
+      const ids = [];
+      for (let j = par[0]; j < par[1]; j++) ids.push(prefix + j);
+      try {
+        return await nfeFetchJsonPdf(
+          base + '?id=in.(' + ids.join(',') + ')&select=id,data',
+          { timeoutMs: 20000, retry: true, skipAuthEnsure: true }
+        );
+      } catch (_) {
+        return [];
+      }
+    }));
+    packs.forEach((rows) => {
+      (rows || []).forEach((r) => {
+        const m = String((r && r.id) || '').match(reId);
+        if (!m) return;
+        const idx = parseInt(m[1], 10);
+        const data = r && r.data;
+        const pdfs = data && Array.isArray(data.pdfs) ? data.pdfs : [];
+        pdfs.forEach((p) => {
+          if (p && p.chave) map[String(p.chave)] = idx;
+        });
       });
     });
   }
@@ -18924,7 +18943,9 @@ async function nfeIndicePdfCompletoParaGravar(base, chunksNovos, totalChunks) {
 let _nfeRepararIndicePromise = null;
 
 /** Reconstrói o índice se `cobre` < total de blocos (legado sem cobre → reparar). */
-async function nfeRepararIndicePdfSeIncompleto() {
+async function nfeRepararIndicePdfSeIncompleto(opts) {
+  opts = opts || {};
+  const force = !!opts.force;
   if (_nfeRepararIndicePromise) return _nfeRepararIndicePromise;
   _nfeRepararIndicePromise = (async () => {
     let total = 0;
@@ -18934,8 +18955,8 @@ async function nfeRepararIndicePdfSeIncompleto() {
     try { indice = await nfeLerIndicePdfNuvem({ fresco: true }); } catch (_) { indice = null; }
     const cobre = indice && Number.isFinite(Number(indice.cobre)) ? Number(indice.cobre) : 0;
     const nMap = indice && indice.map ? Object.keys(indice.map).length : 0;
-    if (cobre >= total && nMap > 0) return indice;
-    const desde = Math.max(0, Math.min(cobre, total));
+    if (!force && cobre >= total && nMap > 0) return indice;
+    const desde = force ? 0 : Math.max(0, Math.min(cobre, total));
     const novo = await nfeMapaChavesDosChunks(desde, total);
     const map = Object.assign({}, (indice && indice.map) || {}, novo);
     const ok = await nfeGravarIndicePdf(map, total - 1, total);
@@ -19272,7 +19293,7 @@ async function nfeCarregarPdfDaNuvem(ch) {
       }
     }
 
-    // Sem cs (lento/falso). Lê bytes dos blocos mais novos — NF Nov+ vivem aí.
+    // Sem ponteiro: NF recentes nos blocos novos (rápido). Depois espera o índice.
     if (!chunkId || !nfeMapaTemBytes(nfeMapaDeRowsPdf(rows), ch)) {
       let idsRec = [];
       try { idsRec = await nfeListarIdsChunksPdf(); } catch (_) { idsRec = []; }
@@ -19281,8 +19302,8 @@ async function nfeCarregarPdfDaNuvem(ch) {
         for (let i = 0; i < total; i++) idsRec.push(prefix + i);
       }
       const recente = await nfeLerBytesBlocosRecentes(ch, idsRec, {
-        maxBlocos: 60,
-        deadline: Date.now() + 28000,
+        maxBlocos: 16,
+        deadline: Date.now() + 12000,
       });
       lidosOk += Number(recente && recente.lidosOk) || 0;
       if (recente && recente.falhaAuth) falhaAuth = true;
@@ -19290,6 +19311,32 @@ async function nfeCarregarPdfDaNuvem(ch) {
         rows = recente.rows;
         chunkId = recente.chunkId || '';
       }
+    }
+
+    if (!nfeMapaTemBytes(nfeMapaDeRowsPdf(rows), ch)) {
+      const cobre = indice && Number.isFinite(Number(indice.cobre)) ? Number(indice.cobre) : 0;
+      const force = !!(total > 0 && cobre >= total && !idxHit);
+      try {
+        const reparado = await nfeRepararIndicePdfSeIncompleto({ force: force });
+        if (reparado && reparado.map) {
+          const n = Object.prototype.hasOwnProperty.call(reparado.map, ch)
+            ? reparado.map[ch]
+            : reparado.map[String(ch)];
+          if (n != null && n !== '') {
+            chunkId = nfePrefixPdfNuvem() + n;
+            try {
+              rows = await nfeFetchJsonPdf(
+                base + '?id=eq.' + encodeURIComponent(chunkId) + '&select=data',
+                { timeoutMs: 20000, retry: true, skipAuthEnsure: true }
+              );
+              lidosOk++;
+            } catch (e) {
+              rows = null;
+              if (e && (e.status === 401 || e.status === 403)) falhaAuth = true;
+            }
+          }
+        }
+      } catch (_) {}
     }
 
     if (!rows) rows = [];
@@ -19303,15 +19350,13 @@ async function nfeCarregarPdfDaNuvem(ch) {
       return { map: map || {}, erro: false, indiceCompleto: true };
     }
 
-    // Não mentir «não tem»: se a chave não está no índice, o mapa está furado.
-    if (typeof _nfeIndicePdfMem !== 'undefined' && _nfeIndicePdfMem) {
-      _nfeIndicePdfMem.cobre = 0;
-    }
-    try { nfeRepararIndicePdfSeIncompleto(); } catch (_) {}
-
     if (falhaAuth) return { map: {}, erro: true };
     if (lidosOk === 0 && total > 0) return { map: {}, erro: true };
-    // Índice a reparar em fundo — utilizador tenta outra vez em breve.
+    const cobreFinal = (typeof _nfeIndicePdfMem !== 'undefined' && _nfeIndicePdfMem
+      && Number.isFinite(Number(_nfeIndicePdfMem.cobre))) ? Number(_nfeIndicePdfMem.cobre) : 0;
+    if (total > 0 && cobreFinal >= total) {
+      return { map: {}, erro: false, ausente: true, indiceCompleto: true };
+    }
     return { map: {}, erro: true, indiceIncompleto: true };
   } catch (e) {
     console.warn('nfe pdf nuvem clique', e);
@@ -19347,7 +19392,7 @@ async function nfePdfResolvido(chave) {
     if (hit && hit.ok && hit.pdfBase64) return { nota, hit };
   }
   if (nuvem && nuvem.indiceIncompleto) {
-    return { nota, hit: { ok: false, msg: 'A localizar este PDF no arquivo. Espera 1–2 minutos e clica outra vez.' } };
+    return { nota, hit: { ok: false, msg: 'Ainda a localizar este PDF no arquivo. Clica outra vez daqui a 1 minuto.' } };
   }
   if (nuvem && nuvem.erro) {
     return { nota, hit: { ok: false, msg: 'Não consegui ler o PDF na nuvem. Se continuar, sai com Mudar, volta a entrar e tenta outra vez.' } };
@@ -19678,7 +19723,7 @@ async function nfeAbrirPdf(chave) {
     let pack = _nfeWaCache.get(ch);
     if (!pack || !pack.file || !pack.file.size) {
       if (typeof toast === 'function' && typeof setTimeout === 'function') {
-        loadingTimer = setTimeout(() => { toast('A carregar o PDF…'); }, 450);
+        loadingTimer = setTimeout(() => { toast('A localizar o PDF no arquivo…'); }, 400);
       }
       let pendente = _nfeWaPronto.get(ch);
       if (!pendente) pendente = nfeIniciarPacoteWhatsapp(ch);
@@ -19690,7 +19735,7 @@ async function nfeAbrirPdf(chave) {
               const err = new Error('timeout PDF');
               err.status = 408;
               rej(err);
-            }, 45000);
+            }, 120000);
             if (pendente && typeof pendente.finally === 'function') {
               pendente.finally(() => { try { clearTimeout(t); } catch (_) {} });
             }
@@ -53033,12 +53078,12 @@ window.addEventListener('DOMContentLoaded', async () => {
 });
 </script>
 <script>
-// v2026-12-15-nfe-pdf-honest: PDF sem toast mentiroso + scan rápido
+// v2026-12-15-nfe-pdf-espera: PDF espera índice e abre neste clique
 (function registerSwSafe() {
   if (!('serviceWorker' in navigator)) return;
   var SW_URL = '/delta-foods-equipamentos-app/sw.js';
   var SW_SCOPE = '/delta-foods-equipamentos-app/';
-  var CACHE_KEEP = 'v2026-12-15-nfe-pdf-honest';
+  var CACHE_KEEP = 'v2026-12-15-nfe-pdf-espera';
 
   function tryRegister() {
     try {
