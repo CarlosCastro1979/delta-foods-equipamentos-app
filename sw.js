@@ -1,6 +1,6 @@
-// Service Worker v2026-12-15-nfe-pdf-espera — PDF espera índice e abre neste clique
+// Service Worker v2026-12-15-nfe-pdf-cobre — PDF cobre só avança se o bloco leu
 // Mantém-se registado (obrigatório para «Instalar aplicação» / PWA standalone).
-const CACHE = 'v2026-12-15-nfe-pdf-espera';
+const CACHE = 'v2026-12-15-nfe-pdf-cobre';
 
 self.addEventListener('install', e => {
   self.skipWaiting();

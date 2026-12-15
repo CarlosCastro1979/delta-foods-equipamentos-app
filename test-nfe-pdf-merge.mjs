@@ -44,7 +44,9 @@ store.set('nfe_pdfs_0', {
 });
 
 function extract(name) {
-  const start = html.indexOf('async function ' + name + '(');
+  let start = html.indexOf('async function ' + name + '(');
+  if (start < 0) start = html.indexOf('\nfunction ' + name + '(');
+  if (start < 0) start = html.indexOf('function ' + name + '(');
   assert(start >= 0, 'achei ' + name);
   let depth = 0;
   let i = html.indexOf('{', start);
@@ -113,6 +115,7 @@ const sandbox = {
 };
 vm.createContext(sandbox);
 for (const name of [
+  'nfeListaPdfsDoDado',
   'nfeContagemRealChunksPdf',
   'nfeMapaChavesDosChunks',
   'nfeIndicePdfCompletoParaGravar',
@@ -125,7 +128,8 @@ for (const name of [
 const total = await sandbox.nfeContagemRealChunksPdf();
 assert(total === 1, 'há 1 bloco legado, veio ' + total);
 
-const mapLegado = await sandbox.nfeMapaChavesDosChunks(0, 1);
+const mapLegadoRaw = await sandbox.nfeMapaChavesDosChunks(0, 1);
+const mapLegado = (mapLegadoRaw && mapLegadoRaw.map) ? mapLegadoRaw.map : mapLegadoRaw;
 assert(mapLegado[chaveA] === 0, 'bloco 0 mapeia A');
 
 const chunksB = [[{ chave: chaveB, b64: 'JVBERi0y', nome: 'b.pdf' }]];
@@ -139,5 +143,27 @@ sandbox._nfeIndicePdfMem = { ate: 0, map: { [chaveB]: 1 }, cobre: 0 };
 const reparado = await sandbox.nfeRepararIndicePdfSeIncompleto();
 assert(reparado && reparado.cobre === 1, 'repara cobre incompleto, veio ' + JSON.stringify(reparado));
 assert(reparado.map[chaveA] === 0, 'reparação recupera A a partir dos bytes');
+assert(Number(reparado.falhas) === 0, 'sem falhas de leitura, falhas=' + reparado.falhas);
+
+const origFetch = sandbox.nfeFetchJsonPdf;
+sandbox.nfeFetchJsonPdf = async (url) => {
+  if (String(url).includes('id=eq.nfe_pdfs_1')) throw Object.assign(new Error('timeout'), { status: 408 });
+  return origFetch(url);
+};
+const scanFalha = await sandbox.nfeMapaChavesDosChunks(0, 3);
+assert(scanFalha.falhas >= 1, 'bloco 1 a falhar conta falhas, veio ' + JSON.stringify(scanFalha));
+assert(scanFalha.cobre === 1, 'cobre pára no primeiro buraco, veio ' + scanFalha.cobre);
+assert(scanFalha.map[chaveA] === 0, 'bloco 0 continua no mapa');
+
+sandbox._nfeIndicePdfMem = { ate: 2, map: {}, cobre: 0 };
+sandbox.nfeFetchJsonPdf = async (url) => {
+  const u = String(url);
+  if (u.includes('id=like.')) return [{ id: 'nfe_pdfs_0' }, { id: 'nfe_pdfs_1' }, { id: 'nfe_pdfs_2' }];
+  if (u.includes('id=eq.nfe_pdfs_1')) throw Object.assign(new Error('timeout'), { status: 408 });
+  return origFetch(url);
+};
+const reparoFalha = await sandbox.nfeRepararIndicePdfSeIncompleto({ force: true });
+assert(reparoFalha && Number(reparoFalha.falhas) >= 1, 'reparação reporta falhas, veio ' + JSON.stringify(reparoFalha));
+assert(reparoFalha.cobre < 3, 'reparação com falhas NÃO marca cobre=total, veio ' + reparoFalha.cobre);
 
 console.log('ok nfe-pdf-merge');
