@@ -1,6 +1,6 @@
-// Service Worker v2026-12-15-nfe-pdf-acha — PDF cs alargado + varredura completa
+// Service Worker v2026-12-15-nfe-pdf-rapido — PDF sonda leve + sem varredura 230 blocos
 // Mantém-se registado (obrigatório para «Instalar aplicação» / PWA standalone).
-const CACHE = 'v2026-12-15-nfe-pdf-acha';
+const CACHE = 'v2026-12-15-nfe-pdf-rapido';
 
 self.addEventListener('install', e => {
   self.skipWaiting();

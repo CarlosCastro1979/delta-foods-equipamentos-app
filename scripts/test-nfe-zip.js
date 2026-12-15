@@ -334,7 +334,7 @@ function testUiCarga() {
   assert(canal.includes('id="canal-nfe-host"'), 'as notas renderizam-se no menu do canal');
   assert(!canal.includes('type="file"'), 'o menu do canal não carrega o zip');
   assert(html.includes('nfeNotasDoCanal(_nfeNotas, canalId)'), 'o menu do canal usa o filtro por canal');
-  assert(html.includes('v2026-12-15-nfe-pdf-acha'), 'service worker referido no index');
+  assert(html.includes('v2026-12-15-nfe-pdf-rapido'), 'service worker referido no index');
   assert(!html.includes('v2026-10-21-nfe-mes-quente'), 'service worker antigo já não está no index');
   assert(!html.includes('v2026-10-21-nfe-filtros-rapidos'), 'service worker antigo já não está no index');
   assert(!html.includes('v2026-10-21-contratos-autosave'), 'service worker antigo já não está no index');
@@ -346,7 +346,7 @@ function testUiCarga() {
   assert(!html.includes('v2026-10-02-nf-mesmo-vendedor'), 'service worker referido no index');
   assert(!html.includes('v2026-10-02-vendedor-atual'), 'service worker referido no index');
   assert(!html.includes('v2026-10-02-nfe-pdf'), 'service worker referido no index');
-  assert(sw.includes('v2026-12-15-nfe-pdf-acha'), 'service worker actualizado');
+  assert(sw.includes('v2026-12-15-nfe-pdf-rapido'), 'service worker actualizado');
   assert(!sw.includes('v2026-10-21-nfe-mes-quente'), 'service worker antigo já não está no sw');
   assert(!sw.includes('v2026-10-21-nfe-filtros-rapidos'), 'service worker antigo já não está no sw');
   assert(!sw.includes('v2026-10-21-contratos-autosave'), 'service worker antigo já não está no sw');
@@ -1376,7 +1376,9 @@ function testCargaLeve() {
   assert(html.includes('nfeFiltrosCsPdfChave'), 'cs com variantes data/pdfs');
   assert(!html.includes('data%3A%3Atext=like') && !html.includes('nfeProcurarChunkPorTexto'), 'sem data::text (404 no PostgREST)');
   assert(html.includes('nfeFiltrosCsPdfChave') && html.includes("JSON.stringify({ chave: s })"), 'cs tenta também contenção em objecto');
-  assert(html.includes('nfeChunksPdfRecentes(ch, 9999)'), 'fallback varre todos os blocos');
+  assert(html.includes('nfeChunksPdfRecentes(ch, 24)'), 'fallback no máximo blocos recentes');
+  assert(html.includes('nfeSondarIdChunkPdf'), 'sonda select=id sem base64');
+  assert(html.includes('timeoutMs: 25000'), 'download do bloco com timeout/retry');
   assert(html.includes('nfeMapaHitPdf'), 'lookup de chave string/número');
   assert(html.includes('function nfeAbrirJanelaPdfImediata('), 'PC/tablet abrem a janela no gesto do clique');
   const abrirPdfFn = html.slice(html.indexOf('async function nfeAbrirPdf('), html.indexOf('async function nfeEntregarWhatsapp('));
@@ -2197,10 +2199,30 @@ async function testPdfTabletNuvem() {
   const fetches = [];
   global.LISTA_CLIENTES_SUPA_URL = 'https://example.test/lista_clientes';
   global.SUPA_KEY = 'test-key';
-  global.fetch = async (url) => {
+  global._nfePdfChunks = 1;
+  global._nfeIndicePdfMem = null;
+  async function mockFetchNuvem(url, onBefore) {
+    if (typeof onBefore === 'function') onBefore(url);
     fetches.push(String(url));
-    return { ok: true, status: 200, json: async () => chunk };
-  };
+    const u = String(url);
+    if (u.indexOf('nfe_pdfs_indice') >= 0) {
+      return { ok: true, status: 200, json: async () => [{ data: { __format: 'nfe_pdfs_indice', ate: 0, chunks: {} } }] };
+    }
+    if (u.indexOf('select=id') >= 0 && u.indexOf('cs.') >= 0) {
+      return { ok: true, status: 200, json: async () => [{ id: 'nfe_pdfs_0' }] };
+    }
+    if (u.indexOf('id=like.') >= 0 && u.indexOf('select=id') >= 0) {
+      return { ok: true, status: 200, json: async () => [{ id: 'nfe_pdfs_0' }] };
+    }
+    if (u.indexOf('id=eq.nfe_pdfs_0') >= 0 && u.indexOf('select=data') >= 0) {
+      return { ok: true, status: 200, json: async () => chunk };
+    }
+    if (u.indexOf('id=eq.nfe_emitidas') >= 0) {
+      return { ok: true, status: 200, json: async () => [{ data: { notas: [] } }] };
+    }
+    return { ok: true, status: 200, json: async () => [] };
+  }
+  global.fetch = async (url) => mockFetchNuvem(url);
   global.idbGet = async () => null;
   const UA_ANDROID = 'Mozilla/5.0 (Linux; Android 14; Pixel Tablet) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
   const UA_DESKTOP = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
@@ -2251,10 +2273,9 @@ async function testPdfTabletNuvem() {
       return null;
     },
   };
-  global.fetch = async (url) => {
+  global.fetch = async (url) => mockFetchNuvem(url, () => {
     assert(abertosPcPdf.indexOf('about:blank') === 0, 'PC tem de abrir blank ANTES do fetch (gesto do clique)');
-    return { ok: true, status: 200, json: async () => chunk };
-  };
+  });
   porNavigator({ userAgent: UA_DESKTOP, maxTouchPoints: 0, canShare() { return false; }, share() { return Promise.resolve(); } });
   const toastsPcPdf = [];
   global.toast = (m) => { toastsPcPdf.push(String(m)); };
@@ -2270,7 +2291,7 @@ async function testPdfTabletNuvem() {
   global._nfeAnchorClicks = [];
   blobs.length = 0;
   global.window = { open() { return null; } };
-  global.fetch = async () => ({ ok: true, status: 200, json: async () => chunk });
+  global.fetch = async (url) => mockFetchNuvem(url);
   const toastsBlocked = [];
   global.toast = (m) => { toastsBlocked.push(String(m)); };
   const apiBlocked = loadNfeUi([notaLeve()], '', 'nfe');
@@ -2281,10 +2302,7 @@ async function testPdfTabletNuvem() {
   const partilhas = [];
   blobs.length = 0;
   fetches.length = 0;
-  global.fetch = async (url) => {
-    fetches.push(String(url));
-    return { ok: true, status: 200, json: async () => chunk };
-  };
+  global.fetch = async (url) => mockFetchNuvem(url);
   global.window = { open(url) { abertos.push(url); return url === 'about:blank' ? popup() : {}; } };
   porNavigator({
     userAgent: UA_ANDROID,

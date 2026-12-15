@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- dfb-build: v2026-12-15-nfe-pdf-acha PDF: cs alargado + varredura completa -->
+<!-- dfb-build: v2026-12-15-nfe-pdf-rapido PDF: sonda leve + sem varredura 230 blocos -->
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
@@ -18662,7 +18662,10 @@ function nfeGuardarHitNoIdb(ch, hit) {
   }).catch(() => {});
 }
 
-async function nfeFetchJsonPdf(url) {
+async function nfeFetchJsonPdf(url, opts) {
+  opts = opts || {};
+  const timeoutMs = Number(opts.timeoutMs) > 0 ? Number(opts.timeoutMs) : 20000;
+  const retries = opts.retry ? 1 : 0;
   try {
     if (typeof ensureAuthAccessToken === 'function') await ensureAuthAccessToken();
   } catch (_) {}
@@ -18682,36 +18685,77 @@ async function nfeFetchJsonPdf(url) {
       Accept: 'application/json',
     };
   };
-  let res = await fetch(url, { headers: headersFn(), cache: 'no-store' });
-  if (res.status === 401 || res.status === 403) {
-    try {
-      let ok = false;
-      if (typeof refrescarSessaoAuth === 'function') {
-        const r = await refrescarSessaoAuth();
-        ok = !!(r && r.ok);
-      }
-      if (!ok && typeof renovarSessaoComCodigoDispositivo === 'function') {
-        const r2 = await renovarSessaoComCodigoDispositivo(
-          (typeof UTILIZADOR_EMAILS !== 'undefined') ? UTILIZADOR_EMAILS : null
-        );
-        ok = !!(r2 && r2.ok);
-      }
-      if (ok) {
-        res = await fetch(url, { headers: headersFn(), cache: 'no-store' });
-      }
-    } catch (_) {}
-  }
-  if (!res.ok) {
-    if (res.status === 401 || res.status === 403) {
-      const err = new Error('HTTP ' + res.status + ' — sessão Auth em falta ou expirada. Sai (Mudar) e volta a entrar com o código de acesso.');
-      err.status = res.status;
-      throw err;
+  const umaTentativa = async () => {
+    const ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+    let timer = null;
+    if (ctrl && timeoutMs > 0 && typeof setTimeout === 'function') {
+      timer = setTimeout(() => { try { ctrl.abort(); } catch (_) {} }, timeoutMs);
     }
-    const err = new Error('HTTP ' + res.status);
-    err.status = res.status;
-    throw err;
+    try {
+      let res = await fetch(url, {
+        headers: headersFn(),
+        cache: 'no-store',
+        signal: ctrl ? ctrl.signal : undefined,
+      });
+      if (res.status === 401 || res.status === 403) {
+        try {
+          let ok = false;
+          if (typeof refrescarSessaoAuth === 'function') {
+            const r = await refrescarSessaoAuth();
+            ok = !!(r && r.ok);
+          }
+          if (!ok && typeof renovarSessaoComCodigoDispositivo === 'function') {
+            const r2 = await renovarSessaoComCodigoDispositivo(
+              (typeof UTILIZADOR_EMAILS !== 'undefined') ? UTILIZADOR_EMAILS : null
+            );
+            ok = !!(r2 && r2.ok);
+          }
+          if (ok) {
+            res = await fetch(url, {
+              headers: headersFn(),
+              cache: 'no-store',
+              signal: ctrl ? ctrl.signal : undefined,
+            });
+          }
+        } catch (_) {}
+      }
+      if (!res.ok) {
+        if (res.status === 401 || res.status === 403) {
+          const err = new Error('HTTP ' + res.status + ' — sessão Auth em falta ou expirada. Sai (Mudar) e volta a entrar com o código de acesso.');
+          err.status = res.status;
+          throw err;
+        }
+        const err = new Error('HTTP ' + res.status);
+        err.status = res.status;
+        throw err;
+      }
+      return res.json();
+    } catch (e) {
+      if (e && (e.name === 'AbortError' || /aborted|abort/i.test(String(e.message || '')))) {
+        const err = new Error('timeout fetch PDF');
+        err.status = 408;
+        throw err;
+      }
+      throw e;
+    } finally {
+      if (timer != null) {
+        try { clearTimeout(timer); } catch (_) {}
+      }
+    }
+  };
+  let ultimo = null;
+  for (let i = 0; i <= retries; i++) {
+    try {
+      return await umaTentativa();
+    } catch (e) {
+      ultimo = e;
+      const st = e && e.status;
+      // QUIC/rede/timeout: uma 2.ª tentativa no download do bloco.
+      if (i < retries && (st === 408 || st == null || st === 502 || st === 503)) continue;
+      throw e;
+    }
   }
-  return res.json();
+  throw ultimo || new Error('fetch PDF');
 }
 
 const NFE_PDF_INDICE_ID = 'nfe_pdfs_indice';
@@ -18892,12 +18936,15 @@ async function nfeArquivarPdfsForaDaJanela(notas) {
 let _nfePdfIdsCache = null;
 let _nfePdfIdsCacheAt = 0;
 
-/** GET de procura: 400/406 = filtro não aplica, não abortar a abertura. */
+/** GET de procura: filtro inválido / timeout Postgres / rede — não abortar a abertura. */
 async function nfeFetchJsonPdfSoft(url) {
   try {
-    return await nfeFetchJsonPdf(url);
+    return await nfeFetchJsonPdf(url, { timeoutMs: 12000 });
   } catch (e) {
-    if (e && (e.status === 400 || e.status === 406 || e.status === 404)) return [];
+    const st = e && e.status;
+    if (st === 400 || st === 406 || st === 404 || st === 408) return [];
+    if (st === 500 || st === 502 || st === 503 || st === 504) return [];
+    if (!st) return []; // QUIC / rede
     throw e;
   }
 }
@@ -18944,24 +18991,73 @@ async function nfeLimiteChunksPdf() {
 }
 
 /**
- * Último recurso: ler blocos do mais novo para o mais antigo até achar a chave.
- * Paralelo limitado — pára ao encontrar. O timeout de nfeAbrirPdf (45s) protege.
- * Nunca usa data::text=like (404 no PostgREST/jsonb).
+ * Sonda só o id (sem base64). Lotes pequenos + mais novos primeiro.
+ * Nunca faz `id=like.*` + cs em 200+ blocos (Postgres 57014 / HTTP 500).
+ */
+async function nfeSondarIdChunkPdf(ch, ids) {
+  const base = nfeListaUrlPdf();
+  if (!base || !ch || !ids || !ids.length) return '';
+  const filtros = nfeFiltrosCsPdfChave(ch);
+  const BATCH = 8;
+  const ordem = ids.slice().reverse();
+  for (let f = 0; f < filtros.length; f++) {
+    const filtro = filtros[f];
+    for (let i = 0; i < ordem.length; i += BATCH) {
+      const batch = ordem.slice(i, i + BATCH);
+      if (!batch.length) continue;
+      const url = base + '?id=in.(' + batch.join(',') + ')&select=id&' + filtro.col + '=cs.' + filtro.val;
+      const rows = await nfeFetchJsonPdfSoft(url);
+      const id = rows && rows[0] && rows[0].id;
+      if (id) return String(id);
+    }
+  }
+  return '';
+}
+
+/**
+ * Último recurso: 1) sonda cs só com select=id; 2) descarrega no máximo
+ * ~24 blocos recentes (select=data). Nunca varre os ~230 blocos com base64
+ * (timeout PDF + ERR_QUIC). Nunca usa data::text=like.
  */
 async function nfeChunksPdfRecentes(ch, maxBlocos) {
   const base = nfeListaUrlPdf();
+  const prefix = nfePrefixPdfNuvem();
   if (!base || !ch) return [];
   let ids = [];
   try { ids = await nfeListarIdsChunksPdf(); } catch (_) { ids = []; }
-  if (!ids.length) return [];
-  const lim = Math.min(Math.max(1, Number(maxBlocos) || ids.length), ids.length);
+  // Listagem vazia (rede/mock): uma tentativa pontual limit=1 — nunca varrer 200+ blocos.
+  if (!ids.length) {
+    const filtros = nfeFiltrosCsPdfChave(ch);
+    for (let f = 0; f < filtros.length; f++) {
+      const filtro = filtros[f];
+      const url = base + '?id=like.' + prefix + '*&select=data&limit=1&' + filtro.col + '=cs.' + filtro.val;
+      const rows = await nfeFetchJsonPdfSoft(url);
+      if (rows && nfeMapaTemBytes(nfeMapaDeRowsPdf(rows), ch)) return rows || [];
+    }
+    return [];
+  }
+
+  const foundId = await nfeSondarIdChunkPdf(ch, ids);
+  if (foundId) {
+    try {
+      return await nfeFetchJsonPdf(
+        base + '?id=eq.' + encodeURIComponent(foundId) + '&select=data',
+        { timeoutMs: 25000, retry: true }
+      );
+    } catch (_) { /* cai no download recente */ }
+  }
+
+  const lim = Math.min(24, Math.max(1, Number(maxBlocos) || 24), ids.length);
   const ordem = ids.slice().reverse();
-  const CONC = 3;
+  const CONC = 2;
   for (let i = 0; i < lim; i += CONC) {
     const slice = ordem.slice(i, Math.min(i + CONC, lim));
     const resultados = await Promise.all(slice.map(async (id) => {
       try {
-        return await nfeFetchJsonPdf(base + '?id=eq.' + encodeURIComponent(id) + '&select=data');
+        return await nfeFetchJsonPdf(
+          base + '?id=eq.' + encodeURIComponent(id) + '&select=data',
+          { timeoutMs: 15000, retry: true }
+        );
       } catch (_) {
         return null;
       }
@@ -18979,9 +19075,7 @@ async function nfeChunksPdfRecentes(ch, maxBlocos) {
  * cai no intervalo desde..ate. Várias formas de cs (pdfs / data completo).
  */
 async function nfeProcurarChunkPdf(ch, desde, ate) {
-  const base = nfeListaUrlPdf();
   const prefix = nfePrefixPdfNuvem();
-  const filtros = nfeFiltrosCsPdfChave(ch);
   let ids = [];
   try { ids = await nfeListarIdsChunksPdf(); } catch (_) { ids = []; }
   if (!ids.length) {
@@ -18989,32 +19083,12 @@ async function nfeProcurarChunkPdf(ch, desde, ate) {
     const fim = Math.max(inicio, Number(ate) || 0);
     for (let i = inicio; i < fim; i++) ids.push(prefix + i);
   }
-  const BATCH = 12;
-  for (let f = 0; f < filtros.length; f++) {
-    const filtro = filtros[f];
-    for (let end = ids.length; end > 0; end -= BATCH) {
-      const start = Math.max(0, end - BATCH);
-      const batch = ids.slice(start, end);
-      if (!batch.length) continue;
-      const url = base + '?id=in.(' + batch.join(',') + ')&select=id&' + filtro.col + '=cs.' + filtro.val;
-      const rows = await nfeFetchJsonPdfSoft(url);
-      const id = rows && rows[0] && rows[0].id;
-      if (id) return String(id);
-    }
-  }
-  for (let f = 0; f < filtros.length; f++) {
-    const filtro = filtros[f];
-    const url = base + '?id=like.' + prefix + '*&select=id&limit=1&' + filtro.col + '=cs.' + filtro.val;
-    const rows = await nfeFetchJsonPdfSoft(url);
-    const id = rows && rows[0] && rows[0].id;
-    if (id) return String(id);
-  }
-  return '';
+  return nfeSondarIdChunkPdf(ch, ids);
 }
 
-/** Fallback quando cs falha: todos os blocos, mais novos primeiro (pára ao achar). */
+/** Fallback quando cs falha: sonda leve + no máximo blocos recentes com bytes. */
 async function nfeChunksPdfPorIndice(ch) {
-  return nfeChunksPdfRecentes(ch, 9999);
+  return nfeChunksPdfRecentes(ch, 24);
 }
 
 async function nfePdfInlineDaCelula(ch) {
@@ -19048,27 +19122,33 @@ async function nfeCarregarPdfDaNuvem(ch) {
       : null;
     if (idxHit != null && idxHit !== '') {
       chunkId = nfePrefixPdfNuvem() + idxHit;
-      rows = await nfeFetchJsonPdf(base + '?id=eq.' + encodeURIComponent(chunkId) + '&select=data');
-      // Índice stale: apontava para bloco sem esta chave — procura de novo.
+      try {
+        rows = await nfeFetchJsonPdf(
+          base + '?id=eq.' + encodeURIComponent(chunkId) + '&select=data',
+          { timeoutMs: 25000, retry: true }
+        );
+      } catch (_) {
+        rows = null;
+      }
+      // Índice stale ou download falhou — procura de novo.
       if (!nfeMapaTemBytes(nfeMapaDeRowsPdf(rows), ch)) {
         chunkId = '';
         rows = null;
       }
     }
     if (!chunkId) {
-      // IDs reais + cs (array e objecto). Meta `_nfePdfChunks` stale já não corta a busca.
+      // IDs reais + cs leve (select=id). Sem like.*+cs em 200+ blocos (500/57014).
       const total = await nfeLimiteChunksPdf();
       chunkId = await nfeProcurarChunkPdf(ch, 0, total);
       if (chunkId) {
-        rows = await nfeFetchJsonPdf(base + '?id=eq.' + encodeURIComponent(chunkId) + '&select=data');
-      } else if (total <= 0) {
-        const filtro = encodeURIComponent(JSON.stringify([{ chave: ch }]));
-        const url = base + '?id=like.' + nfePrefixPdfNuvem() + '*&select=data&data-%3Epdfs=cs.' + filtro;
         try {
-          rows = await nfeFetchJsonPdf(url);
-        } catch (e) {
-          if (e && e.status === 400) rows = await nfeChunksPdfPorIndice(ch);
-          else throw e;
+          rows = await nfeFetchJsonPdf(
+            base + '?id=eq.' + encodeURIComponent(chunkId) + '&select=data',
+            { timeoutMs: 25000, retry: true }
+          );
+        } catch (_) {
+          rows = null;
+          chunkId = '';
         }
       }
     }
@@ -19466,7 +19546,7 @@ async function nfeAbrirPdf(chave) {
               const err = new Error('timeout PDF');
               err.status = 408;
               rej(err);
-            }, 45000);
+            }, 70000);
             if (pendente && typeof pendente.finally === 'function') {
               pendente.finally(() => { try { clearTimeout(t); } catch (_) {} });
             }
@@ -19503,7 +19583,7 @@ async function nfeAbrirPdf(chave) {
     _nfeWaPronto.delete(ch);
     console.warn('nfe pdf', e);
     const msg = (e && e.status === 408)
-      ? 'A procura do PDF demorou demais. Tenta outra vez.'
+      ? 'A rede demorou a trazer o PDF. Tenta outra vez (Ctrl+F5 se persistir).'
       : 'O PDF está gravado, mas este ecrã não conseguiu abri-lo. Tenta outra vez.';
     if (typeof toast === 'function') toast(msg, 'error');
   }
@@ -52809,12 +52889,12 @@ window.addEventListener('DOMContentLoaded', async () => {
 });
 </script>
 <script>
-// v2026-12-15-nfe-pdf-acha: PDF cs alargado + varredura completa
+// v2026-12-15-nfe-pdf-rapido: PDF sonda leve + sem varredura 230 blocos
 (function registerSwSafe() {
   if (!('serviceWorker' in navigator)) return;
   var SW_URL = '/delta-foods-equipamentos-app/sw.js';
   var SW_SCOPE = '/delta-foods-equipamentos-app/';
-  var CACHE_KEEP = 'v2026-12-15-nfe-pdf-acha';
+  var CACHE_KEEP = 'v2026-12-15-nfe-pdf-rapido';
 
   function tryRegister() {
     try {
