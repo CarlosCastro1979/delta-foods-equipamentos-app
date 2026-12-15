@@ -1,6 +1,6 @@
-// Service Worker v2026-12-15-nfe-pdf-so-app — PDF abre dentro da app, sem segunda janela
+// Service Worker v2026-12-15-nfe-pdf-abre — o clique abre o PDF nos blocos que ainda faltam
 // Mantém-se registado (obrigatório para «Instalar aplicação» / PWA standalone).
-const CACHE = 'v2026-12-15-nfe-pdf-so-app';
+const CACHE = 'v2026-12-15-nfe-pdf-abre';
 
 self.addEventListener('install', e => {
   self.skipWaiting();

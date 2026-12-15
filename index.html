@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- dfb-build: v2026-12-15-nfe-pdf-so-app PDF abre dentro da app, sem segunda janela -->
+<!-- dfb-build: v2026-12-15-nfe-pdf-abre o clique abre o PDF nos blocos que ainda faltam passar -->
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
@@ -19681,10 +19681,63 @@ async function nfeMigrarPdfsParaStorage() {
 }
 
 /**
+ * Blocos que a migração ainda não passou a ficheiro (no fim, são poucos).
+ * Um GET de cada vez até achar esta chave. Não relê os blocos já migrados
+ * nem percorre centenas de blocos quando a migração ainda não começou.
+ */
+async function nfePdfNosBlocosPorMigrar(ch, jaTentado) {
+  const base = nfeListaUrlPdf();
+  if (!base || !ch) return null;
+  let ids = [];
+  try { ids = await nfeListarIdsChunksPdf(); } catch (_) { ids = []; }
+  if (!ids.length) return null;
+  let mig = { ok: [], falha: [] };
+  try { mig = await nfeLerMigraPdf(); } catch (_) { mig = { ok: [], falha: [] }; }
+  const feitos = new Set((mig.ok || []).map(String));
+  if (!feitos.size) return null;
+  const conhecidos = new Set(ids.map(String));
+  const pulado = String(jaTentado || '');
+  const pendentes = [];
+  const visto = new Set();
+  function por(id) {
+    const s = String(id || '');
+    if (!s || s === pulado || visto.has(s) || feitos.has(s) || !conhecidos.has(s)) return;
+    visto.add(s);
+    pendentes.push(s);
+  }
+  (mig.falha || []).forEach(por);
+  ids.slice().reverse().forEach(por);
+  const fila = pendentes.slice(0, 12);
+  if (!fila.length) return null;
+  for (let i = 0; i < fila.length; i++) {
+    const id = fila[i];
+    let rows = null;
+    try {
+      rows = await nfeFetchJsonPdf(
+        base + '?id=eq.' + encodeURIComponent(id) + '&select=data',
+        { timeoutMs: 20000, retry: false, skipAuthEnsure: true }
+      );
+    } catch (_) { rows = null; }
+    if (rows) nfeColherChavesPdf(id, rows);
+    const map = nfeMapaDeRowsPdf(rows || []);
+    if (!nfeMapaTemBytes(map, ch)) continue;
+    const hit = nfeMapaHitPdf(map, ch);
+    if (typeof _nfePdfsNuvem === 'object' && _nfePdfsNuvem && hit) _nfePdfsNuvem[ch] = hit;
+    nfeGuardarHitNoIdb(ch, hit);
+    nfeMarcarIndicePdfChave(ch, id);
+    const b64 = hit && (hit.juntoB64 || hit.pdfJuntoBase64 || hit.b64 || hit.pdfBase64);
+    if (b64) nfeStoragePutPdf(ch, b64).then(function () {}, function () {});
+    return { map: map, chunkId: id };
+  }
+  return null;
+}
+
+/**
  * O tablet não tem o IndexedDB do PC.
  * 1) Ficheiro próprio (um GET).
  * 2) Se o índice já sabe o bloco, um GET desse bloco — e copia para o ficheiro.
- * Nunca percorre os outros blocos neste clique.
+ * 3) Se a migração ainda tem blocos por passar, lê só esses até achar a nota.
+ * Nunca percorre os blocos já migrados neste clique.
  */
 async function nfeCarregarPdfDaNuvem(ch) {
   const base = nfeListaUrlPdf();
@@ -19724,6 +19777,7 @@ async function nfeCarregarPdfDaNuvem(ch) {
 
     let rows = null;
     let chunkId = '';
+    let tentadoId = '';
     let recusado = false;
     if (idxHit != null && idxHit !== '') {
       chunkId = nfePrefixPdfNuvem() + idxHit;
@@ -19742,6 +19796,7 @@ async function nfeCarregarPdfDaNuvem(ch) {
         }
       }
       if (rows) nfeColherChavesPdf(chunkId, rows);
+      tentadoId = chunkId;
       if (!nfeMapaTemBytes(nfeMapaDeRowsPdf(rows), ch)) {
         chunkId = '';
         rows = null;
@@ -19757,6 +19812,12 @@ async function nfeCarregarPdfDaNuvem(ch) {
       const b64 = hit && (hit.juntoB64 || hit.pdfJuntoBase64 || hit.b64 || hit.pdfBase64);
       if (b64) nfeStoragePutPdf(ch, b64).then(() => {}, () => {});
       return { map: map || {}, erro: false, indiceCompleto: true };
+    }
+
+    let achado = null;
+    try { achado = await nfePdfNosBlocosPorMigrar(ch, tentadoId); } catch (_) { achado = null; }
+    if (achado && nfeMapaTemBytes(achado.map, ch)) {
+      return { map: achado.map, erro: false, indiceCompleto: true };
     }
 
     if (rede || indiceFalhou) return { map: {}, erro: true };
@@ -19806,8 +19867,8 @@ async function nfePdfResolvido(chave) {
     const prog = (est && est.total) ? (' A preparar ' + est.feito + ' / ' + est.total + '.') : '';
     const admin = typeof nfePodeMigrarPdfStorage === 'function' && nfePodeMigrarPdfStorage();
     const msg = admin
-      ? ('Este PDF ainda está no arquivo antigo.' + prog + ' A app separa cada nota num ficheiro próprio e esta janela não percorre os blocos. Clica outra vez nesta NF quando o contador chegar ao fim.')
-      : 'Este PDF ainda está no arquivo antigo. No PC, quem carrega os ZIP abre a app em Dados para os passar a ficheiros individuais — depois esta nota abre num único pedido.';
+      ? ('Não encontrei o PDF desta NF no ficheiro individual nem nos blocos que ainda faltam passar.' + prog + ' Se o contador chegar ao fim e continuar assim, volta a carregar o ZIP de XML e PDF da TTI.')
+      : 'Este PDF ainda não está num ficheiro individual. No PC, quem carrega os ZIP abre a app em Dados — a mesma NF não duplica e passa a abrir num único pedido.';
     return { nota, hit: { ok: false, msg: msg } };
   }
   if (nuvem && nuvem.erro) {
@@ -53561,12 +53622,12 @@ window.addEventListener('DOMContentLoaded', async () => {
 });
 </script>
 <script>
-// v2026-12-15-nfe-pdf-so-app: PDF abre dentro da app, sem segunda janela
+// v2026-12-15-nfe-pdf-abre: o clique abre o PDF nos blocos que ainda faltam passar
 (function registerSwSafe() {
   if (!('serviceWorker' in navigator)) return;
   var SW_URL = '/delta-foods-equipamentos-app/sw.js';
   var SW_SCOPE = '/delta-foods-equipamentos-app/';
-  var CACHE_KEEP = 'v2026-12-15-nfe-pdf-so-app';
+  var CACHE_KEEP = 'v2026-12-15-nfe-pdf-abre';
 
   function tryRegister() {
     try {
