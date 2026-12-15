@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- dfb-build: v2026-12-10-nfe-pdf-popup-pc PDF: popup no clique no PC -->
+<!-- dfb-build: v2026-12-15-nfe-pdf-acha PDF: cs alargado + varredura completa -->
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
@@ -18610,11 +18610,30 @@ function nfeIdNotasNuvem() {
   return (typeof NFE_STORE_ID === 'string' && NFE_STORE_ID) ? NFE_STORE_ID : 'nfe_emitidas';
 }
 
+function nfeMapaHitPdf(map, ch) {
+  if (!map || ch == null || ch === '') return null;
+  if (map[ch]) return map[ch];
+  const s = String(ch);
+  if (map[s]) return map[s];
+  return null;
+}
+
 function nfeMapaTemBytes(map, ch) {
-  const hit = map && map[ch];
+  const hit = nfeMapaHitPdf(map, ch);
   if (!hit) return false;
   if (hit.b64 || hit.pdfBase64 || hit.juntoB64 || hit.pdfJuntoBase64 || hit.boletoB64 || hit.boletoBase64) return true;
   return Array.isArray(hit.boletos) && hit.boletos.some(b => b && (b.b64 || b.pdfBase64 || b.boletoBase64));
+}
+
+/** Variantes PostgREST `cs` (@>) — array/objecto e data completo (pdfs aninhado). */
+function nfeFiltrosCsPdfChave(ch) {
+  const s = String(ch || '');
+  if (!s) return [];
+  return [
+    { col: 'data-%3Epdfs', val: encodeURIComponent(JSON.stringify([{ chave: s }])) },
+    { col: 'data-%3Epdfs', val: encodeURIComponent(JSON.stringify({ chave: s })) },
+    { col: 'data', val: encodeURIComponent(JSON.stringify({ pdfs: [{ chave: s }] })) },
+  ];
 }
 
 function nfeMapaDeRowsPdf(rows) {
@@ -18886,7 +18905,9 @@ async function nfeFetchJsonPdfSoft(url) {
 /** IDs reais dos blocos na nuvem (não inventar 0..ate a partir de meta stale). */
 async function nfeListarIdsChunksPdf() {
   const agora = Date.now();
-  if (_nfePdfIdsCache && (agora - _nfePdfIdsCacheAt) < 60000) return _nfePdfIdsCache.slice();
+  if (_nfePdfIdsCache && _nfePdfIdsCache.length && (agora - _nfePdfIdsCacheAt) < 60000) {
+    return _nfePdfIdsCache.slice();
+  }
   const base = nfeListaUrlPdf();
   const prefix = nfePrefixPdfNuvem();
   if (!base) return [];
@@ -18894,8 +18915,14 @@ async function nfeListarIdsChunksPdf() {
   const ids = (idRes || []).map(r => r && r.id).filter(id => new RegExp('^' + prefix + '\\d+$').test(String(id || ''))).sort((a, b) => {
     return parseInt(String(a).slice(prefix.length), 10) - parseInt(String(b).slice(prefix.length), 10);
   });
-  _nfePdfIdsCache = ids;
-  _nfePdfIdsCacheAt = agora;
+  // Nunca cachear lista vazia — um miss temporário bloqueava a procura 60s.
+  if (ids.length) {
+    _nfePdfIdsCache = ids;
+    _nfePdfIdsCacheAt = agora;
+  } else {
+    _nfePdfIdsCache = null;
+    _nfePdfIdsCacheAt = 0;
+  }
   return ids.slice();
 }
 
@@ -18917,9 +18944,9 @@ async function nfeLimiteChunksPdf() {
 }
 
 /**
- * Último recurso: ler só os N blocos mais recentes (NF novas estão no fim).
- * Nunca usa data::text=like — no PostgREST/jsonb isso dá 404 e enche a consola.
- * Nunca varre todos os blocos (pendurava «A carregar…»).
+ * Último recurso: ler blocos do mais novo para o mais antigo até achar a chave.
+ * Paralelo limitado — pára ao encontrar. O timeout de nfeAbrirPdf (45s) protege.
+ * Nunca usa data::text=like (404 no PostgREST/jsonb).
  */
 async function nfeChunksPdfRecentes(ch, maxBlocos) {
   const base = nfeListaUrlPdf();
@@ -18927,27 +18954,34 @@ async function nfeChunksPdfRecentes(ch, maxBlocos) {
   let ids = [];
   try { ids = await nfeListarIdsChunksPdf(); } catch (_) { ids = []; }
   if (!ids.length) return [];
-  const lim = Math.min(Math.max(1, Number(maxBlocos) || 12), ids.length);
+  const lim = Math.min(Math.max(1, Number(maxBlocos) || ids.length), ids.length);
   const ordem = ids.slice().reverse();
-  for (let i = 0; i < lim; i++) {
-    const rows = await nfeFetchJsonPdf(base + '?id=eq.' + encodeURIComponent(ordem[i]) + '&select=data');
-    if (nfeMapaTemBytes(nfeMapaDeRowsPdf(rows), ch)) return rows || [];
+  const CONC = 3;
+  for (let i = 0; i < lim; i += CONC) {
+    const slice = ordem.slice(i, Math.min(i + CONC, lim));
+    const resultados = await Promise.all(slice.map(async (id) => {
+      try {
+        return await nfeFetchJsonPdf(base + '?id=eq.' + encodeURIComponent(id) + '&select=data');
+      } catch (_) {
+        return null;
+      }
+    }));
+    for (let j = 0; j < resultados.length; j++) {
+      const rows = resultados[j];
+      if (rows && nfeMapaTemBytes(nfeMapaDeRowsPdf(rows), ch)) return rows || [];
+    }
   }
   return [];
 }
 
 /**
  * Procura o bloco da chave com filtro cs. Usa IDs reais; se a listagem falhar,
- * cai no intervalo desde..ate. Tenta cs em array e em objecto (PostgREST/@>),
- * depois like global — sem data::text (404) e sem varrer todos os binários.
+ * cai no intervalo desde..ate. Várias formas de cs (pdfs / data completo).
  */
 async function nfeProcurarChunkPdf(ch, desde, ate) {
   const base = nfeListaUrlPdf();
   const prefix = nfePrefixPdfNuvem();
-  const filtros = [
-    encodeURIComponent(JSON.stringify([{ chave: ch }])),
-    encodeURIComponent(JSON.stringify({ chave: ch })),
-  ];
+  const filtros = nfeFiltrosCsPdfChave(ch);
   let ids = [];
   try { ids = await nfeListarIdsChunksPdf(); } catch (_) { ids = []; }
   if (!ids.length) {
@@ -18962,14 +18996,15 @@ async function nfeProcurarChunkPdf(ch, desde, ate) {
       const start = Math.max(0, end - BATCH);
       const batch = ids.slice(start, end);
       if (!batch.length) continue;
-      const url = base + '?id=in.(' + batch.join(',') + ')&select=id&data-%3Epdfs=cs.' + filtro;
+      const url = base + '?id=in.(' + batch.join(',') + ')&select=id&' + filtro.col + '=cs.' + filtro.val;
       const rows = await nfeFetchJsonPdfSoft(url);
       const id = rows && rows[0] && rows[0].id;
       if (id) return String(id);
     }
   }
   for (let f = 0; f < filtros.length; f++) {
-    const url = base + '?id=like.' + prefix + '*&select=id&limit=1&data-%3Epdfs=cs.' + filtros[f];
+    const filtro = filtros[f];
+    const url = base + '?id=like.' + prefix + '*&select=id&limit=1&' + filtro.col + '=cs.' + filtro.val;
     const rows = await nfeFetchJsonPdfSoft(url);
     const id = rows && rows[0] && rows[0].id;
     if (id) return String(id);
@@ -18977,9 +19012,9 @@ async function nfeProcurarChunkPdf(ch, desde, ate) {
   return '';
 }
 
-/** Fallback quando cs falha: só blocos recentes (ver nfeChunksPdfRecentes). */
+/** Fallback quando cs falha: todos os blocos, mais novos primeiro (pára ao achar). */
 async function nfeChunksPdfPorIndice(ch) {
-  return nfeChunksPdfRecentes(ch, 12);
+  return nfeChunksPdfRecentes(ch, 9999);
 }
 
 async function nfePdfInlineDaCelula(ch) {
@@ -19007,8 +19042,12 @@ async function nfeCarregarPdfDaNuvem(ch) {
     let chunkId = '';
     let indice = null;
     try { indice = await nfeLerIndicePdfNuvem(); } catch (_) { indice = null; }
-    if (indice && indice.map && Object.prototype.hasOwnProperty.call(indice.map, ch) && indice.map[ch] != null && indice.map[ch] !== '') {
-      chunkId = nfePrefixPdfNuvem() + indice.map[ch];
+    const idxHit = indice && indice.map
+      ? (Object.prototype.hasOwnProperty.call(indice.map, ch) ? indice.map[ch]
+        : (Object.prototype.hasOwnProperty.call(indice.map, String(ch)) ? indice.map[String(ch)] : null))
+      : null;
+    if (idxHit != null && idxHit !== '') {
+      chunkId = nfePrefixPdfNuvem() + idxHit;
       rows = await nfeFetchJsonPdf(base + '?id=eq.' + encodeURIComponent(chunkId) + '&select=data');
       // Índice stale: apontava para bloco sem esta chave — procura de novo.
       if (!nfeMapaTemBytes(nfeMapaDeRowsPdf(rows), ch)) {
@@ -19048,8 +19087,9 @@ async function nfeCarregarPdfDaNuvem(ch) {
     }
     const temBytes = nfeMapaTemBytes(map, ch);
     if (temBytes) {
-      if (typeof _nfePdfsNuvem === 'object' && _nfePdfsNuvem) _nfePdfsNuvem[ch] = map[ch];
-      nfeGuardarHitNoIdb(ch, map[ch]);
+      const hit = nfeMapaHitPdf(map, ch);
+      if (typeof _nfePdfsNuvem === 'object' && _nfePdfsNuvem) _nfePdfsNuvem[ch] = hit;
+      nfeGuardarHitNoIdb(ch, hit);
     }
     return { map: map || {}, erro: false };
   } catch (e) {
@@ -52769,12 +52809,12 @@ window.addEventListener('DOMContentLoaded', async () => {
 });
 </script>
 <script>
-// v2026-12-10-nfe-pdf-popup-pc: PDF popup no clique no PC
+// v2026-12-15-nfe-pdf-acha: PDF cs alargado + varredura completa
 (function registerSwSafe() {
   if (!('serviceWorker' in navigator)) return;
   var SW_URL = '/delta-foods-equipamentos-app/sw.js';
   var SW_SCOPE = '/delta-foods-equipamentos-app/';
-  var CACHE_KEEP = 'v2026-12-10-nfe-pdf-popup-pc';
+  var CACHE_KEEP = 'v2026-12-15-nfe-pdf-acha';
 
   function tryRegister() {
     try {
