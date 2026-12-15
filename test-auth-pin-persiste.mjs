@@ -52,7 +52,7 @@ assert.ok(html.includes('lerCodigoAcessoDispositivo'));
 assert.ok(html.includes('renovarSessaoComCodigoDispositivo'));
 assert.ok(html.includes('para sempre') || html.includes('já não é preciso'));
 assert.ok(html.includes('auth-delta.js?v=2026-12-10-jwt-silent'));
-assert.ok(sw.includes('v2026-12-15-nfe-pdf-rapido'));
+assert.ok(sw.includes('v2026-12-15-nfe-pdf-sonda'));
 assert.equal(typeof auth.renovarSessaoComCodigoDispositivo, 'function');
 
 console.log('test-auth-pin-persiste: ok');
