@@ -334,7 +334,7 @@ function testUiCarga() {
   assert(canal.includes('id="canal-nfe-host"'), 'as notas renderizam-se no menu do canal');
   assert(!canal.includes('type="file"'), 'o menu do canal não carrega o zip');
   assert(html.includes('nfeNotasDoCanal(_nfeNotas, canalId)'), 'o menu do canal usa o filtro por canal');
-  assert(html.includes('v2026-12-15-nfe-pdf-honest'), 'service worker referido no index');
+  assert(html.includes('v2026-12-15-nfe-pdf-espera'), 'service worker referido no index');
   assert(!html.includes('v2026-10-21-nfe-mes-quente'), 'service worker antigo já não está no index');
   assert(!html.includes('v2026-10-21-nfe-filtros-rapidos'), 'service worker antigo já não está no index');
   assert(!html.includes('v2026-10-21-contratos-autosave'), 'service worker antigo já não está no index');
@@ -346,7 +346,7 @@ function testUiCarga() {
   assert(!html.includes('v2026-10-02-nf-mesmo-vendedor'), 'service worker referido no index');
   assert(!html.includes('v2026-10-02-vendedor-atual'), 'service worker referido no index');
   assert(!html.includes('v2026-10-02-nfe-pdf'), 'service worker referido no index');
-  assert(sw.includes('v2026-12-15-nfe-pdf-honest'), 'service worker actualizado');
+  assert(sw.includes('v2026-12-15-nfe-pdf-espera'), 'service worker actualizado');
   assert(!sw.includes('v2026-10-21-nfe-mes-quente'), 'service worker antigo já não está no sw');
   assert(!sw.includes('v2026-10-21-nfe-filtros-rapidos'), 'service worker antigo já não está no sw');
   assert(!sw.includes('v2026-10-21-contratos-autosave'), 'service worker antigo já não está no sw');
@@ -2377,8 +2377,8 @@ async function testPdfTabletNuvem() {
   global.toast = (m) => { toastsVazio.push(String(m)); };
   const apiVazio = loadNfeUi([notaLeve()], '', 'nfe');
   await apiVazio.nfeAbrirPdf(chave);
-  assert(toastsVazio.some(t => /localizar este PDF|índice dos PDF|Não consegui ler o PDF/i.test(t)), 'sem bytes não mente «não tem» à primeira, veio ' + toastsVazio.join('|'));
-  assert(!toastsVazio.some(t => /não tem o PDF na nuvem/i.test(t)), 'primeira falha não usa «não tem na nuvem»');
+  assert(toastsVazio.some(t => /não tem o PDF na nuvem|localizar|Não consegui ler o PDF/i.test(t)), 'sem bytes no arquivo avisa, veio ' + toastsVazio.join('|'));
+  assert(!toastsVazio.some(t => t.indexOf('Esta NF não tem PDF.') >= 0), 'não usa a mensagem genérica');
 
   const fetchesInd = [];
   global._nfePdfChunks = 4;

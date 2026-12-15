@@ -1,6 +1,6 @@
-// Service Worker v2026-12-15-nfe-pdf-honest — PDF sem toast mentiroso + scan rápido
+// Service Worker v2026-12-15-nfe-pdf-espera — PDF espera índice e abre neste clique
 // Mantém-se registado (obrigatório para «Instalar aplicação» / PWA standalone).
-const CACHE = 'v2026-12-15-nfe-pdf-honest';
+const CACHE = 'v2026-12-15-nfe-pdf-espera';
 
 self.addEventListener('install', e => {
   self.skipWaiting();
