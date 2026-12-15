@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- dfb-build: v2026-12-15-nfe-pdf-indice PDF: índice cobre + open O(1) -->
+<!-- dfb-build: v2026-12-15-nfe-pdf-click PDF: clique sem await reparação -->
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
@@ -19196,21 +19196,13 @@ async function nfeCarregarPdfDaNuvem(ch) {
 
     let indice = null;
     try { indice = await nfeLerIndicePdfNuvem(); } catch (_) { indice = null; }
-    let cobre = indice && Number.isFinite(Number(indice.cobre)) ? Number(indice.cobre) : 0;
-    // Índice legado / incompleto: espera um bocadinho pela reparação partilhada.
-    if (total > 0 && cobre < total) {
-      try {
-        const reparado = await Promise.race([
-          nfeRepararIndicePdfSeIncompleto(),
-          new Promise((resolve) => setTimeout(() => resolve(null), 25000)),
-        ]);
-        if (reparado && reparado.map) {
-          indice = reparado;
-          cobre = Number.isFinite(Number(reparado.cobre)) ? Number(reparado.cobre) : cobre;
-        }
-      } catch (_) {}
-    }
+    const cobre = indice && Number.isFinite(Number(indice.cobre)) ? Number(indice.cobre) : 0;
     const indiceCompleto = total > 0 && cobre >= total;
+    // NUNCA await da reparação no clique — descarregar 230 JSONB estoura timeout PDF.
+    // Dispara em fundo se ainda incompleto.
+    if (total > 0 && !indiceCompleto) {
+      try { nfeRepararIndicePdfSeIncompleto(); } catch (_) {}
+    }
 
     const idxHit = indice && indice.map
       ? (Object.prototype.hasOwnProperty.call(indice.map, ch) ? indice.map[ch]
@@ -19222,9 +19214,10 @@ async function nfeCarregarPdfDaNuvem(ch) {
     if (idxHit != null && idxHit !== '') {
       chunkId = nfePrefixPdfNuvem() + idxHit;
       try {
+        // Sem retry longo: se falhar, a sonda continua dentro do prazo do clique.
         rows = await nfeFetchJsonPdf(
           base + '?id=eq.' + encodeURIComponent(chunkId) + '&select=data',
-          { timeoutMs: 30000, retry: true, skipAuthEnsure: true }
+          { timeoutMs: 12000, retry: false, skipAuthEnsure: true }
         );
       } catch (_) { rows = null; }
       if (!nfeMapaTemBytes(nfeMapaDeRowsPdf(rows), ch)) {
@@ -19233,7 +19226,7 @@ async function nfeCarregarPdfDaNuvem(ch) {
       }
     }
 
-    // Sem ponteiro: sonda TODOS os blocos só com select=id (como um índice vivo).
+    // Sem ponteiro: sonda leve (select=id) em TODOS os blocos, prazo curto.
     if (!chunkId) {
       let ids = [];
       try { ids = await nfeListarIdsChunksPdf(); } catch (_) { ids = []; }
@@ -19243,15 +19236,15 @@ async function nfeCarregarPdfDaNuvem(ch) {
       }
       chunkId = await nfeSondarIdChunkPdf(ch, ids, {
         maxIds: ids.length || 48,
-        deadline: Date.now() + 22000,
-        softMs: 2500,
-        conc: 10,
+        deadline: Date.now() + 12000,
+        softMs: 1500,
+        conc: 16,
       });
       if (chunkId) {
         try {
           rows = await nfeFetchJsonPdf(
             base + '?id=eq.' + encodeURIComponent(chunkId) + '&select=data',
-            { timeoutMs: 30000, retry: true, skipAuthEnsure: true }
+            { timeoutMs: 20000, retry: true, skipAuthEnsure: true }
           );
         } catch (_) {
           rows = null;
@@ -19262,10 +19255,7 @@ async function nfeCarregarPdfDaNuvem(ch) {
 
     if (!rows) rows = [];
     let map = nfeMapaDeRowsPdf(rows);
-    if (!nfeMapaTemBytes(map, ch)) {
-      const inline = await nfePdfInlineDaCelula(ch);
-      if (inline) map = Object.assign({}, map || {}, inline);
-    }
+    // Não descarregar nfe_emitidas inteiro no clique (célula enorme → timeout PDF).
     const temBytes = nfeMapaTemBytes(map, ch);
     if (temBytes) {
       const hit = nfeMapaHitPdf(map, ch);
@@ -19274,7 +19264,6 @@ async function nfeCarregarPdfDaNuvem(ch) {
       if (chunkId) nfeMarcarIndicePdfChave(ch, chunkId);
       return { map: map || {}, erro: false, indiceCompleto: true };
     }
-    // Só declarar «não tem» quando o índice cobre todos os blocos.
     if (!indiceCompleto) {
       return { map: {}, erro: true, indiceIncompleto: true };
     }
@@ -19660,7 +19649,7 @@ async function nfeAbrirPdf(chave) {
               const err = new Error('timeout PDF');
               err.status = 408;
               rej(err);
-            }, 40000);
+            }, 55000);
             if (pendente && typeof pendente.finally === 'function') {
               pendente.finally(() => { try { clearTimeout(t); } catch (_) {} });
             }
@@ -53003,12 +52992,12 @@ window.addEventListener('DOMContentLoaded', async () => {
 });
 </script>
 <script>
-// v2026-12-15-nfe-pdf-indice: PDF índice cobre + open O(1)
+// v2026-12-15-nfe-pdf-click: PDF clique sem await reparação
 (function registerSwSafe() {
   if (!('serviceWorker' in navigator)) return;
   var SW_URL = '/delta-foods-equipamentos-app/sw.js';
   var SW_SCOPE = '/delta-foods-equipamentos-app/';
-  var CACHE_KEEP = 'v2026-12-15-nfe-pdf-indice';
+  var CACHE_KEEP = 'v2026-12-15-nfe-pdf-click';
 
   function tryRegister() {
     try {

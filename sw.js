@@ -1,6 +1,6 @@
-// Service Worker v2026-12-15-nfe-pdf-indice — PDF índice cobre + open O(1)
+// Service Worker v2026-12-15-nfe-pdf-click — PDF clique sem await reparação
 // Mantém-se registado (obrigatório para «Instalar aplicação» / PWA standalone).
-const CACHE = 'v2026-12-15-nfe-pdf-indice';
+const CACHE = 'v2026-12-15-nfe-pdf-click';
 
 self.addEventListener('install', e => {
   self.skipWaiting();

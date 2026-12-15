@@ -63,7 +63,7 @@ assert.equal(auth.accessTokenAuth(), 'AT-SILENT');
 assert.ok(html.includes('renovarSessaoComCodigoDispositivo'));
 assert.ok(html.includes('ensureAuthAccessToken'));
 assert.ok(html.includes('pinCacheGet'));
-assert.ok(html.includes('v2026-12-15-nfe-pdf-indice'));
+assert.ok(html.includes('v2026-12-15-nfe-pdf-click'));
 
 // extract ensureAuthAccessToken and simulate: no access, refresh hard-fail, secret ok
 function extractEnsure() {
