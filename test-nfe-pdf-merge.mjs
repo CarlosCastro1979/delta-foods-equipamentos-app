@@ -82,6 +82,7 @@ const sandbox = {
   nfeListaUrlPdf: () => 'https://example.test/lista',
   nfePrefixPdfNuvem: () => 'nfe_pdfs_',
   nfeIdIndicePdf: () => 'nfe_pdfs_indice',
+  _nfeRepararIndicePromise: null,
   nfeLerIndicePdfNuvem: async () => sandbox._nfeIndicePdfMem,
   nfeFetchJsonPdf: async (url) => {
     const u = String(url);
@@ -100,11 +101,12 @@ const sandbox = {
     }
     return [];
   },
-  nfeGravarIndicePdf: async (map, ate) => {
-    sandbox._nfeIndicePdfMem = { ate, map };
+  nfeGravarIndicePdf: async (map, ate, cobre) => {
+    const c = Number.isFinite(Number(cobre)) ? Number(cobre) : 0;
+    sandbox._nfeIndicePdfMem = { ate, map, cobre: c };
     store.set('nfe_pdfs_indice', {
       id: 'nfe_pdfs_indice',
-      data: { __format: 'nfe_pdfs_indice', ate, chunks: map },
+      data: { __format: 'nfe_pdfs_indice', ate, cobre: c, chunks: map },
     });
     return true;
   },
@@ -127,13 +129,15 @@ const mapLegado = await sandbox.nfeMapaChavesDosChunks(0, 1);
 assert(mapLegado[chaveA] === 0, 'bloco 0 mapeia A');
 
 const chunksB = [[{ chave: chaveB, b64: 'JVBERi0y', nome: 'b.pdf' }]];
-const mapMerge = await sandbox.nfeIndicePdfCompletoParaGravar(1, chunksB, 2);
-assert(mapMerge[chaveA] === 0, '2.ª carga mantém A no índice, veio ' + JSON.stringify(mapMerge));
+const planoMerge = await sandbox.nfeIndicePdfCompletoParaGravar(1, chunksB, 2);
+const mapMerge = planoMerge.map || planoMerge;
+assert(mapMerge[chaveA] === 0, '2.ª carga mantém A no índice, veio ' + JSON.stringify(planoMerge));
 assert(mapMerge[chaveB] === 1, '2.ª carga acrescenta B no índice');
+assert(planoMerge.cobre === 2, 'acréscimo marca cobre=totalChunks');
 
-sandbox._nfeIndicePdfMem = { ate: -1, map: { [chaveB]: 1 } };
+sandbox._nfeIndicePdfMem = { ate: 0, map: { [chaveB]: 1 }, cobre: 0 };
 const reparado = await sandbox.nfeRepararIndicePdfSeIncompleto();
-assert(reparado && reparado.ate === 0, 'repara ate incompleto');
+assert(reparado && reparado.cobre === 1, 'repara cobre incompleto, veio ' + JSON.stringify(reparado));
 assert(reparado.map[chaveA] === 0, 'reparação recupera A a partir dos bytes');
 
 console.log('ok nfe-pdf-merge');

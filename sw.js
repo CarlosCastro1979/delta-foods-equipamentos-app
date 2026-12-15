@@ -1,6 +1,6 @@
-// Service Worker v2026-12-15-nfe-pdf-sonda — PDF sonda 1-a-1 rápida nos recentes
+// Service Worker v2026-12-15-nfe-pdf-indice — PDF índice cobre + open O(1)
 // Mantém-se registado (obrigatório para «Instalar aplicação» / PWA standalone).
-const CACHE = 'v2026-12-15-nfe-pdf-sonda';
+const CACHE = 'v2026-12-15-nfe-pdf-indice';
 
 self.addEventListener('install', e => {
   self.skipWaiting();
