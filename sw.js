@@ -1,6 +1,6 @@
-// Service Worker v2026-12-15-nfe-pdf-click — PDF clique sem await reparação
+// Service Worker v2026-12-15-nfe-pdf-recentes — PDF ler blocos recentes se cs falhar
 // Mantém-se registado (obrigatório para «Instalar aplicação» / PWA standalone).
-const CACHE = 'v2026-12-15-nfe-pdf-click';
+const CACHE = 'v2026-12-15-nfe-pdf-recentes';
 
 self.addEventListener('install', e => {
   self.skipWaiting();
