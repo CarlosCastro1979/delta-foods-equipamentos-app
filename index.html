@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- dfb-build: v2026-12-15-nfe-pdf-click PDF: clique sem await reparação -->
+<!-- dfb-build: v2026-12-15-nfe-pdf-recentes PDF: ler blocos recentes se cs falhar -->
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
@@ -19177,6 +19177,42 @@ async function nfePdfInlineDaCelula(ch) {
 }
 
 /**
+ * Último recurso para NF recentes: ler select=data dos blocos mais novos.
+ * O filtro cs no PostgREST falha/omite; Novembro+ vive nestes blocos.
+ */
+async function nfeLerBytesBlocosRecentes(ch, ids, opts) {
+  opts = opts || {};
+  const base = nfeListaUrlPdf();
+  if (!base || !ch || !ids || !ids.length) return { rows: null, chunkId: '' };
+  const maxN = Math.min(40, Math.max(1, Number(opts.maxBlocos) || 32), ids.length);
+  const deadline = Number(opts.deadline) > 0 ? Number(opts.deadline) : (Date.now() + 28000);
+  const ordem = ids.slice().reverse().slice(0, maxN);
+  const CONC = 2;
+  for (let i = 0; i < ordem.length; i += CONC) {
+    if (Date.now() > deadline) break;
+    const slice = ordem.slice(i, i + CONC);
+    const resultados = await Promise.all(slice.map(async (id) => {
+      try {
+        const rows = await nfeFetchJsonPdf(
+          base + '?id=eq.' + encodeURIComponent(id) + '&select=data',
+          { timeoutMs: 10000, retry: false, skipAuthEnsure: true }
+        );
+        return { id: id, rows: rows };
+      } catch (_) {
+        return { id: id, rows: null };
+      }
+    }));
+    for (let j = 0; j < resultados.length; j++) {
+      const r = resultados[j];
+      if (r.rows && nfeMapaTemBytes(nfeMapaDeRowsPdf(r.rows), ch)) {
+        return { rows: r.rows, chunkId: r.id };
+      }
+    }
+  }
+  return { rows: null, chunkId: '' };
+}
+
+/**
  * O tablet não tem o IndexedDB do PC. O binário está nos blocos nfe_pdfs_N
  * (ou, se coube, na célula da nota). Uma leitura falhada não é «não tem PDF».
  */
@@ -19253,9 +19289,26 @@ async function nfeCarregarPdfDaNuvem(ch) {
       }
     }
 
+    // cs/índice falharam: NF de Novembro+ estão nos blocos novos — ler bytes aí.
+    if (!chunkId || !nfeMapaTemBytes(nfeMapaDeRowsPdf(rows), ch)) {
+      let idsRec = [];
+      try { idsRec = await nfeListarIdsChunksPdf(); } catch (_) { idsRec = []; }
+      if (!idsRec.length && total > 0) {
+        const prefix = nfePrefixPdfNuvem();
+        for (let i = 0; i < total; i++) idsRec.push(prefix + i);
+      }
+      const recente = await nfeLerBytesBlocosRecentes(ch, idsRec, {
+        maxBlocos: 36,
+        deadline: Date.now() + 30000,
+      });
+      if (recente && recente.rows && nfeMapaTemBytes(nfeMapaDeRowsPdf(recente.rows), ch)) {
+        rows = recente.rows;
+        chunkId = recente.chunkId || '';
+      }
+    }
+
     if (!rows) rows = [];
     let map = nfeMapaDeRowsPdf(rows);
-    // Não descarregar nfe_emitidas inteiro no clique (célula enorme → timeout PDF).
     const temBytes = nfeMapaTemBytes(map, ch);
     if (temBytes) {
       const hit = nfeMapaHitPdf(map, ch);
@@ -19649,7 +19702,7 @@ async function nfeAbrirPdf(chave) {
               const err = new Error('timeout PDF');
               err.status = 408;
               rej(err);
-            }, 55000);
+            }, 65000);
             if (pendente && typeof pendente.finally === 'function') {
               pendente.finally(() => { try { clearTimeout(t); } catch (_) {} });
             }
@@ -52992,12 +53045,12 @@ window.addEventListener('DOMContentLoaded', async () => {
 });
 </script>
 <script>
-// v2026-12-15-nfe-pdf-click: PDF clique sem await reparação
+// v2026-12-15-nfe-pdf-recentes: PDF ler blocos recentes se cs falhar
 (function registerSwSafe() {
   if (!('serviceWorker' in navigator)) return;
   var SW_URL = '/delta-foods-equipamentos-app/sw.js';
   var SW_SCOPE = '/delta-foods-equipamentos-app/';
-  var CACHE_KEEP = 'v2026-12-15-nfe-pdf-click';
+  var CACHE_KEEP = 'v2026-12-15-nfe-pdf-recentes';
 
   function tryRegister() {
     try {
