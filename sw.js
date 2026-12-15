@@ -1,6 +1,6 @@
-// Service Worker v2026-12-15-nfe-pdf-cobre — PDF cobre só avança se o bloco leu
+// Service Worker v2026-12-15-nfe-pdf-janela — PDF overlay na app, janela não fecha
 // Mantém-se registado (obrigatório para «Instalar aplicação» / PWA standalone).
-const CACHE = 'v2026-12-15-nfe-pdf-cobre';
+const CACHE = 'v2026-12-15-nfe-pdf-janela';
 
 self.addEventListener('install', e => {
   self.skipWaiting();

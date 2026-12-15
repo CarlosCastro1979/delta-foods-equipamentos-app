@@ -304,8 +304,8 @@ check('scorecard email: só tabela, sem saudação', () => {
 });
 
 check('Cache SW / dfb-build alinhados (dist-sem-equip-auto)', () => {
-  assert.ok(html.includes('v2026-12-15-nfe-pdf-cobre'));
-  assert.ok(sw.includes('v2026-12-15-nfe-pdf-cobre'));
+  assert.ok(html.includes('v2026-12-15-nfe-pdf-janela'));
+  assert.ok(sw.includes('v2026-12-15-nfe-pdf-janela'));
   assert.ok(/<!--\s*dfb-build:[^>]*nfe-pdf-cobre[^>]*-->/.test(html.slice(0, 400)));
 });
 
