@@ -334,7 +334,7 @@ function testUiCarga() {
   assert(canal.includes('id="canal-nfe-host"'), 'as notas renderizam-se no menu do canal');
   assert(!canal.includes('type="file"'), 'o menu do canal não carrega o zip');
   assert(html.includes('nfeNotasDoCanal(_nfeNotas, canalId)'), 'o menu do canal usa o filtro por canal');
-  assert(html.includes('v2026-12-15-nfe-pdf-cobre'), 'service worker referido no index');
+  assert(html.includes('v2026-12-15-nfe-pdf-janela'), 'service worker referido no index');
   assert(!html.includes('v2026-10-21-nfe-mes-quente'), 'service worker antigo já não está no index');
   assert(!html.includes('v2026-10-21-nfe-filtros-rapidos'), 'service worker antigo já não está no index');
   assert(!html.includes('v2026-10-21-contratos-autosave'), 'service worker antigo já não está no index');
@@ -346,7 +346,7 @@ function testUiCarga() {
   assert(!html.includes('v2026-10-02-nf-mesmo-vendedor'), 'service worker referido no index');
   assert(!html.includes('v2026-10-02-vendedor-atual'), 'service worker referido no index');
   assert(!html.includes('v2026-10-02-nfe-pdf'), 'service worker referido no index');
-  assert(sw.includes('v2026-12-15-nfe-pdf-cobre'), 'service worker actualizado');
+  assert(sw.includes('v2026-12-15-nfe-pdf-janela'), 'service worker actualizado');
   assert(!sw.includes('v2026-10-21-nfe-mes-quente'), 'service worker antigo já não está no sw');
   assert(!sw.includes('v2026-10-21-nfe-filtros-rapidos'), 'service worker antigo já não está no sw');
   assert(!sw.includes('v2026-10-21-contratos-autosave'), 'service worker antigo já não está no sw');
@@ -1386,8 +1386,12 @@ function testCargaLeve() {
   assert(html.includes('nfeLerBytesBlocosRecentes'), 'fallback lê bytes dos blocos recentes');
   assert(html.includes('nfeMapaHitPdf'), 'lookup de chave string/número');
   assert(html.includes('function nfeAbrirJanelaPdfImediata('), 'PC/tablet abrem a janela no gesto do clique');
+  assert(html.includes('nfe-pdf-overlay') && html.includes('nfePdfOverlayMostrar'), 'PDF abre no overlay da app');
+  assert(html.includes('nfeEscreverPdfNaJanela') && !html.includes('popup.location.replace'), 'janela recebe iframe, não location=blob');
   const abrirPdfFn = html.slice(html.indexOf('async function nfeAbrirPdf('), html.indexOf('async function nfeEntregarWhatsapp('));
   assert(abrirPdfFn.includes('nfeAbrirJanelaPdfImediata()'), 'nfeAbrirPdf usa janela imediata');
+  assert(abrirPdfFn.includes('nfePdfOverlayMostrar') && abrirPdfFn.includes('nfePdfOverlayErro'), 'falha fica no overlay');
+  assert(!/popup\.close\s*\(/.test(abrirPdfFn), 'falha não fecha a janela');
   assert(!/nfeEhTelemovel\(\)\s*&&/.test(abrirPdfFn), 'abrir PDF já não limita o popup ao telemóvel');
   const vista = html.slice(html.indexOf('async function nfeMontarVista('), html.indexOf('async function nfeMontarVista(') + 400);
   const canal = html.slice(html.indexOf('async function nfeMontarCanal('), html.indexOf('async function nfeMontarCanal(') + 400);
@@ -2266,6 +2270,9 @@ async function testPdfTabletNuvem() {
   assert(!toastsAbrir.some(t => /não tem PDF|nao tem pdf|sem pdf/i.test(t)), 'abrir com bloco na nuvem não diz que não tem PDF, veio ' + toastsAbrir.join('|'));
   assert(fetches.some(u => u.indexOf('nfe_pdfs_') >= 0 && u.indexOf('select=data') >= 0), 'abrir pede o bloco da nuvem, veio ' + fetches.join('|'));
   assert(abertos.indexOf('about:blank') === 0, 'no tablet a janela abre no toque, antes do PDF chegar');
+  assert(!abertos.includes('close'), 'tablet não fecha a janela');
+  assert(String(apiAbrir.el('nfe-pdf-overlay').style.display) === 'flex', 'overlay abre com o PDF');
+  assert(String(apiAbrir.el('nfe-pdf-overlay-body').innerHTML).indexOf('blob:nfe-teste') >= 0, 'overlay mostra o iframe do PDF');
   assert(blobs.some(b => b && b.size > 0), 'abrir recebe um PDF não vazio');
   const aberto = blobs.find(b => b && b.size > 0);
   assert(Buffer.from(await aberto.arrayBuffer()).equals(junto), 'o número abre o PDF junto que estava só no bloco');
@@ -2290,8 +2297,10 @@ async function testPdfTabletNuvem() {
   const apiPcPdf = loadNfeUi([notaLeve()], '', 'nfe');
   await apiPcPdf.nfeAbrirPdf(chave);
   assert(abertosPcPdf[0] === 'about:blank', 'PC abre about:blank no clique, veio ' + abertosPcPdf.join('|'));
-  assert(abertosPcPdf.some(u => u === 'blob:nfe-teste'), 'PC navega a janela para o blob do PDF');
+  assert(!abertosPcPdf.includes('close'), 'PC não fecha a janela');
   assert(!abertosPcPdf.includes('blocked-late-open'), 'PC não tenta window.open do blob depois do await');
+  assert(String(apiPcPdf.el('nfe-pdf-overlay').style.display) === 'flex', 'PC overlay abre');
+  assert(String(apiPcPdf.el('nfe-pdf-overlay-body').innerHTML).indexOf('blob:nfe-teste') >= 0, 'PC overlay mostra o PDF');
   assert(!toastsPcPdf.some(t => /não tem PDF|Não consegui ler|descarregado/i.test(t)), 'PC abre sem toast de falha, veio ' + toastsPcPdf.join('|'));
   assert(blobs.some(b => b && b.size > 0), 'PC recebe PDF não vazio');
 
@@ -2304,8 +2313,9 @@ async function testPdfTabletNuvem() {
   global.toast = (m) => { toastsBlocked.push(String(m)); };
   const apiBlocked = loadNfeUi([notaLeve()], '', 'nfe');
   await apiBlocked.nfeAbrirPdf(chave);
-  assert(toastsBlocked.some(t => /descarregado|Transferências/i.test(t)), 'popup bloqueado avisa descarga, veio ' + toastsBlocked.join('|'));
-  assert((global._nfeAnchorClicks || []).some(c => c && c.download), 'popup bloqueado dispara download do PDF, veio ' + JSON.stringify(global._nfeAnchorClicks || []));
+  assert(String(apiBlocked.el('nfe-pdf-overlay').style.display) === 'flex', 'popup bloqueado ainda abre o overlay');
+  assert(String(apiBlocked.el('nfe-pdf-overlay-body').innerHTML).indexOf('blob:nfe-teste') >= 0, 'popup bloqueado mostra o PDF no overlay');
+  assert(blobs.some(b => b && b.size > 0), 'popup bloqueado recebe PDF, veio ' + toastsBlocked.join('|'));
 
   const partilhas = [];
   blobs.length = 0;
@@ -2381,6 +2391,8 @@ async function testPdfTabletNuvem() {
   await apiVazio.nfeAbrirPdf(chave);
   assert(toastsVazio.some(t => /não tem o PDF na nuvem|localizar|Não consegui ler o PDF/i.test(t)), 'sem bytes no arquivo avisa, veio ' + toastsVazio.join('|'));
   assert(!toastsVazio.some(t => t.indexOf('Esta NF não tem PDF.') >= 0), 'não usa a mensagem genérica');
+  assert(String(apiVazio.el('nfe-pdf-overlay').style.display) === 'flex', 'falha deixa o overlay aberto');
+  assert(String(apiVazio.el('nfe-pdf-overlay-body').innerHTML).length > 0, 'falha escreve a mensagem no overlay');
 
   const fetchesInd = [];
   global._nfePdfChunks = 4;

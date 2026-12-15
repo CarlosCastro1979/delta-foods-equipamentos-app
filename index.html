@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- dfb-build: v2026-12-15-nfe-pdf-cobre PDF: cobre só avança se o bloco leu -->
+<!-- dfb-build: v2026-12-15-nfe-pdf-janela PDF: overlay na app, janela não fecha -->
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
@@ -1073,6 +1073,46 @@
     padding: 20px;
   }
   .modal-overlay.open { display: flex; }
+
+  .nfe-pdf-overlay {
+    display: none;
+    position: fixed;
+    inset: 0;
+    z-index: 1600;
+    background: #0f172a;
+    flex-direction: column;
+  }
+  .nfe-pdf-overlay.open { display: flex; }
+  .nfe-pdf-overlay-bar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 14px;
+    background: #111827;
+    color: #e2e8f0;
+    flex-shrink: 0;
+  }
+  .nfe-pdf-overlay-bar span { flex: 1; font-size: 13px; font-weight: 600; }
+  .nfe-pdf-overlay-bar button {
+    border: 0;
+    background: #334155;
+    color: #fff;
+    border-radius: 8px;
+    padding: 8px 12px;
+    font: inherit;
+    cursor: pointer;
+  }
+  .nfe-pdf-overlay-bar button.nfe-pdf-overlay-x { background: var(--accent); }
+  .nfe-pdf-overlay-body {
+    flex: 1;
+    min-height: 0;
+    background: #fff;
+    color: #334155;
+    font-family: var(--font-main);
+    padding: 0;
+  }
+  .nfe-pdf-overlay-body iframe { display: block; width: 100%; height: 100%; border: 0; }
+  .nfe-pdf-overlay-msg { padding: 28px 24px; font-size: 15px; line-height: 1.5; }
 
   .modal {
     background: var(--surface);
@@ -2254,6 +2294,14 @@ var _unused_placeholder = 1;
   </div>
 </header>
 
+<div id="nfe-pdf-overlay" class="nfe-pdf-overlay" hidden>
+  <div class="nfe-pdf-overlay-bar">
+    <span id="nfe-pdf-overlay-title">PDF</span>
+    <button type="button" id="nfe-pdf-overlay-dl" style="display:none" onclick="nfeDescarregarPdfOverlay()">Descarregar</button>
+    <button type="button" class="nfe-pdf-overlay-x" onclick="nfeFecharPdfOverlay()">Fechar</button>
+  </div>
+  <div id="nfe-pdf-overlay-body" class="nfe-pdf-overlay-body"></div>
+</div>
 <div id="login-overlay" class="login-overlay" style="display:none">
   <div class="login-card">
     <div class="login-icon">👤</div>
@@ -19256,8 +19304,9 @@ async function nfeLerBytesBlocosRecentes(ch, ids, opts) {
   if (!base || !ch || !ids || !ids.length) {
     return { rows: null, chunkId: '', lidosOk: 0, falhas: 0 };
   }
-  const maxN = Math.min(80, Math.max(1, Number(opts.maxBlocos) || 48), ids.length);
+  const maxN = Math.min(Math.max(1, Number(opts.maxBlocos) || ids.length), ids.length);
   const deadline = Number(opts.deadline) > 0 ? Number(opts.deadline) : (Date.now() + 25000);
+  const toMs = Number(opts.timeoutMs) > 0 ? Number(opts.timeoutMs) : 8000;
   const ordem = ids.slice().reverse().slice(0, maxN);
   const CONC = 3;
   let lidosOk = 0;
@@ -19265,12 +19314,15 @@ async function nfeLerBytesBlocosRecentes(ch, ids, opts) {
   let falhaAuth = false;
   for (let i = 0; i < ordem.length; i += CONC) {
     if (Date.now() > deadline) break;
+    if (typeof opts.onProgress === 'function') {
+      try { opts.onProgress(Math.min(i + CONC, ordem.length), ordem.length); } catch (_) {}
+    }
     const slice = ordem.slice(i, i + CONC);
     const resultados = await Promise.all(slice.map(async (id) => {
       try {
         const rows = await nfeFetchJsonPdf(
           base + '?id=eq.' + encodeURIComponent(id) + '&select=data',
-          { timeoutMs: 8000, retry: false, skipAuthEnsure: true }
+          { timeoutMs: toMs, retry: false, skipAuthEnsure: true }
         );
         return { id: id, rows: rows, ok: true, status: 0 };
       } catch (e) {
@@ -19353,8 +19405,12 @@ async function nfeCarregarPdfDaNuvem(ch) {
         for (let i = 0; i < total; i++) idsRec.push(prefix + i);
       }
       const recente = await nfeLerBytesBlocosRecentes(ch, idsRec, {
-        maxBlocos: 80,
-        deadline: Date.now() + 25000,
+        maxBlocos: idsRec.length,
+        deadline: Date.now() + 90000,
+        timeoutMs: 15000,
+        onProgress: function (feito, totalBlocos) {
+          nfePdfOverlayProgresso(feito, totalBlocos);
+        },
       });
       lidosOk += Number(recente && recente.lidosOk) || 0;
       if (recente && recente.falhaAuth) falhaAuth = true;
@@ -19726,17 +19782,111 @@ function nfeErroSemFicheiro(err) {
   return !!(err && (err.name === 'TypeError' || err.name === 'DataError' || err.name === 'NotSupportedError'));
 }
 
+let _nfePdfOverlayUrl = '';
+let _nfePdfOverlayFile = null;
+
+function nfePdfOverlayEl(id) {
+  try {
+    return (typeof document !== 'undefined' && document.getElementById) ? document.getElementById(id) : null;
+  } catch (_) { return null; }
+}
+
+function nfePdfOverlayAbrir(titulo, htmlCorpo) {
+  const ov = nfePdfOverlayEl('nfe-pdf-overlay');
+  const title = nfePdfOverlayEl('nfe-pdf-overlay-title');
+  const body = nfePdfOverlayEl('nfe-pdf-overlay-body');
+  const dl = nfePdfOverlayEl('nfe-pdf-overlay-dl');
+  if (title) title.textContent = titulo || 'PDF';
+  if (body) body.innerHTML = htmlCorpo || '';
+  if (dl) dl.style.display = 'none';
+  if (ov) {
+    try { ov.hidden = false; ov.removeAttribute('hidden'); } catch (_) {}
+    ov.style.display = 'flex';
+    try { ov.classList.add('open'); } catch (_) {}
+  }
+}
+
+function nfePdfOverlayEstaAberto() {
+  const ov = nfePdfOverlayEl('nfe-pdf-overlay');
+  if (!ov) return false;
+  if (ov.style && ov.style.display === 'flex') return true;
+  try { if (ov.classList && ov.classList.contains('open')) return true; } catch (_) {}
+  return false;
+}
+
+function nfePdfOverlayProgresso(feito, total) {
+  if (!nfePdfOverlayEstaAberto()) return;
+  const n = Number(feito) || 0;
+  const t = Number(total) || 0;
+  const msg = t > 0
+    ? ('A localizar o PDF no arquivo… ' + n + ' / ' + t)
+    : 'A localizar o PDF no arquivo…';
+  nfePdfOverlayAbrir(msg, '<div class="nfe-pdf-overlay-msg">' + msg + '</div>');
+}
+
+function nfePdfOverlayErro(msg) {
+  const texto = String(msg || 'Não consegui abrir este PDF.');
+  nfePdfOverlayAbrir('PDF', '<div class="nfe-pdf-overlay-msg">' + texto.replace(/[&<>]/g, function (c) {
+    return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c];
+  }) + '</div>');
+}
+
+function nfePdfOverlayMostrar(url, file) {
+  _nfePdfOverlayFile = file || null;
+  if (_nfePdfOverlayUrl && _nfePdfOverlayUrl !== url) {
+    try { URL.revokeObjectURL(_nfePdfOverlayUrl); } catch (_) {}
+  }
+  _nfePdfOverlayUrl = url || '';
+  const nome = (file && file.name) ? String(file.name) : 'PDF';
+  const src = String(url || '').replace(/"/g, '');
+  nfePdfOverlayAbrir(nome, '<iframe title="PDF" src="' + src + '"></iframe>');
+  const dl = nfePdfOverlayEl('nfe-pdf-overlay-dl');
+  if (dl) dl.style.display = file ? '' : 'none';
+}
+
+function nfeDescarregarPdfOverlay() {
+  if (_nfePdfOverlayFile) {
+    try { nfeDescarregarPdf(_nfePdfOverlayFile); } catch (_) {}
+  }
+}
+
+function nfeFecharPdfOverlay() {
+  const ov = nfePdfOverlayEl('nfe-pdf-overlay');
+  if (ov) {
+    ov.style.display = 'none';
+    try { ov.classList.remove('open'); ov.hidden = true; } catch (_) {}
+  }
+  const body = nfePdfOverlayEl('nfe-pdf-overlay-body');
+  if (body) body.innerHTML = '';
+  if (_nfePdfOverlayUrl) {
+    try { URL.revokeObjectURL(_nfePdfOverlayUrl); } catch (_) {}
+    _nfePdfOverlayUrl = '';
+  }
+  _nfePdfOverlayFile = null;
+}
+
+/** Escreve o PDF na janela (iframe). location=blob fecha a aba no Chrome (descarrega e some). */
+function nfeEscreverPdfNaJanela(popup, url) {
+  if (!popup || popup.closed || !url) return false;
+  const src = String(url).replace(/"/g, '');
+  const html = '<!DOCTYPE html><html><head><meta charset="utf-8"><title>PDF</title></head>'
+    + '<body style="margin:0;background:#0f172a">'
+    + '<iframe src="' + src + '" style="border:0;width:100%;height:100vh"></iframe></body></html>';
+  try {
+    if (popup.document && typeof popup.document.write === 'function') {
+      popup.document.open();
+      popup.document.write(html);
+      if (typeof popup.document.close === 'function') popup.document.close();
+      try { popup.focus(); } catch (_) {}
+      return true;
+    }
+  } catch (_) {}
+  return false;
+}
+
 /** Devolve true se a janela/aba do PDF ficou utilizável. */
 function nfeAbrirBlobPdf(url, popup) {
-  if (popup && !popup.closed) {
-    try {
-      if (popup.location) {
-        if (typeof popup.location.replace === 'function') popup.location.replace(url);
-        else popup.location.href = url;
-        return true;
-      }
-    } catch (_) {}
-  }
+  if (nfeEscreverPdfNaJanela(popup, url)) return true;
   let aberto = false;
   try {
     if (typeof window !== 'undefined' && typeof window.open === 'function') {
@@ -19752,13 +19902,12 @@ function nfeAbrirBlobPdf(url, popup) {
     if (document.body) document.body.appendChild(a);
     a.click();
     if (a.remove) a.remove();
-    // target=_blank depois do await também pode ser bloqueado — o caller faz download.
     return false;
   }
   return !!aberto;
 }
 
-/** Janela no gesto do clique (PC e tablet). Depois do await o Chrome bloqueia popups. */
+/** Janela no gesto do clique. O Chrome fecha a aba se depois fizermos location=blob. */
 function nfeAbrirJanelaPdfImediata() {
   if (typeof window === 'undefined' || typeof window.open !== 'function') return null;
   let popup = null;
@@ -19768,7 +19917,7 @@ function nfeAbrirJanelaPdfImediata() {
       if (popup.document && typeof popup.document.write === 'function') {
         popup.document.write(
           '<!DOCTYPE html><html><head><meta charset="utf-8"><title>A carregar PDF…</title></head>'
-          + '<body style="font-family:system-ui,sans-serif;padding:24px;color:#334155">A carregar o PDF…</body></html>'
+          + '<body style="font-family:system-ui,sans-serif;padding:24px;color:#e2e8f0;background:#0f172a">A carregar o PDF…</body></html>'
         );
         if (typeof popup.document.close === 'function') popup.document.close();
       }
@@ -19779,7 +19928,8 @@ function nfeAbrirJanelaPdfImediata() {
 
 async function nfeAbrirPdf(chave) {
   const ch = String(chave || '').replace(/[^0-9A-Za-z]/g, '');
-  // PC Windows + tablet: abrir já no clique. window.open depois do await = bloqueado.
+  // Overlay na app: a aba about:blank+blob fecha-se no Chrome sem mostrar o PDF.
+  nfePdfOverlayProgresso(0, 0);
   let popup = nfeAbrirJanelaPdfImediata();
   let loadingTimer = null;
   const limparLoading = () => {
@@ -19819,30 +19969,34 @@ async function nfeAbrirPdf(chave) {
     const file = pack && pack.file;
     if (!hit || !hit.ok || !file || !file.size) {
       limparLoading();
-      if (popup && popup.close) { try { popup.close(); } catch (_) {} }
-      if (typeof toast === 'function') toast((hit && hit.msg) || 'Esta NF não tem PDF.', 'error');
+      const msg = (hit && hit.msg) || 'Esta NF não tem PDF.';
+      nfePdfOverlayErro(msg);
+      if (popup && !popup.closed) {
+        try {
+          if (popup.document && popup.document.body) popup.document.body.textContent = msg;
+        } catch (_) {}
+      }
+      if (typeof toast === 'function') toast(msg, 'error');
       _nfeWaCache.delete(ch);
       return;
     }
     limparLoading();
     const url = URL.createObjectURL(file);
-    const aberto = nfeAbrirBlobPdf(url, popup);
-    if (!aberto) {
-      // Popup bloqueado: descarregar para o utilizador não ficar sem nada.
-      try { nfeDescarregarPdf(file); } catch (_) {}
-      if (typeof toast === 'function') {
-        toast('PDF descarregado. Abre o ficheiro nas Transferências.', 'warn');
-      }
-    }
-    setTimeout(() => { try { URL.revokeObjectURL(url); } catch (_) {} }, 120000);
+    nfePdfOverlayMostrar(url, file);
+    nfeEscreverPdfNaJanela(popup, url);
   } catch (e) {
     limparLoading();
-    if (popup && popup.close) { try { popup.close(); } catch (_) {} }
     _nfeWaPronto.delete(ch);
     console.warn('nfe pdf', e);
     const msg = (e && e.status === 408)
-      ? 'Não encontrei o PDF a tempo. Tenta outra vez; se repetir, no PC carrega o ZIP dessa NF.'
+      ? 'Não encontrei o PDF a tempo. Tenta outra vez.'
       : 'O PDF está gravado, mas este ecrã não conseguiu abri-lo. Tenta outra vez.';
+    nfePdfOverlayErro(msg);
+    if (popup && !popup.closed) {
+      try {
+        if (popup.document && popup.document.body) popup.document.body.textContent = msg;
+      } catch (_) {}
+    }
     if (typeof toast === 'function') toast(msg, 'error');
   }
 }
@@ -53147,12 +53301,12 @@ window.addEventListener('DOMContentLoaded', async () => {
 });
 </script>
 <script>
-// v2026-12-15-nfe-pdf-cobre: PDF cobre só avança se o bloco leu
+// v2026-12-15-nfe-pdf-janela: PDF cobre só avança se o bloco leu
 (function registerSwSafe() {
   if (!('serviceWorker' in navigator)) return;
   var SW_URL = '/delta-foods-equipamentos-app/sw.js';
   var SW_SCOPE = '/delta-foods-equipamentos-app/';
-  var CACHE_KEEP = 'v2026-12-15-nfe-pdf-cobre';
+  var CACHE_KEEP = 'v2026-12-15-nfe-pdf-janela';
 
   function tryRegister() {
     try {
