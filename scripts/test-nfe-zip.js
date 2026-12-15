@@ -334,7 +334,7 @@ function testUiCarga() {
   assert(canal.includes('id="canal-nfe-host"'), 'as notas renderizam-se no menu do canal');
   assert(!canal.includes('type="file"'), 'o menu do canal não carrega o zip');
   assert(html.includes('nfeNotasDoCanal(_nfeNotas, canalId)'), 'o menu do canal usa o filtro por canal');
-  assert(html.includes('v2026-12-15-nfe-pdf-espera'), 'service worker referido no index');
+  assert(html.includes('v2026-12-15-nfe-pdf-cobre'), 'service worker referido no index');
   assert(!html.includes('v2026-10-21-nfe-mes-quente'), 'service worker antigo já não está no index');
   assert(!html.includes('v2026-10-21-nfe-filtros-rapidos'), 'service worker antigo já não está no index');
   assert(!html.includes('v2026-10-21-contratos-autosave'), 'service worker antigo já não está no index');
@@ -346,7 +346,7 @@ function testUiCarga() {
   assert(!html.includes('v2026-10-02-nf-mesmo-vendedor'), 'service worker referido no index');
   assert(!html.includes('v2026-10-02-vendedor-atual'), 'service worker referido no index');
   assert(!html.includes('v2026-10-02-nfe-pdf'), 'service worker referido no index');
-  assert(sw.includes('v2026-12-15-nfe-pdf-espera'), 'service worker actualizado');
+  assert(sw.includes('v2026-12-15-nfe-pdf-cobre'), 'service worker actualizado');
   assert(!sw.includes('v2026-10-21-nfe-mes-quente'), 'service worker antigo já não está no sw');
   assert(!sw.includes('v2026-10-21-nfe-filtros-rapidos'), 'service worker antigo já não está no sw');
   assert(!sw.includes('v2026-10-21-contratos-autosave'), 'service worker antigo já não está no sw');
@@ -1381,6 +1381,8 @@ function testCargaLeve() {
   assert(html.includes('timeoutMs: 15000') || html.includes('timeoutMs: 8000'), 'download do bloco com timeout');
   assert(html.includes('nfeMarcarIndicePdfChave'), 'grava chave no índice após achar');
   assert(html.includes('cobre') && html.includes('indiceIncompleto'), 'índice com cobre + toast honesto');
+  assert(html.includes('nfeColherChavesPdf') && html.includes('scannedFrom'), 'colheita de chaves + varredura honesta');
+  assert(html.includes('falhas > 0 ? cobreNovo : total') || html.includes('cobreGravar'), 'falha de lote não marca cobre=total');
   assert(html.includes('nfeLerBytesBlocosRecentes'), 'fallback lê bytes dos blocos recentes');
   assert(html.includes('nfeMapaHitPdf'), 'lookup de chave string/número');
   assert(html.includes('function nfeAbrirJanelaPdfImediata('), 'PC/tablet abrem a janela no gesto do clique');
