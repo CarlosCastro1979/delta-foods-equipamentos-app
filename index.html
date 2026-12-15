@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- dfb-build: v2026-12-15-nfe-pdf-recentes PDF: ler blocos recentes se cs falhar -->
+<!-- dfb-build: v2026-12-15-nfe-pdf-honest PDF: sem toast mentiroso + scan rápido -->
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
@@ -19183,11 +19183,16 @@ async function nfePdfInlineDaCelula(ch) {
 async function nfeLerBytesBlocosRecentes(ch, ids, opts) {
   opts = opts || {};
   const base = nfeListaUrlPdf();
-  if (!base || !ch || !ids || !ids.length) return { rows: null, chunkId: '' };
-  const maxN = Math.min(40, Math.max(1, Number(opts.maxBlocos) || 32), ids.length);
-  const deadline = Number(opts.deadline) > 0 ? Number(opts.deadline) : (Date.now() + 28000);
+  if (!base || !ch || !ids || !ids.length) {
+    return { rows: null, chunkId: '', lidosOk: 0, falhas: 0 };
+  }
+  const maxN = Math.min(80, Math.max(1, Number(opts.maxBlocos) || 48), ids.length);
+  const deadline = Number(opts.deadline) > 0 ? Number(opts.deadline) : (Date.now() + 25000);
   const ordem = ids.slice().reverse().slice(0, maxN);
-  const CONC = 2;
+  const CONC = 3;
+  let lidosOk = 0;
+  let falhas = 0;
+  let falhaAuth = false;
   for (let i = 0; i < ordem.length; i += CONC) {
     if (Date.now() > deadline) break;
     const slice = ordem.slice(i, i + CONC);
@@ -19195,21 +19200,27 @@ async function nfeLerBytesBlocosRecentes(ch, ids, opts) {
       try {
         const rows = await nfeFetchJsonPdf(
           base + '?id=eq.' + encodeURIComponent(id) + '&select=data',
-          { timeoutMs: 10000, retry: false, skipAuthEnsure: true }
+          { timeoutMs: 8000, retry: false, skipAuthEnsure: true }
         );
-        return { id: id, rows: rows };
-      } catch (_) {
-        return { id: id, rows: null };
+        return { id: id, rows: rows, ok: true, status: 0 };
+      } catch (e) {
+        const st = e && e.status;
+        return { id: id, rows: null, ok: false, status: st || 0 };
       }
     }));
     for (let j = 0; j < resultados.length; j++) {
       const r = resultados[j];
+      if (r.ok) lidosOk++;
+      else {
+        falhas++;
+        if (r.status === 401 || r.status === 403) falhaAuth = true;
+      }
       if (r.rows && nfeMapaTemBytes(nfeMapaDeRowsPdf(r.rows), ch)) {
-        return { rows: r.rows, chunkId: r.id };
+        return { rows: r.rows, chunkId: r.id, lidosOk: lidosOk, falhas: falhas, falhaAuth: falhaAuth };
       }
     }
   }
-  return { rows: null, chunkId: '' };
+  return { rows: null, chunkId: '', lidosOk: lidosOk, falhas: falhas, falhaAuth: falhaAuth };
 }
 
 /**
@@ -19232,13 +19243,6 @@ async function nfeCarregarPdfDaNuvem(ch) {
 
     let indice = null;
     try { indice = await nfeLerIndicePdfNuvem(); } catch (_) { indice = null; }
-    const cobre = indice && Number.isFinite(Number(indice.cobre)) ? Number(indice.cobre) : 0;
-    const indiceCompleto = total > 0 && cobre >= total;
-    // NUNCA await da reparação no clique — descarregar 230 JSONB estoura timeout PDF.
-    // Dispara em fundo se ainda incompleto.
-    if (total > 0 && !indiceCompleto) {
-      try { nfeRepararIndicePdfSeIncompleto(); } catch (_) {}
-    }
 
     const idxHit = indice && indice.map
       ? (Object.prototype.hasOwnProperty.call(indice.map, ch) ? indice.map[ch]
@@ -19247,49 +19251,28 @@ async function nfeCarregarPdfDaNuvem(ch) {
 
     let rows = null;
     let chunkId = '';
+    let falhaAuth = false;
+    let lidosOk = 0;
+
     if (idxHit != null && idxHit !== '') {
       chunkId = nfePrefixPdfNuvem() + idxHit;
       try {
-        // Sem retry longo: se falhar, a sonda continua dentro do prazo do clique.
         rows = await nfeFetchJsonPdf(
           base + '?id=eq.' + encodeURIComponent(chunkId) + '&select=data',
-          { timeoutMs: 12000, retry: false, skipAuthEnsure: true }
+          { timeoutMs: 15000, retry: true, skipAuthEnsure: true }
         );
-      } catch (_) { rows = null; }
+        lidosOk++;
+      } catch (e) {
+        rows = null;
+        if (e && (e.status === 401 || e.status === 403)) falhaAuth = true;
+      }
       if (!nfeMapaTemBytes(nfeMapaDeRowsPdf(rows), ch)) {
         chunkId = '';
         rows = null;
       }
     }
 
-    // Sem ponteiro: sonda leve (select=id) em TODOS os blocos, prazo curto.
-    if (!chunkId) {
-      let ids = [];
-      try { ids = await nfeListarIdsChunksPdf(); } catch (_) { ids = []; }
-      if (!ids.length && total > 0) {
-        const prefix = nfePrefixPdfNuvem();
-        for (let i = 0; i < total; i++) ids.push(prefix + i);
-      }
-      chunkId = await nfeSondarIdChunkPdf(ch, ids, {
-        maxIds: ids.length || 48,
-        deadline: Date.now() + 12000,
-        softMs: 1500,
-        conc: 16,
-      });
-      if (chunkId) {
-        try {
-          rows = await nfeFetchJsonPdf(
-            base + '?id=eq.' + encodeURIComponent(chunkId) + '&select=data',
-            { timeoutMs: 20000, retry: true, skipAuthEnsure: true }
-          );
-        } catch (_) {
-          rows = null;
-          chunkId = '';
-        }
-      }
-    }
-
-    // cs/índice falharam: NF de Novembro+ estão nos blocos novos — ler bytes aí.
+    // Sem cs (lento/falso). Lê bytes dos blocos mais novos — NF Nov+ vivem aí.
     if (!chunkId || !nfeMapaTemBytes(nfeMapaDeRowsPdf(rows), ch)) {
       let idsRec = [];
       try { idsRec = await nfeListarIdsChunksPdf(); } catch (_) { idsRec = []; }
@@ -19298,9 +19281,11 @@ async function nfeCarregarPdfDaNuvem(ch) {
         for (let i = 0; i < total; i++) idsRec.push(prefix + i);
       }
       const recente = await nfeLerBytesBlocosRecentes(ch, idsRec, {
-        maxBlocos: 36,
-        deadline: Date.now() + 30000,
+        maxBlocos: 60,
+        deadline: Date.now() + 28000,
       });
+      lidosOk += Number(recente && recente.lidosOk) || 0;
+      if (recente && recente.falhaAuth) falhaAuth = true;
       if (recente && recente.rows && nfeMapaTemBytes(nfeMapaDeRowsPdf(recente.rows), ch)) {
         rows = recente.rows;
         chunkId = recente.chunkId || '';
@@ -19317,10 +19302,17 @@ async function nfeCarregarPdfDaNuvem(ch) {
       if (chunkId) nfeMarcarIndicePdfChave(ch, chunkId);
       return { map: map || {}, erro: false, indiceCompleto: true };
     }
-    if (!indiceCompleto) {
-      return { map: {}, erro: true, indiceIncompleto: true };
+
+    // Não mentir «não tem»: se a chave não está no índice, o mapa está furado.
+    if (typeof _nfeIndicePdfMem !== 'undefined' && _nfeIndicePdfMem) {
+      _nfeIndicePdfMem.cobre = 0;
     }
-    return { map: {}, erro: false, ausente: true, indiceCompleto: true };
+    try { nfeRepararIndicePdfSeIncompleto(); } catch (_) {}
+
+    if (falhaAuth) return { map: {}, erro: true };
+    if (lidosOk === 0 && total > 0) return { map: {}, erro: true };
+    // Índice a reparar em fundo — utilizador tenta outra vez em breve.
+    return { map: {}, erro: true, indiceIncompleto: true };
   } catch (e) {
     console.warn('nfe pdf nuvem clique', e);
     return { map: null, erro: true };
@@ -19355,17 +19347,13 @@ async function nfePdfResolvido(chave) {
     if (hit && hit.ok && hit.pdfBase64) return { nota, hit };
   }
   if (nuvem && nuvem.indiceIncompleto) {
-    return { nota, hit: { ok: false, msg: 'O índice dos PDF ainda está a actualizar. Espera 1 minuto e tenta outra vez.' } };
+    return { nota, hit: { ok: false, msg: 'A localizar este PDF no arquivo. Espera 1–2 minutos e clica outra vez.' } };
   }
   if (nuvem && nuvem.erro) {
     return { nota, hit: { ok: false, msg: 'Não consegui ler o PDF na nuvem. Se continuar, sai com Mudar, volta a entrar e tenta outra vez.' } };
   }
-  // «Não tem» só com índice completo (cobre todos os blocos) — senão era falso negativo.
-  if (nuvem && nuvem.ausente && nuvem.indiceCompleto && nfeNotaTemMarcaPdf(nota)) {
+  if (nuvem && nuvem.ausente && nfeNotaTemMarcaPdf(nota)) {
     return { nota, hit: { ok: false, msg: 'Esta NF não tem o PDF na nuvem. No PC, carrega outra vez o ZIP de XML e PDF da TTI.' } };
-  }
-  if (nuvem && !nuvem.erro && !nuvem.semLigacao && !nuvem.indiceCompleto && nfeNotaTemMarcaPdf(nota)) {
-    return { nota, hit: { ok: false, msg: 'O índice dos PDF ainda está a actualizar. Espera 1 minuto e tenta outra vez.' } };
   }
   if (!hit || hit.ok) {
     hit = {
@@ -19702,7 +19690,7 @@ async function nfeAbrirPdf(chave) {
               const err = new Error('timeout PDF');
               err.status = 408;
               rej(err);
-            }, 65000);
+            }, 45000);
             if (pendente && typeof pendente.finally === 'function') {
               pendente.finally(() => { try { clearTimeout(t); } catch (_) {} });
             }
@@ -53045,12 +53033,12 @@ window.addEventListener('DOMContentLoaded', async () => {
 });
 </script>
 <script>
-// v2026-12-15-nfe-pdf-recentes: PDF ler blocos recentes se cs falhar
+// v2026-12-15-nfe-pdf-honest: PDF sem toast mentiroso + scan rápido
 (function registerSwSafe() {
   if (!('serviceWorker' in navigator)) return;
   var SW_URL = '/delta-foods-equipamentos-app/sw.js';
   var SW_SCOPE = '/delta-foods-equipamentos-app/';
-  var CACHE_KEEP = 'v2026-12-15-nfe-pdf-recentes';
+  var CACHE_KEEP = 'v2026-12-15-nfe-pdf-honest';
 
   function tryRegister() {
     try {
