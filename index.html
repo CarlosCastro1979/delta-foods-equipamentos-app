@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- dfb-build: v2026-12-15-nfe-pdf-ficheiro PDF: um ficheiro por nota, sem varrer o arquivo -->
+<!-- dfb-build: v2026-12-15-nfe-pdf-so-app PDF abre dentro da app, sem segunda janela -->
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
@@ -20198,30 +20198,10 @@ function nfeAbrirBlobPdf(url, popup) {
   return !!aberto;
 }
 
-/** Janela no gesto do clique. O Chrome fecha a aba se depois fizermos location=blob. */
-function nfeAbrirJanelaPdfImediata() {
-  if (typeof window === 'undefined' || typeof window.open !== 'function') return null;
-  let popup = null;
-  try { popup = window.open('about:blank', '_blank'); } catch (_) { popup = null; }
-  if (popup) {
-    try {
-      if (popup.document && typeof popup.document.write === 'function') {
-        popup.document.write(
-          '<!DOCTYPE html><html><head><meta charset="utf-8"><title>A carregar PDF…</title></head>'
-          + '<body style="font-family:system-ui,sans-serif;padding:24px;color:#e2e8f0;background:#0f172a">A carregar o PDF…</body></html>'
-        );
-        if (typeof popup.document.close === 'function') popup.document.close();
-      }
-    } catch (_) {}
-  }
-  return popup;
-}
-
 async function nfeAbrirPdf(chave) {
   const ch = String(chave || '').replace(/[^0-9A-Za-z]/g, '');
-  // Overlay na app: a aba about:blank+blob fecha-se no Chrome sem mostrar o PDF.
+  // O PDF fica no overlay da app. Uma segunda aba repetia o mesmo ficheiro.
   nfePdfOverlayAbrir('A abrir o PDF…', '<div class="nfe-pdf-overlay-msg">A abrir o PDF…</div>');
-  let popup = nfeAbrirJanelaPdfImediata();
   let loadingTimer = null;
   const limparLoading = () => {
     if (loadingTimer != null) {
@@ -20262,11 +20242,6 @@ async function nfeAbrirPdf(chave) {
       limparLoading();
       const msg = (hit && hit.msg) || 'Esta NF não tem PDF.';
       nfePdfOverlayErro(msg);
-      if (popup && !popup.closed) {
-        try {
-          if (popup.document && popup.document.body) popup.document.body.textContent = msg;
-        } catch (_) {}
-      }
       if (typeof toast === 'function') toast(msg, 'error');
       _nfeWaCache.delete(ch);
       return;
@@ -20274,7 +20249,6 @@ async function nfeAbrirPdf(chave) {
     limparLoading();
     const url = URL.createObjectURL(file);
     nfePdfOverlayMostrar(url, file);
-    nfeEscreverPdfNaJanela(popup, url);
   } catch (e) {
     limparLoading();
     _nfeWaPronto.delete(ch);
@@ -20283,11 +20257,6 @@ async function nfeAbrirPdf(chave) {
       ? 'Não encontrei o PDF a tempo. Tenta outra vez.'
       : 'O PDF está gravado, mas este ecrã não conseguiu abri-lo. Tenta outra vez.';
     nfePdfOverlayErro(msg);
-    if (popup && !popup.closed) {
-      try {
-        if (popup.document && popup.document.body) popup.document.body.textContent = msg;
-      } catch (_) {}
-    }
     if (typeof toast === 'function') toast(msg, 'error');
   }
 }
@@ -53592,12 +53561,12 @@ window.addEventListener('DOMContentLoaded', async () => {
 });
 </script>
 <script>
-// v2026-12-15-nfe-pdf-ficheiro: PDF um ficheiro por nota, sem varrer o arquivo
+// v2026-12-15-nfe-pdf-so-app: PDF abre dentro da app, sem segunda janela
 (function registerSwSafe() {
   if (!('serviceWorker' in navigator)) return;
   var SW_URL = '/delta-foods-equipamentos-app/sw.js';
   var SW_SCOPE = '/delta-foods-equipamentos-app/';
-  var CACHE_KEEP = 'v2026-12-15-nfe-pdf-ficheiro';
+  var CACHE_KEEP = 'v2026-12-15-nfe-pdf-so-app';
 
   function tryRegister() {
     try {

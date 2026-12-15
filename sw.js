@@ -1,6 +1,6 @@
-// Service Worker v2026-12-15-nfe-pdf-ficheiro — PDF: um ficheiro por nota, sem varrer o arquivo
+// Service Worker v2026-12-15-nfe-pdf-so-app — PDF abre dentro da app, sem segunda janela
 // Mantém-se registado (obrigatório para «Instalar aplicação» / PWA standalone).
-const CACHE = 'v2026-12-15-nfe-pdf-ficheiro';
+const CACHE = 'v2026-12-15-nfe-pdf-so-app';
 
 self.addEventListener('install', e => {
   self.skipWaiting();
