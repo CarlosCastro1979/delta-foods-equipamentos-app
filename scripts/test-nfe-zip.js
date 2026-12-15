@@ -334,7 +334,7 @@ function testUiCarga() {
   assert(canal.includes('id="canal-nfe-host"'), 'as notas renderizam-se no menu do canal');
   assert(!canal.includes('type="file"'), 'o menu do canal não carrega o zip');
   assert(html.includes('nfeNotasDoCanal(_nfeNotas, canalId)'), 'o menu do canal usa o filtro por canal');
-  assert(html.includes('v2026-12-15-nfe-pdf-rapido'), 'service worker referido no index');
+  assert(html.includes('v2026-12-15-nfe-pdf-sonda'), 'service worker referido no index');
   assert(!html.includes('v2026-10-21-nfe-mes-quente'), 'service worker antigo já não está no index');
   assert(!html.includes('v2026-10-21-nfe-filtros-rapidos'), 'service worker antigo já não está no index');
   assert(!html.includes('v2026-10-21-contratos-autosave'), 'service worker antigo já não está no index');
@@ -346,7 +346,7 @@ function testUiCarga() {
   assert(!html.includes('v2026-10-02-nf-mesmo-vendedor'), 'service worker referido no index');
   assert(!html.includes('v2026-10-02-vendedor-atual'), 'service worker referido no index');
   assert(!html.includes('v2026-10-02-nfe-pdf'), 'service worker referido no index');
-  assert(sw.includes('v2026-12-15-nfe-pdf-rapido'), 'service worker actualizado');
+  assert(sw.includes('v2026-12-15-nfe-pdf-sonda'), 'service worker actualizado');
   assert(!sw.includes('v2026-10-21-nfe-mes-quente'), 'service worker antigo já não está no sw');
   assert(!sw.includes('v2026-10-21-nfe-filtros-rapidos'), 'service worker antigo já não está no sw');
   assert(!sw.includes('v2026-10-21-contratos-autosave'), 'service worker antigo já não está no sw');
@@ -1376,9 +1376,10 @@ function testCargaLeve() {
   assert(html.includes('nfeFiltrosCsPdfChave'), 'cs com variantes data/pdfs');
   assert(!html.includes('data%3A%3Atext=like') && !html.includes('nfeProcurarChunkPorTexto'), 'sem data::text (404 no PostgREST)');
   assert(html.includes('nfeFiltrosCsPdfChave') && html.includes("JSON.stringify({ chave: s })"), 'cs tenta também contenção em objecto');
-  assert(html.includes('nfeChunksPdfRecentes(ch, 24)'), 'fallback no máximo blocos recentes');
+  assert(html.includes('nfeChunksPdfRecentes(ch, 48)'), 'fallback sonda nos recentes');
   assert(html.includes('nfeSondarIdChunkPdf'), 'sonda select=id sem base64');
-  assert(html.includes('timeoutMs: 25000'), 'download do bloco com timeout/retry');
+  assert(html.includes('timeoutMs: 30000'), 'download do bloco com timeout/retry');
+  assert(html.includes('nfeMarcarIndicePdfChave'), 'grava chave no índice após achar');
   assert(html.includes('nfeMapaHitPdf'), 'lookup de chave string/número');
   assert(html.includes('function nfeAbrirJanelaPdfImediata('), 'PC/tablet abrem a janela no gesto do clique');
   const abrirPdfFn = html.slice(html.indexOf('async function nfeAbrirPdf('), html.indexOf('async function nfeEntregarWhatsapp('));
@@ -2211,6 +2212,9 @@ async function testPdfTabletNuvem() {
     if (u.indexOf('select=id') >= 0 && u.indexOf('cs.') >= 0) {
       return { ok: true, status: 200, json: async () => [{ id: 'nfe_pdfs_0' }] };
     }
+    if (u.indexOf('id=eq.nfe_pdfs_0') >= 0 && u.indexOf('select=id') >= 0) {
+      return { ok: true, status: 200, json: async () => [{ id: 'nfe_pdfs_0' }] };
+    }
     if (u.indexOf('id=like.') >= 0 && u.indexOf('select=id') >= 0) {
       return { ok: true, status: 200, json: async () => [{ id: 'nfe_pdfs_0' }] };
     }
@@ -2396,10 +2400,16 @@ async function testPdfTabletNuvem() {
     if (u.indexOf('nfe_pdfs_indice') >= 0) {
       return { ok: true, status: 200, json: async () => [{ data: { __format: 'nfe_pdfs_indice', ate: 2, chunks: {} } }] };
     }
-    if (u.indexOf('id=in.(') >= 0 && u.indexOf('cs.') >= 0) {
+    if (u.indexOf('id=like.') >= 0 && u.indexOf('select=id') >= 0) {
+      return { ok: true, status: 200, json: async () => [{ id: 'nfe_pdfs_0' }, { id: 'nfe_pdfs_1' }, { id: 'nfe_pdfs_2' }] };
+    }
+    if (u.indexOf('cs.') >= 0 && u.indexOf('nfe_pdfs_1') >= 0) {
       return { ok: true, status: 200, json: async () => [{ id: 'nfe_pdfs_1' }] };
     }
-    if (u.indexOf('id=eq.nfe_pdfs_1') >= 0) return { ok: true, status: 200, json: async () => chunk };
+    if (u.indexOf('cs.') >= 0) return { ok: true, status: 200, json: async () => [] };
+    if (u.indexOf('id=eq.nfe_pdfs_1') >= 0 && u.indexOf('select=data') >= 0) {
+      return { ok: true, status: 200, json: async () => chunk };
+    }
     return { ok: true, status: 200, json: async () => [] };
   };
   const toastsCoberto = [];
@@ -2409,7 +2419,7 @@ async function testPdfTabletNuvem() {
   }], '', 'nfe');
   await apiCoberto.nfeAbrirPdf(chave);
   assert(!toastsCoberto.some(t => /não tem PDF|nao tem pdf/i.test(t)), 'índice coberto sem chave ainda abre o PDF, veio ' + toastsCoberto.join('|'));
-  assert(fetchesCoberto.some(u => u.indexOf('id=in.(') >= 0), 'sem chave no mapa varre os blocos, veio ' + fetchesCoberto.join('|'));
+  assert(fetchesCoberto.some(u => u.indexOf('cs.') >= 0), 'sem chave no mapa sonda cs, veio ' + fetchesCoberto.join('|'));
   assert(fetchesCoberto.some(u => u.indexOf('id=eq.nfe_pdfs_1') >= 0), 'depois da busca pede o bloco encontrado');
   const cobBlob = blobs.find(b => b && b.size > 0);
   assert(cobBlob && Buffer.from(await cobBlob.arrayBuffer()).equals(junto), 'PDF encontrado apesar do índice coberto vazio');
@@ -2453,7 +2463,7 @@ async function testPdfTabletNuvem() {
   const csBlob = blobs.find(b => b && b.size > 0);
   assert(csBlob && Buffer.from(await csBlob.arrayBuffer()).equals(junto), 'abre o PDF apesar do cs array vazio');
 
-  // Ambos os cs falham: lê só blocos recentes (mais novos primeiro), sem data::text.
+  // cs em lote vazio: sonda id=eq um a um encontra o bloco recente.
   const fetchesRec = [];
   blobs.length = 0;
   global._nfePdfChunks = 2;
@@ -2464,10 +2474,14 @@ async function testPdfTabletNuvem() {
     if (u.indexOf('nfe_pdfs_indice') >= 0) {
       return { ok: true, status: 200, json: async () => [{ data: { __format: 'nfe_pdfs_indice', ate: 1, chunks: {} } }] };
     }
-    if (u.indexOf('cs.') >= 0) return { ok: true, status: 200, json: async () => [] };
     if (u.indexOf('id=like.') >= 0 && u.indexOf('select=id') >= 0) {
       return { ok: true, status: 200, json: async () => [{ id: 'nfe_pdfs_0' }, { id: 'nfe_pdfs_1' }] };
     }
+    // lote in.() cs falha; sonda 1-a-1 no bloco 1 acerta
+    if (u.indexOf('cs.') >= 0 && u.indexOf('id=eq.nfe_pdfs_1') >= 0) {
+      return { ok: true, status: 200, json: async () => [{ id: 'nfe_pdfs_1' }] };
+    }
+    if (u.indexOf('cs.') >= 0) return { ok: true, status: 200, json: async () => [] };
     if (u.indexOf('id=eq.nfe_pdfs_1') >= 0 && u.indexOf('select=data') >= 0) {
       return { ok: true, status: 200, json: async () => chunk };
     }

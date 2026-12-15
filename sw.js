@@ -1,6 +1,6 @@
-// Service Worker v2026-12-15-nfe-pdf-rapido — PDF sonda leve + sem varredura 230 blocos
+// Service Worker v2026-12-15-nfe-pdf-sonda — PDF sonda 1-a-1 rápida nos recentes
 // Mantém-se registado (obrigatório para «Instalar aplicação» / PWA standalone).
-const CACHE = 'v2026-12-15-nfe-pdf-rapido';
+const CACHE = 'v2026-12-15-nfe-pdf-sonda';
 
 self.addEventListener('install', e => {
   self.skipWaiting();

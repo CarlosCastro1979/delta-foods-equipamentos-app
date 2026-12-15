@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- dfb-build: v2026-12-15-nfe-pdf-rapido PDF: sonda leve + sem varredura 230 blocos -->
+<!-- dfb-build: v2026-12-15-nfe-pdf-sonda PDF: sonda 1-a-1 rápida nos recentes -->
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
@@ -18666,9 +18666,11 @@ async function nfeFetchJsonPdf(url, opts) {
   opts = opts || {};
   const timeoutMs = Number(opts.timeoutMs) > 0 ? Number(opts.timeoutMs) : 20000;
   const retries = opts.retry ? 1 : 0;
-  try {
-    if (typeof ensureAuthAccessToken === 'function') await ensureAuthAccessToken();
-  } catch (_) {}
+  if (!opts.skipAuthEnsure) {
+    try {
+      if (typeof ensureAuthAccessToken === 'function') await ensureAuthAccessToken();
+    } catch (_) {}
+  }
   const bearerPdf = () => {
     try {
       if (typeof authBearerToken === 'function') return authBearerToken();
@@ -18937,9 +18939,13 @@ let _nfePdfIdsCache = null;
 let _nfePdfIdsCacheAt = 0;
 
 /** GET de procura: filtro inválido / timeout Postgres / rede — não abortar a abertura. */
-async function nfeFetchJsonPdfSoft(url) {
+async function nfeFetchJsonPdfSoft(url, opts) {
+  opts = opts || {};
   try {
-    return await nfeFetchJsonPdf(url, { timeoutMs: 12000 });
+    return await nfeFetchJsonPdf(url, {
+      timeoutMs: Number(opts.timeoutMs) > 0 ? Number(opts.timeoutMs) : 3500,
+      skipAuthEnsure: !!opts.skipAuthEnsure,
+    });
   } catch (e) {
     const st = e && e.status;
     if (st === 400 || st === 406 || st === 404 || st === 408) return [];
@@ -18991,33 +18997,68 @@ async function nfeLimiteChunksPdf() {
 }
 
 /**
- * Sonda só o id (sem base64). Lotes pequenos + mais novos primeiro.
- * Nunca faz `id=like.*` + cs em 200+ blocos (Postgres 57014 / HTTP 500).
+ * Sonda só o id (sem base64). Só os N mais novos, 1 bloco por pedido em
+ * paralelo — lotes `id=in.(8)` + cs nos JSONB grandes penduravam 12s×N e
+ * estouravam o timeout PDF. Nunca `id=like.*` + cs em 200+ blocos.
  */
-async function nfeSondarIdChunkPdf(ch, ids) {
+async function nfeSondarIdChunkPdf(ch, ids, opts) {
+  opts = opts || {};
   const base = nfeListaUrlPdf();
   if (!base || !ch || !ids || !ids.length) return '';
+  const maxIds = Math.min(Math.max(1, Number(opts.maxIds) || 48), ids.length);
+  const deadline = Number(opts.deadline) > 0 ? Number(opts.deadline) : (Date.now() + 20000);
+  const softMs = Number(opts.softMs) > 0 ? Number(opts.softMs) : 3500;
+  const CONC = Math.min(8, Math.max(2, Number(opts.conc) || 8));
   const filtros = nfeFiltrosCsPdfChave(ch);
-  const BATCH = 8;
-  const ordem = ids.slice().reverse();
+  const ordem = ids.slice().reverse().slice(0, maxIds);
+  try {
+    if (typeof ensureAuthAccessToken === 'function') await ensureAuthAccessToken();
+  } catch (_) {}
   for (let f = 0; f < filtros.length; f++) {
     const filtro = filtros[f];
-    for (let i = 0; i < ordem.length; i += BATCH) {
-      const batch = ordem.slice(i, i + BATCH);
-      if (!batch.length) continue;
-      const url = base + '?id=in.(' + batch.join(',') + ')&select=id&' + filtro.col + '=cs.' + filtro.val;
-      const rows = await nfeFetchJsonPdfSoft(url);
-      const id = rows && rows[0] && rows[0].id;
-      if (id) return String(id);
+    for (let i = 0; i < ordem.length; i += CONC) {
+      if (Date.now() > deadline) return '';
+      const slice = ordem.slice(i, i + CONC);
+      const hits = await Promise.all(slice.map(async (id) => {
+        const url = base + '?id=eq.' + encodeURIComponent(id) + '&select=id&' + filtro.col + '=cs.' + filtro.val;
+        const rows = await nfeFetchJsonPdfSoft(url, { timeoutMs: softMs, skipAuthEnsure: true });
+        return (rows && rows[0] && rows[0].id) ? String(rows[0].id) : '';
+      }));
+      const found = hits.find(Boolean);
+      if (found) return found;
     }
   }
   return '';
 }
 
+function nfeChunkNumDeId(id) {
+  const prefix = nfePrefixPdfNuvem();
+  const m = String(id || '').match(new RegExp('^' + prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(\\d+)$'));
+  return m ? parseInt(m[1], 10) : NaN;
+}
+
+/** Grava chave→bloco no índice (próximo clique é 1 GET). */
+function nfeMarcarIndicePdfChave(ch, chunkId) {
+  const n = nfeChunkNumDeId(chunkId);
+  if (!ch || !Number.isFinite(n)) return;
+  Promise.resolve().then(async () => {
+    try {
+      let indice = (typeof _nfeIndicePdfMem !== 'undefined' && _nfeIndicePdfMem) ? _nfeIndicePdfMem : null;
+      if (!indice) {
+        try { indice = await nfeLerIndicePdfNuvem(); } catch (_) { indice = null; }
+      }
+      const map = Object.assign({}, (indice && indice.map) || {});
+      map[String(ch)] = n;
+      const ate = Math.max(Number(indice && indice.ate) || -1, n);
+      if (typeof _nfeIndicePdfMem !== 'undefined') _nfeIndicePdfMem = { ate: ate, map: map };
+      await nfeGravarIndicePdf(map, ate);
+    } catch (_) {}
+  });
+}
+
 /**
- * Último recurso: 1) sonda cs só com select=id; 2) descarrega no máximo
- * ~24 blocos recentes (select=data). Nunca varre os ~230 blocos com base64
- * (timeout PDF + ERR_QUIC). Nunca usa data::text=like.
+ * Último recurso: sonda cs (select=id) nos blocos recentes + 1 download.
+ * Sem varredura de base64 — isso causava timeout PDF / QUIC.
  */
 async function nfeChunksPdfRecentes(ch, maxBlocos) {
   const base = nfeListaUrlPdf();
@@ -19025,48 +19066,31 @@ async function nfeChunksPdfRecentes(ch, maxBlocos) {
   if (!base || !ch) return [];
   let ids = [];
   try { ids = await nfeListarIdsChunksPdf(); } catch (_) { ids = []; }
-  // Listagem vazia (rede/mock): uma tentativa pontual limit=1 — nunca varrer 200+ blocos.
+  // Listagem vazia (rede/mock): uma tentativa pontual limit=1.
   if (!ids.length) {
     const filtros = nfeFiltrosCsPdfChave(ch);
     for (let f = 0; f < filtros.length; f++) {
       const filtro = filtros[f];
       const url = base + '?id=like.' + prefix + '*&select=data&limit=1&' + filtro.col + '=cs.' + filtro.val;
-      const rows = await nfeFetchJsonPdfSoft(url);
+      const rows = await nfeFetchJsonPdfSoft(url, { timeoutMs: 8000 });
       if (rows && nfeMapaTemBytes(nfeMapaDeRowsPdf(rows), ch)) return rows || [];
     }
     return [];
   }
 
-  const foundId = await nfeSondarIdChunkPdf(ch, ids);
-  if (foundId) {
-    try {
-      return await nfeFetchJsonPdf(
-        base + '?id=eq.' + encodeURIComponent(foundId) + '&select=data',
-        { timeoutMs: 25000, retry: true }
-      );
-    } catch (_) { /* cai no download recente */ }
-  }
-
-  const lim = Math.min(24, Math.max(1, Number(maxBlocos) || 24), ids.length);
-  const ordem = ids.slice().reverse();
-  const CONC = 2;
-  for (let i = 0; i < lim; i += CONC) {
-    const slice = ordem.slice(i, Math.min(i + CONC, lim));
-    const resultados = await Promise.all(slice.map(async (id) => {
-      try {
-        return await nfeFetchJsonPdf(
-          base + '?id=eq.' + encodeURIComponent(id) + '&select=data',
-          { timeoutMs: 15000, retry: true }
-        );
-      } catch (_) {
-        return null;
-      }
-    }));
-    for (let j = 0; j < resultados.length; j++) {
-      const rows = resultados[j];
-      if (rows && nfeMapaTemBytes(nfeMapaDeRowsPdf(rows), ch)) return rows || [];
+  const maxIds = Math.min(Math.max(1, Number(maxBlocos) || 48), 64, ids.length);
+  const foundId = await nfeSondarIdChunkPdf(ch, ids, { maxIds: maxIds, deadline: Date.now() + 18000 });
+  if (!foundId) return [];
+  try {
+    const rows = await nfeFetchJsonPdf(
+      base + '?id=eq.' + encodeURIComponent(foundId) + '&select=data',
+      { timeoutMs: 30000, retry: true, skipAuthEnsure: true }
+    );
+    if (rows && nfeMapaTemBytes(nfeMapaDeRowsPdf(rows), ch)) {
+      nfeMarcarIndicePdfChave(ch, foundId);
+      return rows || [];
     }
-  }
+  } catch (_) {}
   return [];
 }
 
@@ -19083,12 +19107,12 @@ async function nfeProcurarChunkPdf(ch, desde, ate) {
     const fim = Math.max(inicio, Number(ate) || 0);
     for (let i = inicio; i < fim; i++) ids.push(prefix + i);
   }
-  return nfeSondarIdChunkPdf(ch, ids);
+  return nfeSondarIdChunkPdf(ch, ids, { maxIds: 48, deadline: Date.now() + 18000 });
 }
 
-/** Fallback quando cs falha: sonda leve + no máximo blocos recentes com bytes. */
+/** Fallback: sonda leve nos recentes + 1 download (sem base64 em massa). */
 async function nfeChunksPdfPorIndice(ch) {
-  return nfeChunksPdfRecentes(ch, 24);
+  return nfeChunksPdfRecentes(ch, 48);
 }
 
 async function nfePdfInlineDaCelula(ch) {
@@ -19112,6 +19136,9 @@ async function nfeCarregarPdfDaNuvem(ch) {
     return { map: _nfePdfsNuvem, erro: false };
   }
   try {
+    try {
+      if (typeof ensureAuthAccessToken === 'function') await ensureAuthAccessToken();
+    } catch (_) {}
     let rows = null;
     let chunkId = '';
     let indice = null;
@@ -19125,7 +19152,7 @@ async function nfeCarregarPdfDaNuvem(ch) {
       try {
         rows = await nfeFetchJsonPdf(
           base + '?id=eq.' + encodeURIComponent(chunkId) + '&select=data',
-          { timeoutMs: 25000, retry: true }
+          { timeoutMs: 30000, retry: true, skipAuthEnsure: true }
         );
       } catch (_) {
         rows = null;
@@ -19137,14 +19164,14 @@ async function nfeCarregarPdfDaNuvem(ch) {
       }
     }
     if (!chunkId) {
-      // IDs reais + cs leve (select=id). Sem like.*+cs em 200+ blocos (500/57014).
+      // Só cs leve nos recentes (select=id). Sem download em massa.
       const total = await nfeLimiteChunksPdf();
       chunkId = await nfeProcurarChunkPdf(ch, 0, total);
       if (chunkId) {
         try {
           rows = await nfeFetchJsonPdf(
             base + '?id=eq.' + encodeURIComponent(chunkId) + '&select=data',
-            { timeoutMs: 25000, retry: true }
+            { timeoutMs: 30000, retry: true, skipAuthEnsure: true }
           );
         } catch (_) {
           rows = null;
@@ -19154,7 +19181,6 @@ async function nfeCarregarPdfDaNuvem(ch) {
     }
     if (!rows) rows = [];
     let map = nfeMapaDeRowsPdf(rows);
-    // cs/índice ainda vazios: último recurso — descarregar blocos até achar bytes.
     if (!nfeMapaTemBytes(map, ch)) {
       const scanned = await nfeChunksPdfPorIndice(ch);
       if (scanned && scanned.length) {
@@ -19170,6 +19196,7 @@ async function nfeCarregarPdfDaNuvem(ch) {
       const hit = nfeMapaHitPdf(map, ch);
       if (typeof _nfePdfsNuvem === 'object' && _nfePdfsNuvem) _nfePdfsNuvem[ch] = hit;
       nfeGuardarHitNoIdb(ch, hit);
+      if (chunkId) nfeMarcarIndicePdfChave(ch, chunkId);
     }
     return { map: map || {}, erro: false };
   } catch (e) {
@@ -19546,7 +19573,7 @@ async function nfeAbrirPdf(chave) {
               const err = new Error('timeout PDF');
               err.status = 408;
               rej(err);
-            }, 70000);
+            }, 40000);
             if (pendente && typeof pendente.finally === 'function') {
               pendente.finally(() => { try { clearTimeout(t); } catch (_) {} });
             }
@@ -19583,7 +19610,7 @@ async function nfeAbrirPdf(chave) {
     _nfeWaPronto.delete(ch);
     console.warn('nfe pdf', e);
     const msg = (e && e.status === 408)
-      ? 'A rede demorou a trazer o PDF. Tenta outra vez (Ctrl+F5 se persistir).'
+      ? 'Não encontrei o PDF a tempo. Tenta outra vez; se repetir, no PC carrega o ZIP dessa NF.'
       : 'O PDF está gravado, mas este ecrã não conseguiu abri-lo. Tenta outra vez.';
     if (typeof toast === 'function') toast(msg, 'error');
   }
@@ -52889,12 +52916,12 @@ window.addEventListener('DOMContentLoaded', async () => {
 });
 </script>
 <script>
-// v2026-12-15-nfe-pdf-rapido: PDF sonda leve + sem varredura 230 blocos
+// v2026-12-15-nfe-pdf-sonda: PDF sonda 1-a-1 rápida nos recentes
 (function registerSwSafe() {
   if (!('serviceWorker' in navigator)) return;
   var SW_URL = '/delta-foods-equipamentos-app/sw.js';
   var SW_SCOPE = '/delta-foods-equipamentos-app/';
-  var CACHE_KEEP = 'v2026-12-15-nfe-pdf-rapido';
+  var CACHE_KEEP = 'v2026-12-15-nfe-pdf-sonda';
 
   function tryRegister() {
     try {
