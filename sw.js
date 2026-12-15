@@ -1,6 +1,6 @@
-// Service Worker v2026-12-15-nfe-pdf-recentes — PDF ler blocos recentes se cs falhar
+// Service Worker v2026-12-15-nfe-pdf-honest — PDF sem toast mentiroso + scan rápido
 // Mantém-se registado (obrigatório para «Instalar aplicação» / PWA standalone).
-const CACHE = 'v2026-12-15-nfe-pdf-recentes';
+const CACHE = 'v2026-12-15-nfe-pdf-honest';
 
 self.addEventListener('install', e => {
   self.skipWaiting();
