@@ -1,6 +1,6 @@
-// Service Worker v2026-12-15-nfe-pdf-janela — PDF overlay na app, janela não fecha
+// Service Worker v2026-12-15-nfe-pdf-ficheiro — PDF: um ficheiro por nota, sem varrer o arquivo
 // Mantém-se registado (obrigatório para «Instalar aplicação» / PWA standalone).
-const CACHE = 'v2026-12-15-nfe-pdf-janela';
+const CACHE = 'v2026-12-15-nfe-pdf-ficheiro';
 
 self.addEventListener('install', e => {
   self.skipWaiting();
