@@ -1,6 +1,6 @@
-// Service Worker v2026-12-10-nfe-pdf-popup-pc — PDF popup no clique no PC
+// Service Worker v2026-12-15-nfe-pdf-acha — PDF cs alargado + varredura completa
 // Mantém-se registado (obrigatório para «Instalar aplicação» / PWA standalone).
-const CACHE = 'v2026-12-10-nfe-pdf-popup-pc';
+const CACHE = 'v2026-12-15-nfe-pdf-acha';
 
 self.addEventListener('install', e => {
   self.skipWaiting();

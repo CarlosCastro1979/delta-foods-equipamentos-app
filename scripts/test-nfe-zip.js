@@ -334,7 +334,7 @@ function testUiCarga() {
   assert(canal.includes('id="canal-nfe-host"'), 'as notas renderizam-se no menu do canal');
   assert(!canal.includes('type="file"'), 'o menu do canal não carrega o zip');
   assert(html.includes('nfeNotasDoCanal(_nfeNotas, canalId)'), 'o menu do canal usa o filtro por canal');
-  assert(html.includes('v2026-12-10-nfe-pdf-popup-pc'), 'service worker referido no index');
+  assert(html.includes('v2026-12-15-nfe-pdf-acha'), 'service worker referido no index');
   assert(!html.includes('v2026-10-21-nfe-mes-quente'), 'service worker antigo já não está no index');
   assert(!html.includes('v2026-10-21-nfe-filtros-rapidos'), 'service worker antigo já não está no index');
   assert(!html.includes('v2026-10-21-contratos-autosave'), 'service worker antigo já não está no index');
@@ -346,7 +346,7 @@ function testUiCarga() {
   assert(!html.includes('v2026-10-02-nf-mesmo-vendedor'), 'service worker referido no index');
   assert(!html.includes('v2026-10-02-vendedor-atual'), 'service worker referido no index');
   assert(!html.includes('v2026-10-02-nfe-pdf'), 'service worker referido no index');
-  assert(sw.includes('v2026-12-10-nfe-pdf-popup-pc'), 'service worker actualizado');
+  assert(sw.includes('v2026-12-15-nfe-pdf-acha'), 'service worker actualizado');
   assert(!sw.includes('v2026-10-21-nfe-mes-quente'), 'service worker antigo já não está no sw');
   assert(!sw.includes('v2026-10-21-nfe-filtros-rapidos'), 'service worker antigo já não está no sw');
   assert(!sw.includes('v2026-10-21-contratos-autosave'), 'service worker antigo já não está no sw');
@@ -1373,8 +1373,11 @@ function testCargaLeve() {
   assert(carregar.includes('nfeChunksPdfPorIndice(ch)'), 'cs/índice vazio cai no fallback antes do toast');
   assert(html.includes('async function nfeListarIdsChunksPdf(') && html.includes('nfeListarIdsChunksPdf'), 'procura usa IDs reais dos blocos');
   assert(html.includes('nfeChunksPdfRecentes') && html.includes('nfeFetchJsonPdfSoft'), 'fallback recente + soft 400');
+  assert(html.includes('nfeFiltrosCsPdfChave'), 'cs com variantes data/pdfs');
   assert(!html.includes('data%3A%3Atext=like') && !html.includes('nfeProcurarChunkPorTexto'), 'sem data::text (404 no PostgREST)');
-  assert(html.includes("JSON.stringify({ chave: ch })"), 'cs tenta também contenção em objecto');
+  assert(html.includes('nfeFiltrosCsPdfChave') && html.includes("JSON.stringify({ chave: s })"), 'cs tenta também contenção em objecto');
+  assert(html.includes('nfeChunksPdfRecentes(ch, 9999)'), 'fallback varre todos os blocos');
+  assert(html.includes('nfeMapaHitPdf'), 'lookup de chave string/número');
   assert(html.includes('function nfeAbrirJanelaPdfImediata('), 'PC/tablet abrem a janela no gesto do clique');
   const abrirPdfFn = html.slice(html.indexOf('async function nfeAbrirPdf('), html.indexOf('async function nfeEntregarWhatsapp('));
   assert(abrirPdfFn.includes('nfeAbrirJanelaPdfImediata()'), 'nfeAbrirPdf usa janela imediata');
