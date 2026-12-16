@@ -1509,7 +1509,7 @@
       if (!n) return n;
       var o = Object.assign({}, n);
       if (!map || !n.chave) return o;
-      var hit = map[n.chave];
+      var hit = map[n.chave] || map[String(n.chave)];
       if (!hit) return o;
       if (!nfeTemPdfBinario(o)) {
         var b64 = hit.b64 || hit.pdfBase64;

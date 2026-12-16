@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- dfb-build: v2026-12-08-ferias-cal2 Calendário de férias com sobreposição entre equipas -->
+<!-- dfb-build: v2026-12-16-ferias-prod Calendário de férias + produtivo (PDF NF-e) -->
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
@@ -1073,6 +1073,46 @@
     padding: 20px;
   }
   .modal-overlay.open { display: flex; }
+
+  .nfe-pdf-overlay {
+    display: none;
+    position: fixed;
+    inset: 0;
+    z-index: 1600;
+    background: #0f172a;
+    flex-direction: column;
+  }
+  .nfe-pdf-overlay.open { display: flex; }
+  .nfe-pdf-overlay-bar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 14px;
+    background: #111827;
+    color: #e2e8f0;
+    flex-shrink: 0;
+  }
+  .nfe-pdf-overlay-bar span { flex: 1; font-size: 13px; font-weight: 600; }
+  .nfe-pdf-overlay-bar button {
+    border: 0;
+    background: #334155;
+    color: #fff;
+    border-radius: 8px;
+    padding: 8px 12px;
+    font: inherit;
+    cursor: pointer;
+  }
+  .nfe-pdf-overlay-bar button.nfe-pdf-overlay-x { background: var(--accent); }
+  .nfe-pdf-overlay-body {
+    flex: 1;
+    min-height: 0;
+    background: #fff;
+    color: #334155;
+    font-family: var(--font-main);
+    padding: 0;
+  }
+  .nfe-pdf-overlay-body iframe { display: block; width: 100%; height: 100%; border: 0; }
+  .nfe-pdf-overlay-msg { padding: 28px 24px; font-size: 15px; line-height: 1.5; }
 
   .modal {
     background: var(--surface);
@@ -2221,9 +2261,9 @@ var _unused_placeholder = 1;
 <script src="comissao-rc-mapa.js"></script>
 <script src="comissao-rc.js?v=2026-12-02-lista-sap-tel-cpgt"></script>
 <script src="portal-rc.js?v=2026-12-02-lista-sap-tel-cpgt"></script>
-<script src="auth-delta.js?v=2026-12-07-pin-persiste"></script>
+<script src="auth-delta.js?v=2026-12-10-jwt-silent"></script>
 <script src="premios-equipa.js?v=2026-11-24-total-pagar"></script>
-<script src="ferias.js?v=2026-12-08-ferias-cal2"></script>
+<script src="ferias.js?v=2026-12-16-ferias-prod"></script>
 <script src="vendas-volume-familias.js"></script>
 <script src="validades-stock.js"></script>
 </head>
@@ -2258,6 +2298,14 @@ var _unused_placeholder = 1;
   </div>
 </header>
 
+<div id="nfe-pdf-overlay" class="nfe-pdf-overlay" hidden>
+  <div class="nfe-pdf-overlay-bar">
+    <span id="nfe-pdf-overlay-title">PDF</span>
+    <button type="button" id="nfe-pdf-overlay-dl" style="display:none" onclick="nfeDescarregarPdfOverlay()">Descarregar</button>
+    <button type="button" class="nfe-pdf-overlay-x" onclick="nfeFecharPdfOverlay()">Fechar</button>
+  </div>
+  <div id="nfe-pdf-overlay-body" class="nfe-pdf-overlay-body"></div>
+</div>
 <div id="login-overlay" class="login-overlay" style="display:none">
   <div class="login-card">
     <div class="login-icon">👤</div>
@@ -4613,7 +4661,7 @@ var _unused_placeholder = 1;
               A carga normal lê o <strong>mês corrente e o mês anterior</strong> (data local deste computador). Só os <strong>dias do ficheiro</strong> são fundidos — o resto do mês e os meses anteriores ficam.<br>
               Um mês antigo que esteja mesmo em falta pode ser carregado. Um mês antigo que já tem valores não é apagado nem fica em falta.<br>
               A coluna de valor é Fatur. (não Valor Boni nem Valor Doação). O vendedor vem de Representante de vendas.<br>
-              A data em baixo é a última carga gravada no servidor, mesmo que tenha sido noutro computador.
+              A data «Actualizado em…» vem da nuvem (qualquer PC). «Ainda sem data» só aparece se ainda não houver carga no servidor.
             </div>
           </div>
         </div>
@@ -4718,6 +4766,7 @@ var _unused_placeholder = 1;
               O PDF liga-se à nota pelo nome: primeiro a chave de 44 dígitos, depois o número da NF. Vale NFe{chave}.pdf e a pasta do cockpit com barra invertida (NFe{chave}.pdf ao lado de NFe{chave}_prot.xml). Um PDF sem par não aparece como nota nova.<br>
               Os boletos (Boleto_{número}-{série} ou Boleto_{número}-{série}_{parcela}_{total}, na pasta NFe{chave} ou pelo número e série quando a pasta não tem chave) ficam gravados com a nota. O clique no número abre um só PDF, pronto a imprimir: primeiro a NF, depois cada boleto pela ordem da parcela. Sem boleto, abre só a NF. Boleto sem PDF da NF fica guardado e não inventa DANFE.<br>
               O PDF que não cabe na mesma célula da lista fica gravado à parte e abre na mesma.<br>
+              Cada PDF fica num ficheiro próprio. O clique pede só esse ficheiro — não percorre o arquivo, mesmo com milhares de notas.<br>
               Cruza o CNPJ/CPF do destinatário com a lista de clientes. CPF sem vendedor fica no Marcio Gorga (Ecommerce, 99520001). CNPJ que já têm vendedor não mudam.<br>
               A mesma chave de NF não duplica. A gravação (nota e PDF) é só no fim da carga.<br>
               Consulta na Previsão de vendas e no menu Vendas de cada canal: clique no número da NF para abrir o PDF. Acesso: os mesmos admins deste ecrã.
@@ -5127,18 +5176,30 @@ function authBearerToken() {
   return SUPA_KEY;
 }
 
-/** Garante JWT utilizável (refresca se expirou). Devolve o token ou ''. */
+/** Garante JWT utilizável (refresh; se morreu, DF-… guardado neste PC). Devolve o token ou ''. */
 async function ensureAuthAccessToken() {
   try {
     if (typeof accessTokenAuth === 'function') {
       const t = accessTokenAuth();
-      if (t) return t;
+      if (t) {
+        return t;
+      }
     }
     if (typeof refrescarSessaoAuth === 'function' && typeof lerSessaoAuth === 'function' && lerSessaoAuth()) {
       const r = await refrescarSessaoAuth();
       if (r && r.ok && typeof accessTokenAuth === 'function') {
         const t2 = accessTokenAuth();
         if (t2) return t2;
+      }
+    }
+    // Refresh morto: renova com o DF-… já gravado neste browser (NF/boletos precisam de JWT).
+    if (typeof renovarSessaoComCodigoDispositivo === 'function') {
+      const r2 = await renovarSessaoComCodigoDispositivo(
+        (typeof UTILIZADOR_EMAILS !== 'undefined') ? UTILIZADOR_EMAILS : null
+      );
+      if (r2 && r2.ok && typeof accessTokenAuth === 'function') {
+        const t3 = accessTokenAuth();
+        if (t3) return t3;
       }
     }
   } catch (e) {
@@ -5169,10 +5230,20 @@ async function fetchComAuthRetry(url, opts) {
     if (typeof ensureAuthAccessToken === 'function') await ensureAuthAccessToken();
   } catch (_) {}
   let res = await fetch(url, Object.assign({}, base, { headers: buildHeaders() }));
-  if ((res.status === 401 || res.status === 403) && typeof refrescarSessaoAuth === 'function') {
+  if (res.status === 401 || res.status === 403) {
     try {
-      const r = await refrescarSessaoAuth();
-      if (r && r.ok) {
+      let ok = false;
+      if (typeof refrescarSessaoAuth === 'function') {
+        const r = await refrescarSessaoAuth();
+        ok = !!(r && r.ok);
+      }
+      if (!ok && typeof renovarSessaoComCodigoDispositivo === 'function') {
+        const r2 = await renovarSessaoComCodigoDispositivo(
+          (typeof UTILIZADOR_EMAILS !== 'undefined') ? UTILIZADOR_EMAILS : null
+        );
+        ok = !!(r2 && r2.ok);
+      }
+      if (ok) {
         res = await fetch(url, Object.assign({}, base, { headers: buildHeaders() }));
       }
     } catch (_) {}
@@ -6674,119 +6745,163 @@ function dadosPickMaisRecente() {
   return bestRaw;
 }
 
-const VENDAS_ULTIMA_CARGA_ID = 'vendas_ultima_carga';
-let _vendasInstantesCache = null;
-let _vendasInstantesEm = 0;
+const VENDAS_ULTIMA_LS_KEY = 'delta_vendas_ultima_carga';
+const VENDAS_ULTIMA_IDB_KEY = 'delta_vendas_ultima_carga';
+const VENDAS_ULTIMA_SUPA_ID = 'vendas_ultima_carga';
 
-function lerUltimaVendasCargaLocal() {
-  try {
-    const saved = localStorage.getItem('delta_vendas_ultima_carga');
-    return saved ? JSON.parse(saved) : null;
-  } catch (_) { return null; }
-}
-
-function metaVendasCargaMaisRecente(a, b) {
-  if (!a || !a.data) return (b && b.data) ? b : null;
-  if (!b || !b.data) return a;
-  return dadosPickMaisRecente(a.data, b.data) === b.data ? b : a;
-}
-
-function htmlUltimaVendasCarga(meta, isoServidor) {
-  const iso = dadosPickMaisRecente(meta && meta.data, isoServidor);
-  if (!iso) return 'Ainda sem data de actualização.';
-  const mostraDetalhe = !!(meta && meta.data && dadosPickMaisRecente(meta.data, iso) === meta.data);
-  if (!mostraDetalhe) return dadosHtmlAtualizadoEm(iso, 'última carga no servidor');
-  const totalTxt = meta.total != null ? `total servidor: <strong>${Number(meta.total).toLocaleString('pt-BR')}</strong>` : '';
-  const lidasTxt = meta.lidas != null ? `${Number(meta.lidas).toLocaleString('pt-BR')} lidas${meta.hoje ? ` (dia ${meta.hoje})` : ''}` : '';
-  const por = meta.por ? ('por ' + String(meta.por).replace(/[&<>]/g, c => (c === '&' ? '&amp;' : c === '<' ? '&lt;' : '&gt;'))) : '';
-  const parts = [
-    meta.ficheiro ? String(meta.ficheiro) : '',
-    `<span style="color:#16a34a">+${Number(meta.novos || 0).toLocaleString('pt-BR')} novos</span>`,
-    `<span style="color:var(--muted)">${Number(meta.ignorados || 0).toLocaleString('pt-BR')} já existentes</span>`,
+function vendasUltimaCargaParts(info) {
+  if (!info || typeof info !== 'object') return [];
+  const totalTxt = info.total != null
+    ? ('total servidor: <strong>' + Number(info.total).toLocaleString('pt-BR') + '</strong>')
+    : '';
+  const lidasTxt = info.lidas != null
+    ? (Number(info.lidas).toLocaleString('pt-BR') + ' lidas' + (info.hoje ? (' (dia ' + info.hoje + ')') : ''))
+    : '';
+  return [
+    info.ficheiro ? String(info.ficheiro) : '',
+    info.novos != null
+      ? ('<span style="color:#16a34a">+' + Number(info.novos || 0).toLocaleString('pt-BR') + ' novos</span>')
+      : '',
+    info.ignorados != null
+      ? ('<span style="color:var(--muted)">' + Number(info.ignorados || 0).toLocaleString('pt-BR') + ' já existentes</span>')
+      : '',
     lidasTxt,
-    meta.ignoradasOutroDia != null ? `<span style="color:var(--muted)">${Number(meta.ignoradasOutroDia).toLocaleString('pt-BR')} de outros dias ignoradas</span>` : '',
-    meta.ignoradasFechado != null ? `<span style="color:var(--muted)">${Number(meta.ignoradasFechado).toLocaleString('pt-BR')} de meses fechados ignoradas</span>` : '',
+    info.ignoradasOutroDia != null
+      ? ('<span style="color:var(--muted)">' + Number(info.ignoradasOutroDia).toLocaleString('pt-BR') + ' de outros dias ignoradas</span>')
+      : '',
+    info.ignoradasFechado != null
+      ? ('<span style="color:var(--muted)">' + Number(info.ignoradasFechado).toLocaleString('pt-BR') + ' de meses fechados ignoradas</span>')
+      : '',
     totalTxt,
-    por,
+    info.fonte === 'quadro'
+      ? '<span style="color:var(--muted)">mapa de vendas na nuvem</span>'
+      : '',
   ].filter(Boolean);
-  return dadosHtmlAtualizadoEm(iso, parts.join(' &nbsp;·&nbsp; '));
 }
 
-/** Data da última carga no servidor (quadro, cobertura ou registo da carga), para qualquer PC. */
-async function lerInstantesVendasServidor() {
-  if (_vendasInstantesCache && (Date.now() - _vendasInstantesEm) < 15000) return _vendasInstantesCache;
-  const vazio = { carga: null, iso: '' };
+async function guardarUltimaVendasCarga(meta) {
+  const info = meta && typeof meta === 'object' ? Object.assign({}, meta) : null;
+  if (!info) return false;
+  if (!info.data) info.data = new Date().toISOString();
+  try { localStorage.setItem(VENDAS_ULTIMA_LS_KEY, JSON.stringify(info)); } catch (_) {}
   try {
-    const headers = (typeof registosReadHeaders === 'function')
-      ? registosReadHeaders()
-      : { apikey: SUPA_KEY, Authorization: 'Bearer ' + (typeof authBearerToken === 'function' ? authBearerToken() : SUPA_KEY) };
-    const [resCarga, resInst] = await Promise.all([
-      fetch(`${LISTA_CLIENTES_SUPA_URL}?id=eq.${VENDAS_ULTIMA_CARGA_ID}&select=data,atualizado_em`, { headers, cache: 'no-store' }),
-      fetch(`${LISTA_CLIENTES_SUPA_URL}?id=in.(${VENDAS_QUADRO_SUPA_ID},${VENDAS_COBERTURA_SUPA_ID})&select=id,atualizado_em`, { headers, cache: 'no-store' }),
-    ]);
-    let carga = null;
-    const isos = [];
-    if (resCarga && resCarga.ok) {
-      const rows = await resCarga.json();
-      const row = rows && rows[0];
-      if (row) {
-        const pack = row.data && typeof row.data === 'object' ? row.data : null;
-        if (pack && pack.data) carga = pack;
-        if (row.atualizado_em) isos.push(row.atualizado_em);
-        if (pack && pack.data) isos.push(pack.data);
-      }
-    }
-    if (resInst && resInst.ok) {
-      const rows = await resInst.json();
-      (rows || []).forEach(row => { if (row && row.atualizado_em) isos.push(row.atualizado_em); });
-    }
-    let iso = '';
-    isos.forEach(v => { iso = dadosPickMaisRecente(iso, v) || iso; });
-    _vendasInstantesCache = { carga, iso };
-    _vendasInstantesEm = Date.now();
-    return _vendasInstantesCache;
-  } catch (e) {
-    console.warn('lerInstantesVendasServidor', e);
-    return vazio;
-  }
-}
-
-async function gravarUltimaVendasCarga(meta) {
-  const pack = Object.assign({}, meta || {}, {
-    data: (meta && meta.data) || new Date().toISOString(),
-    por: (meta && meta.por) || (typeof getUtilizadorAtual === 'function' ? (getUtilizadorAtual() || '') : ''),
-  });
-  try { localStorage.setItem('delta_vendas_ultima_carga', JSON.stringify(pack)); } catch (_) {}
-  _vendasInstantesCache = null;
+    if (typeof idbSet === 'function') await idbSet(VENDAS_ULTIMA_IDB_KEY, info);
+  } catch (_) {}
   try {
-    await fetch(LISTA_CLIENTES_SUPA_URL, {
-      method: 'POST',
-      headers: Object.assign({}, HEADERS, { Prefer: 'resolution=merge-duplicates,return=minimal' }),
-      body: JSON.stringify({ id: VENDAS_ULTIMA_CARGA_ID, data: pack, atualizado_em: pack.data }),
+    if (typeof LISTA_CLIENTES_SUPA_URL === 'undefined' || typeof SUPA_KEY === 'undefined') return true;
+    const headers = (typeof dataApiHeaders === 'function')
+      ? dataApiHeaders({ 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates,return=minimal' })
+      : { apikey: SUPA_KEY, Authorization: 'Bearer ' + authBearerToken(), 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates,return=minimal' };
+    const body = JSON.stringify({
+      id: VENDAS_ULTIMA_SUPA_ID,
+      data: info,
+      atualizado_em: info.data,
     });
-  } catch (e) {
-    console.warn('gravarUltimaVendasCarga', e);
+    if (typeof fetchComAuthRetry === 'function') {
+      await fetchComAuthRetry(LISTA_CLIENTES_SUPA_URL, { method: 'POST', headers: headers, body: body });
+    } else {
+      await fetch(LISTA_CLIENTES_SUPA_URL, { method: 'POST', headers: headers, body: body });
+    }
+  } catch (_) {}
+  return true;
+}
+
+async function carregarUltimaVendasCargaRemoto() {
+  try {
+    if (typeof LISTA_CLIENTES_SUPA_URL === 'undefined' || typeof SUPA_KEY === 'undefined') return null;
+    const url = LISTA_CLIENTES_SUPA_URL + '?id=eq.' + VENDAS_ULTIMA_SUPA_ID + '&select=data,atualizado_em';
+    const res = (typeof fetchComAuthRetry === 'function')
+      ? await fetchComAuthRetry(url, { cache: 'no-store' })
+      : await fetch(url, {
+        headers: { apikey: SUPA_KEY, Authorization: 'Bearer ' + authBearerToken() },
+        cache: 'no-store',
+      });
+    if (!res.ok) return null;
+    const rows = await res.json();
+    const row = Array.isArray(rows) && rows[0] ? rows[0] : null;
+    if (!row) return null;
+    let data = row.data && typeof row.data === 'object' ? Object.assign({}, row.data) : {};
+    if (!data.data && row.atualizado_em) data.data = row.atualizado_em;
+    if (!data.data) return null;
+    try { localStorage.setItem(VENDAS_ULTIMA_LS_KEY, JSON.stringify(data)); } catch (_) {}
+    try {
+      if (typeof idbSet === 'function') await idbSet(VENDAS_ULTIMA_IDB_KEY, data);
+    } catch (_) {}
+    return data;
+  } catch (_) {
+    return null;
   }
-  try { await renderUltimaVendasCarga(); } catch (_) {}
+}
+
+/** Fallback: data do mapa vendas_quadro na nuvem (cargas antigas sem meta). */
+async function carregarIsoVendasQuadroRemoto() {
+  try {
+    if (typeof LISTA_CLIENTES_SUPA_URL === 'undefined') return '';
+    const id = (typeof VENDAS_QUADRO_SUPA_ID === 'string' && VENDAS_QUADRO_SUPA_ID)
+      ? VENDAS_QUADRO_SUPA_ID
+      : 'vendas_quadro';
+    const url = LISTA_CLIENTES_SUPA_URL + '?id=eq.' + id + '&select=data,atualizado_em';
+    const res = (typeof fetchComAuthRetry === 'function')
+      ? await fetchComAuthRetry(url, { cache: 'no-store' })
+      : await fetch(url, {
+        headers: { apikey: SUPA_KEY, Authorization: 'Bearer ' + authBearerToken() },
+        cache: 'no-store',
+      });
+    if (!res.ok) return '';
+    const rows = await res.json();
+    const row = Array.isArray(rows) && rows[0] ? rows[0] : null;
+    if (!row) return '';
+    return row.atualizado_em
+      || (row.data && row.data.atualizado_em)
+      || '';
+  } catch (_) {
+    return '';
+  }
 }
 
 async function renderUltimaVendasCarga() {
   const el = document.getElementById('dados-vendas-ultima');
   if (!el) return;
-  const local = lerUltimaVendasCargaLocal();
-  let inst = null;
-  try { inst = await lerInstantesVendasServidor(); } catch (_) { inst = null; }
-  const alvo = document.getElementById('dados-vendas-ultima');
-  if (!alvo) return;
-  const meta = metaVendasCargaMaisRecente(local, inst && inst.carga);
-  alvo.innerHTML = htmlUltimaVendasCarga(meta, inst && inst.iso);
+  try {
+    let local = null;
+    try {
+      const saved = localStorage.getItem(VENDAS_ULTIMA_LS_KEY);
+      if (saved) local = JSON.parse(saved);
+    } catch (_) { local = null; }
+    if (typeof idbGet === 'function') {
+      try {
+        const packed = await idbGet(VENDAS_ULTIMA_IDB_KEY);
+        const localIso = local && local.data;
+        const idbIso = packed && packed.data;
+        if (idbIso && (!localIso || dadosPickMaisRecente(localIso, idbIso) === idbIso)) local = packed;
+      } catch (_) {}
+    }
+    let cloud = null;
+    try { cloud = await carregarUltimaVendasCargaRemoto(); } catch (_) { cloud = null; }
+    let info = null;
+    const localIso = local && local.data;
+    const cloudIso = cloud && cloud.data;
+    if (cloudIso && (!localIso || dadosPickMaisRecente(localIso, cloudIso) === cloudIso)) info = cloud;
+    else if (local) info = local;
+    if (!info || !info.data) {
+      const quadroIso = await carregarIsoVendasQuadroRemoto();
+      if (quadroIso) info = { data: quadroIso, fonte: 'quadro' };
+    }
+    if (!info || !info.data) {
+      el.textContent = 'Ainda sem data de actualização.';
+      return;
+    }
+    el.innerHTML = dadosHtmlAtualizadoEm(info.data, vendasUltimaCargaParts(info).join(' &nbsp;·&nbsp; '));
+  } catch (e) {
+    el.textContent = 'Ainda sem data de actualização.';
+  }
 }
 
 async function desbloquearDadosContent() {
   document.getElementById('dados-pin-gate').style.display = 'none';
   document.getElementById('dados-content').style.display = 'block';
   try { await renderUltimaCargaSAP(); } catch (_) { try { renderUltimaCargaSAP(); } catch (__) {} }
-  renderUltimaVendasCarga();
+  try { await renderUltimaVendasCarga(); } catch (_) { try { renderUltimaVendasCarga(); } catch (__) {} }
   try { await renderUltimaCargaRc(); } catch (_) {}
   loadCodRelacionados();
   loadVendasCobertura(false);
@@ -16610,7 +16725,11 @@ async function nfePersistir(notas) {
   }
   try { await nfeLimparChunksPdf(chunks.length); } catch (e) { console.warn('nfe pdf chunks', e); }
   try {
-    const okInd = await nfeGravarIndicePdf(nfeMapaIndiceDeChunks(chunks, 0), chunks.length ? chunks.length - 1 : -1);
+    const okInd = await nfeGravarIndicePdf(
+      nfeMapaIndiceDeChunks(chunks, 0),
+      chunks.length ? chunks.length - 1 : -1,
+      chunks.length
+    );
     if (!okInd) console.warn('nfe indice pdf');
   } catch (e) { console.warn('nfe indice pdf', e); }
   _nfePdfsNuvem = nfeMapaPdfs(arr, {});
@@ -16645,8 +16764,25 @@ async function nfePersistirAcrescimo(todas, comBinario) {
     const reais = await nfeContagemRealChunksPdf();
     if (reais > base) base = reais;
   } catch (_) {}
-  const chunks = enviados.length && typeof nfePartirPdfsEmChunks === 'function'
-    ? nfePartirPdfsEmChunks(enviados)
+  /* Ficheiro próprio por nota. O que a nuvem aceitar não volta a entrar num bloco JSON. */
+  let paraChunks = enviados;
+  let storageFalhas = 0;
+  try {
+    const envio = await nfeEnviarPdfsParaStorage(enviados, (feito, total) => {
+      _nfeStatusMsg = 'A gravar PDF ' + feito + '/' + total + '…';
+      try { nfeSyncVistas(); } catch (_) {}
+    });
+    if (envio && Array.isArray(envio.falhas)) {
+      paraChunks = envio.falhas;
+      storageFalhas = envio.falhas.length;
+    }
+  } catch (e) {
+    console.warn('nfe storage', e);
+    paraChunks = enviados;
+    storageFalhas = enviados.length;
+  }
+  const chunks = paraChunks.length && typeof nfePartirPdfsEmChunks === 'function'
+    ? nfePartirPdfsEmChunks(paraChunks)
     : [];
   const prefer = Object.assign({}, HEADERS, { Prefer: 'resolution=merge-duplicates' });
   for (let i = 0; i < chunks.length; i++) {
@@ -16667,9 +16803,11 @@ async function nfePersistirAcrescimo(todas, comBinario) {
   const totalChunks = base + chunks.length;
   /* Índice completo ANTES de nfe_emitidas — nunca engolir falha (apagava marcas na 2.ª carga). */
   if (chunks.length) {
-    const mapInd = await nfeIndicePdfCompletoParaGravar(base, chunks, totalChunks);
+    const planoInd = await nfeIndicePdfCompletoParaGravar(base, chunks, totalChunks);
+    const mapInd = planoInd && planoInd.map ? planoInd.map : planoInd;
+    const cobreInd = planoInd && Number.isFinite(Number(planoInd.cobre)) ? Number(planoInd.cobre) : totalChunks;
     const ate = totalChunks > 0 ? totalChunks - 1 : -1;
-    const okInd = await nfeGravarIndicePdf(mapInd, ate);
+    const okInd = await nfeGravarIndicePdf(mapInd, ate, cobreInd);
     if (!okInd) {
       throw new Error('Não consegui gravar o índice dos PDF. Actualiza a página e tenta outra vez.');
     }
@@ -16717,7 +16855,7 @@ async function nfePersistirAcrescimo(todas, comBinario) {
   } catch (e) {
     console.warn('nfe idb', e);
   }
-  return { pdfsFora: novas.length, chunks: chunks.length };
+  return { pdfsFora: novas.length, chunks: chunks.length, storageFalhas: storageFalhas };
 }
 
 /**
@@ -17029,7 +17167,9 @@ async function nfeHidrateMeta(opts) {
   }
   if (remote != null || _nfeChunksConhecidos) _nfeMetaPronta = true;
   try { await nfeLerIndicePdfNuvem(); } catch (_) {}
-  try { await nfeRepararIndicePdfSeIncompleto(); } catch (e) { console.warn('nfe reparar indice', e); }
+  /* Não descarregar os blocos para reconstruir o índice — com centenas de NF a app morre.
+     O admin passa cada PDF a um ficheiro próprio, um bloco de cada vez, fora do clique. */
+  try { nfeAgendarMigracaoPdfStorage(); } catch (_) {}
   if (typeof nfeAplicarIndicePdfNasNotas === 'function' && typeof _nfeIndicePdfMem !== 'undefined' && _nfeIndicePdfMem && _nfeIndicePdfMem.map) {
     const marcasAntes = leves.filter(n => n && n.temPdf).length;
     const sync = nfeAplicarIndicePdfNasNotas(leves, _nfeIndicePdfMem.map);
@@ -17259,10 +17399,12 @@ async function nfeOnFiles(ev) {
     }
     const merged = nfeMergeNotas(notasParaPdf, junto.notas);
     const reap = await nfeAplicarRegraGuardada(merged.notas, catalogoNomes, { index: indexCarga });
+    let storageFalhas = 0;
     if (primeiro.novas > 0 || reap.alteradas > 0 || chavesNovas.size) {
       _nfeStatusMsg = 'A gravar as notas novas…';
       nfeSyncVistas();
-      await nfePersistirAcrescimo(reap.notas, junto.notas);
+      const gravacaoPdf = await nfePersistirAcrescimo(reap.notas, junto.notas);
+      storageFalhas = (gravacaoPdf && gravacaoPdf.storageFalhas) || 0;
     }
     nfeAplicarHotPath(reap.notas);
     const com = atrib.filter(n => n.status === 'unico').length;
@@ -17286,7 +17428,8 @@ async function nfeOnFiles(ev) {
       + juntoTxt
       + (soltosPdf ? ` · ${soltosPdf} PDF sem nota` : '')
       + (soltosBol ? ` · ${soltosBol} boleto sem nota` : '')
-      + pdfOnde;
+      + pdfOnde
+      + (storageFalhas ? ` · ${storageFalhas} PDF recusados no ficheiro individual` : '');
     const semNota = !!(soltosPdf || soltosBol);
     _nfeStatusMsg = parsed.length
       ? `${parsed.length} NF · ${primeiro.novas} novas · ${primeiro.repetidas} já guardadas · ${com} com cliente · ${sem} sem cliente · ${multi} com CNPJ em mais do que um código`
@@ -18317,7 +18460,7 @@ function nfePaint() {
 function nfeSyncVistas() {
   const st = document.getElementById('dados-nfe-status');
   const nMenu = nfeNotasDesteMenu(nfeArquivoNotas()).length;
-  const busyMsg = (_nfeBusy || (_nfeStatusMsg && /a ler|a gravar|a juntar|erro/i.test(_nfeStatusMsg)))
+  const busyMsg = (_nfeBusy || (_nfeStatusMsg && /a ler|a gravar|a juntar|a preparar|erro|recusou|prontos/i.test(_nfeStatusMsg)))
     ? _nfeStatusMsg
     : '';
   if (st) st.textContent = busyMsg || '';
@@ -18362,7 +18505,7 @@ async function nfeRefreshAtualizadoEm() {
 async function nfeAoAbrirDados() {
   try { await nfeHidrateMeta(); } catch (_) {}
   try { await nfeRefreshAtualizadoEm(); } catch (_) {}
-  if (!_nfeBusy && !_nfeStatusMsg && nfeArquivoNotas().length) {
+  if (!_nfeBusy && !(_nfeMigraPdfEstado && _nfeMigraPdfEstado.aCorrer) && !_nfeStatusMsg && nfeArquivoNotas().length) {
     const nMenu = nfeNotasDesteMenu(nfeArquivoNotas()).length;
     _nfeStatusMsg = nMenu + ' notas guardadas.';
   }
@@ -18590,11 +18733,30 @@ function nfeIdNotasNuvem() {
   return (typeof NFE_STORE_ID === 'string' && NFE_STORE_ID) ? NFE_STORE_ID : 'nfe_emitidas';
 }
 
+function nfeMapaHitPdf(map, ch) {
+  if (!map || ch == null || ch === '') return null;
+  if (map[ch]) return map[ch];
+  const s = String(ch);
+  if (map[s]) return map[s];
+  return null;
+}
+
 function nfeMapaTemBytes(map, ch) {
-  const hit = map && map[ch];
+  const hit = nfeMapaHitPdf(map, ch);
   if (!hit) return false;
   if (hit.b64 || hit.pdfBase64 || hit.juntoB64 || hit.pdfJuntoBase64 || hit.boletoB64 || hit.boletoBase64) return true;
   return Array.isArray(hit.boletos) && hit.boletos.some(b => b && (b.b64 || b.pdfBase64 || b.boletoBase64));
+}
+
+/** Variantes PostgREST `cs` (@>) — array/objecto e data completo (pdfs aninhado). */
+function nfeFiltrosCsPdfChave(ch) {
+  const s = String(ch || '');
+  if (!s) return [];
+  return [
+    { col: 'data-%3Epdfs', val: encodeURIComponent(JSON.stringify([{ chave: s }])) },
+    { col: 'data-%3Epdfs', val: encodeURIComponent(JSON.stringify({ chave: s })) },
+    { col: 'data', val: encodeURIComponent(JSON.stringify({ pdfs: [{ chave: s }] })) },
+  ];
 }
 
 function nfeMapaDeRowsPdf(rows) {
@@ -18623,10 +18785,15 @@ function nfeGuardarHitNoIdb(ch, hit) {
   }).catch(() => {});
 }
 
-async function nfeFetchJsonPdf(url) {
-  try {
-    if (typeof ensureAuthAccessToken === 'function') await ensureAuthAccessToken();
-  } catch (_) {}
+async function nfeFetchJsonPdf(url, opts) {
+  opts = opts || {};
+  const timeoutMs = Number(opts.timeoutMs) > 0 ? Number(opts.timeoutMs) : 20000;
+  const retries = opts.retry ? 1 : 0;
+  if (!opts.skipAuthEnsure) {
+    try {
+      if (typeof ensureAuthAccessToken === 'function') await ensureAuthAccessToken();
+    } catch (_) {}
+  }
   const bearerPdf = () => {
     try {
       if (typeof authBearerToken === 'function') return authBearerToken();
@@ -18643,26 +18810,77 @@ async function nfeFetchJsonPdf(url) {
       Accept: 'application/json',
     };
   };
-  let res = await fetch(url, { headers: headersFn(), cache: 'no-store' });
-  if ((res.status === 401 || res.status === 403) && typeof refrescarSessaoAuth === 'function') {
-    try {
-      const r = await refrescarSessaoAuth();
-      if (r && r.ok) {
-        res = await fetch(url, { headers: headersFn(), cache: 'no-store' });
-      }
-    } catch (_) {}
-  }
-  if (!res.ok) {
-    if (res.status === 401 || res.status === 403) {
-      const err = new Error('HTTP ' + res.status + ' — sessão Auth em falta ou expirada. Sai (Mudar) e volta a entrar com o código de acesso.');
-      err.status = res.status;
-      throw err;
+  const umaTentativa = async () => {
+    const ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+    let timer = null;
+    if (ctrl && timeoutMs > 0 && typeof setTimeout === 'function') {
+      timer = setTimeout(() => { try { ctrl.abort(); } catch (_) {} }, timeoutMs);
     }
-    const err = new Error('HTTP ' + res.status);
-    err.status = res.status;
-    throw err;
+    try {
+      let res = await fetch(url, {
+        headers: headersFn(),
+        cache: 'no-store',
+        signal: ctrl ? ctrl.signal : undefined,
+      });
+      if (res.status === 401 || res.status === 403) {
+        try {
+          let ok = false;
+          if (typeof refrescarSessaoAuth === 'function') {
+            const r = await refrescarSessaoAuth();
+            ok = !!(r && r.ok);
+          }
+          if (!ok && typeof renovarSessaoComCodigoDispositivo === 'function') {
+            const r2 = await renovarSessaoComCodigoDispositivo(
+              (typeof UTILIZADOR_EMAILS !== 'undefined') ? UTILIZADOR_EMAILS : null
+            );
+            ok = !!(r2 && r2.ok);
+          }
+          if (ok) {
+            res = await fetch(url, {
+              headers: headersFn(),
+              cache: 'no-store',
+              signal: ctrl ? ctrl.signal : undefined,
+            });
+          }
+        } catch (_) {}
+      }
+      if (!res.ok) {
+        if (res.status === 401 || res.status === 403) {
+          const err = new Error('HTTP ' + res.status + ' — sessão Auth em falta ou expirada. Sai (Mudar) e volta a entrar com o código de acesso.');
+          err.status = res.status;
+          throw err;
+        }
+        const err = new Error('HTTP ' + res.status);
+        err.status = res.status;
+        throw err;
+      }
+      return res.json();
+    } catch (e) {
+      if (e && (e.name === 'AbortError' || /aborted|abort/i.test(String(e.message || '')))) {
+        const err = new Error('timeout fetch PDF');
+        err.status = 408;
+        throw err;
+      }
+      throw e;
+    } finally {
+      if (timer != null) {
+        try { clearTimeout(timer); } catch (_) {}
+      }
+    }
+  };
+  let ultimo = null;
+  for (let i = 0; i <= retries; i++) {
+    try {
+      return await umaTentativa();
+    } catch (e) {
+      ultimo = e;
+      const st = e && e.status;
+      // QUIC/rede/timeout: uma 2.ª tentativa no download do bloco.
+      if (i < retries && (st === 408 || st == null || st === 502 || st === 503)) continue;
+      throw e;
+    }
   }
-  return res.json();
+  throw ultimo || new Error('fetch PDF');
 }
 
 const NFE_PDF_INDICE_ID = 'nfe_pdfs_indice';
@@ -18676,15 +18894,25 @@ function nfeChunksAnunciadosPdf() {
   return n > 0 ? n : 0;
 }
 
-async function nfeLerIndicePdfNuvem() {
-  if (typeof _nfeIndicePdfMem !== 'undefined' && _nfeIndicePdfMem && _nfeIndicePdfMem.map) return _nfeIndicePdfMem;
+async function nfeLerIndicePdfNuvem(opts) {
+  opts = opts || {};
+  if (!opts.fresco && typeof _nfeIndicePdfMem !== 'undefined' && _nfeIndicePdfMem && _nfeIndicePdfMem.map) {
+    return _nfeIndicePdfMem;
+  }
   const base = nfeListaUrlPdf();
   if (!base) return null;
   const rows = await nfeFetchJsonPdf(base + '?id=eq.' + encodeURIComponent(nfeIdIndicePdf()) + '&select=data');
   const data = Array.isArray(rows) && rows[0] && rows[0].data;
   if (!data || data.__format !== 'nfe_pdfs_indice' || !data.chunks || typeof data.chunks !== 'object') return null;
   const ate = Number(data.ate);
-  const indice = { ate: Number.isFinite(ate) ? ate : -1, map: data.chunks };
+  const cobreRaw = Number(data.cobre);
+  // Sem `cobre` = índice legado incompleto → força reparação (0).
+  const cobre = Number.isFinite(cobreRaw) ? cobreRaw : 0;
+  const indice = {
+    ate: Number.isFinite(ate) ? ate : -1,
+    map: data.chunks,
+    cobre: cobre,
+  };
   if (typeof _nfeIndicePdfMem !== 'undefined') _nfeIndicePdfMem = indice;
   return indice;
 }
@@ -18700,19 +18928,33 @@ function nfeMapaIndiceDeChunks(chunks, baseIdx) {
   return map;
 }
 
-async function nfeGravarIndicePdf(map, ate) {
+async function nfeGravarIndicePdf(map, ate, cobre) {
   const base = nfeListaUrlPdf();
   if (!base || typeof fetch !== 'function') return false;
   const headers = typeof dataApiHeaders === 'function'
     ? dataApiHeaders({ Accept: 'application/json', 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates' })
     : { apikey: SUPA_KEY, Authorization: 'Bearer ' + authBearerToken(), Accept: 'application/json', 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates' };
-  const indice = { ate: Number.isFinite(Number(ate)) ? Number(ate) : -1, map: map || {} };
+  let cobreFinal = Number(cobre);
+  if (!Number.isFinite(cobreFinal)) {
+    const prev = (typeof _nfeIndicePdfMem !== 'undefined' && _nfeIndicePdfMem) ? _nfeIndicePdfMem : null;
+    cobreFinal = prev && Number.isFinite(Number(prev.cobre)) ? Number(prev.cobre) : 0;
+  }
+  const indice = {
+    ate: Number.isFinite(Number(ate)) ? Number(ate) : -1,
+    map: map || {},
+    cobre: Math.max(0, cobreFinal),
+  };
   const res = await fetch(base, {
     method: 'POST',
     headers: headers,
     body: JSON.stringify({
       id: nfeIdIndicePdf(),
-      data: { __format: 'nfe_pdfs_indice', ate: indice.ate, chunks: indice.map },
+      data: {
+        __format: 'nfe_pdfs_indice',
+        ate: indice.ate,
+        cobre: indice.cobre,
+        chunks: indice.map,
+      },
       atualizado_em: new Date().toISOString(),
     }),
   });
@@ -18736,33 +18978,63 @@ async function nfeContagemRealChunksPdf() {
   return max + 1;
 }
 
-/** Mapa chave → nº do bloco para o intervalo [desde, ateExclusive). */
+function nfeListaPdfsDoDado(data) {
+  if (!data) return [];
+  if (Array.isArray(data)) return data;
+  if (Array.isArray(data.pdfs)) return data.pdfs;
+  if (data.data && Array.isArray(data.data.pdfs)) return data.data.pdfs;
+  return [];
+}
+
+/** Mapa chave → nº do bloco. Devolve { map, falhas, cobre } — cobre só avança se o lote leu. */
 async function nfeMapaChavesDosChunks(desde, ateExclusive) {
   const map = {};
   const base = nfeListaUrlPdf();
   const prefix = nfePrefixPdfNuvem();
   const ini = Math.max(0, Number(desde) || 0);
   const fim = Math.max(ini, Number(ateExclusive) || 0);
-  if (!base || fim <= ini) return map;
-  const BATCH = 12;
+  if (!base || fim <= ini) return { map: map, falhas: 0, cobre: ini };
+  try {
+    if (typeof ensureAuthAccessToken === 'function') await ensureAuthAccessToken();
+  } catch (_) {}
+  const CONC = 3;
   const reId = new RegExp('^' + prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(\\d+)$');
-  for (let start = ini; start < fim; start += BATCH) {
-    const end = Math.min(fim, start + BATCH);
-    const ids = [];
-    for (let i = start; i < end; i++) ids.push(prefix + i);
-    const rows = await nfeFetchJsonPdf(base + '?id=in.(' + ids.join(',') + ')&select=id,data');
-    (rows || []).forEach(r => {
-      const m = String((r && r.id) || '').match(reId);
-      if (!m) return;
-      const idx = parseInt(m[1], 10);
-      const data = r && r.data;
-      const pdfs = data && Array.isArray(data.pdfs) ? data.pdfs : [];
-      pdfs.forEach(p => {
-        if (p && p.chave) map[String(p.chave)] = idx;
+  let falhas = 0;
+  let cobre = ini;
+  let gap = false;
+  const ids = [];
+  for (let i = ini; i < fim; i++) ids.push(prefix + i);
+  for (let i = 0; i < ids.length; i += CONC) {
+    const slice = ids.slice(i, i + CONC);
+    const packs = await Promise.all(slice.map(async (id) => {
+      try {
+        const rows = await nfeFetchJsonPdf(
+          base + '?id=eq.' + encodeURIComponent(id) + '&select=id,data',
+          { timeoutMs: 25000, retry: true, skipAuthEnsure: true }
+        );
+        return { id: id, rows: rows, ok: true };
+      } catch (_) {
+        return { id: id, rows: null, ok: false };
+      }
+    }));
+    for (let j = 0; j < packs.length; j++) {
+      const p = packs[j];
+      const m = String(p.id || '').match(reId);
+      const idx = m ? parseInt(m[1], 10) : -1;
+      if (!p.ok) {
+        falhas++;
+        gap = true;
+        continue;
+      }
+      if (!gap && idx === cobre) cobre = idx + 1;
+      (p.rows || []).forEach((r) => {
+        nfeListaPdfsDoDado(r && r.data).forEach((item) => {
+          if (item && item.chave) map[String(item.chave)] = idx;
+        });
       });
-    });
+    }
   }
-  return map;
+  return { map: map, falhas: falhas, cobre: cobre };
 }
 
 /**
@@ -18772,32 +19044,49 @@ async function nfeMapaChavesDosChunks(desde, ateExclusive) {
 async function nfeIndicePdfCompletoParaGravar(base, chunksNovos, totalChunks) {
   let prev = null;
   try { prev = await nfeLerIndicePdfNuvem(); } catch (_) { prev = null; }
-  const prevAte = prev && Number.isFinite(Number(prev.ate)) ? Number(prev.ate) : -1;
+  const prevCobre = prev && Number.isFinite(Number(prev.cobre)) ? Number(prev.cobre) : 0;
   const prevMap = (prev && prev.map && typeof prev.map === 'object') ? prev.map : {};
   let map = Object.assign({}, prevMap);
   const baseN = Math.max(0, Number(base) || 0);
-  if (baseN > 0 && prevAte < baseN - 1) {
-    const legado = await nfeMapaChavesDosChunks(0, baseN);
-    map = Object.assign({}, legado, map);
+  // Só confiar em `cobre` (não em `ate`) — ate inflado escondia mapas parciais.
+  if (baseN > 0 && prevCobre < baseN) {
+    const legado = await nfeMapaChavesDosChunks(prevCobre, baseN);
+    const legadoMap = (legado && legado.map) ? legado.map : legado;
+    map = Object.assign({}, map, legadoMap || {});
   }
   Object.assign(map, nfeMapaIndiceDeChunks(chunksNovos || [], baseN));
-  return map;
+  return { map: map, cobre: Math.max(0, Number(totalChunks) || 0) };
 }
 
-/** Se o índice cobrir menos blocos do que existem, reconstrói a partir dos bytes. */
-async function nfeRepararIndicePdfSeIncompleto() {
-  let total = 0;
-  try { total = await nfeContagemRealChunksPdf(); } catch (_) { total = 0; }
-  if (total <= 0) return null;
-  let indice = null;
-  try { indice = await nfeLerIndicePdfNuvem(); } catch (_) { indice = null; }
-  const ate = indice && Number.isFinite(Number(indice.ate)) ? Number(indice.ate) : -1;
-  const nMap = indice && indice.map ? Object.keys(indice.map).length : 0;
-  if (ate >= total - 1 && nMap > 0) return indice;
-  const map = await nfeMapaChavesDosChunks(0, total);
-  const ok = await nfeGravarIndicePdf(map, total - 1);
-  if (!ok) return null;
-  return { ate: total - 1, map: map };
+let _nfeRepararIndicePromise = null;
+
+/** Reconstrói o índice se `cobre` < total de blocos (legado sem cobre → reparar). */
+async function nfeRepararIndicePdfSeIncompleto(opts) {
+  opts = opts || {};
+  const force = !!opts.force;
+  if (_nfeRepararIndicePromise) return _nfeRepararIndicePromise;
+  _nfeRepararIndicePromise = (async () => {
+    let total = 0;
+    try { total = await nfeContagemRealChunksPdf(); } catch (_) { total = 0; }
+    if (total <= 0) return null;
+    let indice = null;
+    try { indice = await nfeLerIndicePdfNuvem({ fresco: true }); } catch (_) { indice = null; }
+    const cobre = indice && Number.isFinite(Number(indice.cobre)) ? Number(indice.cobre) : 0;
+    const nMap = indice && indice.map ? Object.keys(indice.map).length : 0;
+    if (!force && cobre >= total && nMap > 0) return indice;
+    const desde = force ? 0 : Math.max(0, Math.min(cobre, total));
+    const novo = await nfeMapaChavesDosChunks(desde, total);
+    const novoMap = (novo && novo.map) ? novo.map : (novo || {});
+    const map = Object.assign({}, (indice && indice.map) || {}, novoMap);
+    const cobreNovo = (novo && Number.isFinite(Number(novo.cobre))) ? Number(novo.cobre) : desde;
+    const falhas = Number(novo && novo.falhas) || 0;
+    const cobreGravar = falhas > 0 ? cobreNovo : total;
+    const ok = await nfeGravarIndicePdf(map, total - 1, cobreGravar);
+    if (!ok) return null;
+    try { console.info('nfe índice PDF', Object.keys(map).length, 'chaves, cobre', cobreGravar, 'falhas', falhas); } catch (_) {}
+    return { ate: total - 1, map: map, cobre: cobreGravar, falhas: falhas, scannedFrom: desde };
+  })().finally(() => { _nfeRepararIndicePromise = null; });
+  return _nfeRepararIndicePromise;
 }
 
 /** Tira da nuvem o PDF de notas com mais de 6 meses. Não mexe em chave sem data. */
@@ -18836,59 +19125,221 @@ async function nfeArquivarPdfsForaDaJanela(notas) {
       headers: typeof dataApiHeaders === 'function' ? dataApiHeaders() : { apikey: SUPA_KEY, Authorization: 'Bearer ' + authBearerToken() },
     });
   }
-  await nfeGravarIndicePdf(plano.manter, indice.ate);
+  await nfeGravarIndicePdf(plano.manter, indice.ate, indice.cobre);
+}
+
+/** Cache curto dos IDs — evitar 3× like na mesma abertura. */
+let _nfePdfIdsCache = null;
+let _nfePdfIdsCacheAt = 0;
+
+/** GET de procura: filtro inválido / timeout Postgres / rede — não abortar a abertura. */
+async function nfeFetchJsonPdfSoft(url, opts) {
+  opts = opts || {};
+  try {
+    return await nfeFetchJsonPdf(url, {
+      timeoutMs: Number(opts.timeoutMs) > 0 ? Number(opts.timeoutMs) : 3500,
+      skipAuthEnsure: !!opts.skipAuthEnsure,
+    });
+  } catch (e) {
+    const st = e && e.status;
+    if (st === 400 || st === 406 || st === 404 || st === 408) return [];
+    if (st === 500 || st === 502 || st === 503 || st === 504) return [];
+    if (!st) return []; // QUIC / rede
+    throw e;
+  }
+}
+
+/** IDs reais dos blocos na nuvem (não inventar 0..ate a partir de meta stale). */
+async function nfeListarIdsChunksPdf() {
+  const agora = Date.now();
+  if (_nfePdfIdsCache && _nfePdfIdsCache.length && (agora - _nfePdfIdsCacheAt) < 60000) {
+    return _nfePdfIdsCache.slice();
+  }
+  const base = nfeListaUrlPdf();
+  const prefix = nfePrefixPdfNuvem();
+  if (!base) return [];
+  const idRes = await nfeFetchJsonPdfSoft(base + '?id=like.' + prefix + '*&select=id');
+  const ids = (idRes || []).map(r => r && r.id).filter(id => new RegExp('^' + prefix + '\\d+$').test(String(id || ''))).sort((a, b) => {
+    return parseInt(String(a).slice(prefix.length), 10) - parseInt(String(b).slice(prefix.length), 10);
+  });
+  // Nunca cachear lista vazia — um miss temporário bloqueava a procura 60s.
+  if (ids.length) {
+    _nfePdfIdsCache = ids;
+    _nfePdfIdsCacheAt = agora;
+  } else {
+    _nfePdfIdsCache = null;
+    _nfePdfIdsCacheAt = 0;
+  }
+  return ids.slice();
 }
 
 async function nfeLimiteChunksPdf() {
   const anunciados = nfeChunksAnunciadosPdf();
-  if (anunciados > 0) return anunciados;
-  const base = nfeListaUrlPdf();
-  const prefix = nfePrefixPdfNuvem();
-  if (!base) return 0;
-  const idRes = await nfeFetchJsonPdf(base + '?id=like.' + prefix + '*&select=id');
   let max = -1;
-  (idRes || []).forEach(r => {
-    const id = r && r.id;
-    const m = String(id || '').match(new RegExp('^' + prefix + '(\\d+)$'));
-    if (m) max = Math.max(max, parseInt(m[1], 10));
-  });
-  const total = max + 1;
+  try {
+    const ids = await nfeListarIdsChunksPdf();
+    const prefix = nfePrefixPdfNuvem();
+    (ids || []).forEach(id => {
+      const m = String(id || '').match(new RegExp('^' + prefix + '(\\d+)$'));
+      if (m) max = Math.max(max, parseInt(m[1], 10));
+    });
+  } catch (_) { /* fallback aos anunciados */ }
+  const real = max + 1;
+  const total = Math.max(anunciados, real > 0 ? real : 0);
   if (total > 0 && typeof _nfePdfChunks !== 'undefined') _nfePdfChunks = total;
   return total > 0 ? total : 0;
 }
 
-async function nfeProcurarChunkPdf(ch, desde, ate) {
+/**
+ * Sonda só o id (sem base64). Só os N mais novos, 1 bloco por pedido em
+ * paralelo — lotes `id=in.(8)` + cs nos JSONB grandes penduravam 12s×N e
+ * estouravam o timeout PDF. Nunca `id=like.*` + cs em 200+ blocos.
+ */
+async function nfeSondarIdChunkPdf(ch, ids, opts) {
+  opts = opts || {};
   const base = nfeListaUrlPdf();
-  const prefix = nfePrefixPdfNuvem();
-  const filtro = encodeURIComponent(JSON.stringify([{ chave: ch }]));
-  const BATCH = 12;
-  const inicio = Math.max(0, Number(desde) || 0);
-  const fim = Math.max(inicio, Number(ate) || 0);
-  for (let end = fim; end > inicio; end -= BATCH) {
-    const start = Math.max(inicio, end - BATCH);
-    const ids = [];
-    for (let i = start; i < end; i++) ids.push(prefix + i);
-    if (!ids.length) continue;
-    const url = base + '?id=in.(' + ids.join(',') + ')&select=id&data-%3Epdfs=cs.' + filtro;
-    const rows = await nfeFetchJsonPdf(url);
-    const id = rows && rows[0] && rows[0].id;
-    if (id) return String(id);
+  if (!base || !ch || !ids || !ids.length) return '';
+  const maxIds = Math.min(Math.max(1, Number(opts.maxIds) || 48), ids.length);
+  const deadline = Number(opts.deadline) > 0 ? Number(opts.deadline) : (Date.now() + 20000);
+  const softMs = Number(opts.softMs) > 0 ? Number(opts.softMs) : 3500;
+  const CONC = Math.min(8, Math.max(2, Number(opts.conc) || 8));
+  const filtros = nfeFiltrosCsPdfChave(ch);
+  const ordem = ids.slice().reverse().slice(0, maxIds);
+  try {
+    if (typeof ensureAuthAccessToken === 'function') await ensureAuthAccessToken();
+  } catch (_) {}
+  for (let f = 0; f < filtros.length; f++) {
+    const filtro = filtros[f];
+    for (let i = 0; i < ordem.length; i += CONC) {
+      if (Date.now() > deadline) return '';
+      const slice = ordem.slice(i, i + CONC);
+      const hits = await Promise.all(slice.map(async (id) => {
+        const url = base + '?id=eq.' + encodeURIComponent(id) + '&select=id&' + filtro.col + '=cs.' + filtro.val;
+        const rows = await nfeFetchJsonPdfSoft(url, { timeoutMs: softMs, skipAuthEnsure: true });
+        return (rows && rows[0] && rows[0].id) ? String(rows[0].id) : '';
+      }));
+      const found = hits.find(Boolean);
+      if (found) return found;
+    }
   }
   return '';
 }
 
-async function nfeChunksPdfPorIndice(ch) {
+function nfeChunkNumDeId(id) {
+  const prefix = nfePrefixPdfNuvem();
+  const m = String(id || '').match(new RegExp('^' + prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(\\d+)$'));
+  return m ? parseInt(m[1], 10) : NaN;
+}
+
+let _nfeColherIndiceSujo = false;
+
+/** Cada GET de bloco alimenta o índice (todas as chaves, não só a deste clique). Não infla `cobre`. */
+function nfeColherChavesPdf(chunkId, rows) {
+  const n = nfeChunkNumDeId(chunkId);
+  if (!Number.isFinite(n) || !rows) return;
+  const add = {};
+  (Array.isArray(rows) ? rows : []).forEach((r) => {
+    nfeListaPdfsDoDado(r && r.data).forEach((item) => {
+      if (item && item.chave) add[String(item.chave)] = n;
+    });
+  });
+  const novas = Object.keys(add);
+  if (!novas.length) return;
+  const prev = (typeof _nfeIndicePdfMem !== 'undefined' && _nfeIndicePdfMem)
+    ? _nfeIndicePdfMem
+    : { ate: -1, map: {}, cobre: 0 };
+  const map = Object.assign({}, prev.map || {}, add);
+  const ate = Math.max(Number(prev.ate) || -1, n);
+  const cobre = Number.isFinite(Number(prev.cobre)) ? Number(prev.cobre) : 0;
+  if (typeof _nfeIndicePdfMem !== 'undefined') _nfeIndicePdfMem = { ate: ate, map: map, cobre: cobre };
+  _nfeColherIndiceSujo = true;
+}
+
+async function nfePersistirIndiceColhido() {
+  if (!_nfeColherIndiceSujo) return;
+  _nfeColherIndiceSujo = false;
+  const cur = (typeof _nfeIndicePdfMem !== 'undefined' && _nfeIndicePdfMem) ? _nfeIndicePdfMem : null;
+  if (!cur || !cur.map) return;
+  try { await nfeGravarIndicePdf(cur.map, cur.ate, cur.cobre); } catch (_) {}
+}
+
+/** Grava chave→bloco no índice (próximo clique é 1 GET). Não mexe em `cobre`. */
+function nfeMarcarIndicePdfChave(ch, chunkId) {
+  const n = nfeChunkNumDeId(chunkId);
+  if (!ch || !Number.isFinite(n)) return;
+  Promise.resolve().then(async () => {
+    try {
+      let indice = (typeof _nfeIndicePdfMem !== 'undefined' && _nfeIndicePdfMem) ? _nfeIndicePdfMem : null;
+      if (!indice) {
+        try { indice = await nfeLerIndicePdfNuvem(); } catch (_) { indice = null; }
+      }
+      const map = Object.assign({}, (indice && indice.map) || {});
+      map[String(ch)] = n;
+      const ate = Math.max(Number(indice && indice.ate) || -1, n);
+      const cobre = Number.isFinite(Number(indice && indice.cobre)) ? Number(indice.cobre) : 0;
+      if (typeof _nfeIndicePdfMem !== 'undefined') _nfeIndicePdfMem = { ate: ate, map: map, cobre: cobre };
+      await nfeGravarIndicePdf(map, ate, cobre);
+    } catch (_) {}
+  });
+}
+
+/**
+ * Último recurso: sonda cs (select=id) nos blocos recentes + 1 download.
+ * Sem varredura de base64 — isso causava timeout PDF / QUIC.
+ */
+async function nfeChunksPdfRecentes(ch, maxBlocos) {
   const base = nfeListaUrlPdf();
   const prefix = nfePrefixPdfNuvem();
-  const idRes = await nfeFetchJsonPdf(base + '?id=like.' + prefix + '*&select=id');
-  const ids = (idRes || []).map(r => r && r.id).filter(id => new RegExp('^' + prefix + '\\d+$').test(String(id || ''))).sort((a, b) => {
-    return parseInt(String(a).slice(prefix.length), 10) - parseInt(String(b).slice(prefix.length), 10);
-  });
-  for (let i = 0; i < ids.length; i++) {
-    const rows = await nfeFetchJsonPdf(base + '?id=eq.' + encodeURIComponent(ids[i]) + '&select=data');
-    if (nfeMapaTemBytes(nfeMapaDeRowsPdf(rows), ch)) return rows;
+  if (!base || !ch) return [];
+  let ids = [];
+  try { ids = await nfeListarIdsChunksPdf(); } catch (_) { ids = []; }
+  // Listagem vazia (rede/mock): uma tentativa pontual limit=1.
+  if (!ids.length) {
+    const filtros = nfeFiltrosCsPdfChave(ch);
+    for (let f = 0; f < filtros.length; f++) {
+      const filtro = filtros[f];
+      const url = base + '?id=like.' + prefix + '*&select=data&limit=1&' + filtro.col + '=cs.' + filtro.val;
+      const rows = await nfeFetchJsonPdfSoft(url, { timeoutMs: 8000 });
+      if (rows && nfeMapaTemBytes(nfeMapaDeRowsPdf(rows), ch)) return rows || [];
+    }
+    return [];
   }
+
+  const maxIds = Math.min(Math.max(1, Number(maxBlocos) || 48), 64, ids.length);
+  const foundId = await nfeSondarIdChunkPdf(ch, ids, { maxIds: maxIds, deadline: Date.now() + 18000 });
+  if (!foundId) return [];
+  try {
+    const rows = await nfeFetchJsonPdf(
+      base + '?id=eq.' + encodeURIComponent(foundId) + '&select=data',
+      { timeoutMs: 30000, retry: true, skipAuthEnsure: true }
+    );
+    if (rows && nfeMapaTemBytes(nfeMapaDeRowsPdf(rows), ch)) {
+      nfeMarcarIndicePdfChave(ch, foundId);
+      return rows || [];
+    }
+  } catch (_) {}
   return [];
+}
+
+/**
+ * Procura o bloco da chave com filtro cs. Usa IDs reais; se a listagem falhar,
+ * cai no intervalo desde..ate. Várias formas de cs (pdfs / data completo).
+ */
+async function nfeProcurarChunkPdf(ch, desde, ate) {
+  const prefix = nfePrefixPdfNuvem();
+  let ids = [];
+  try { ids = await nfeListarIdsChunksPdf(); } catch (_) { ids = []; }
+  if (!ids.length) {
+    const inicio = Math.max(0, Number(desde) || 0);
+    const fim = Math.max(inicio, Number(ate) || 0);
+    for (let i = inicio; i < fim; i++) ids.push(prefix + i);
+  }
+  return nfeSondarIdChunkPdf(ch, ids, { maxIds: 48, deadline: Date.now() + 18000 });
+}
+
+/** Fallback: sonda leve nos recentes + 1 download (sem base64 em massa). */
+async function nfeChunksPdfPorIndice(ch) {
+  return nfeChunksPdfRecentes(ch, 48);
 }
 
 async function nfePdfInlineDaCelula(ch) {
@@ -18902,57 +19353,528 @@ async function nfePdfInlineDaCelula(ch) {
 }
 
 /**
- * O tablet não tem o IndexedDB do PC. O binário está nos blocos nfe_pdfs_N
- * (ou, se coube, na célula da nota). Uma leitura falhada não é «não tem PDF».
+ * Último recurso para NF recentes: ler select=data dos blocos mais novos.
+ * O filtro cs no PostgREST falha/omite; Novembro+ vive nestes blocos.
+ */
+async function nfeLerBytesBlocosRecentes(ch, ids, opts) {
+  opts = opts || {};
+  const base = nfeListaUrlPdf();
+  if (!base || !ch || !ids || !ids.length) {
+    return { rows: null, chunkId: '', lidosOk: 0, falhas: 0 };
+  }
+  const maxN = Math.min(Math.max(1, Number(opts.maxBlocos) || ids.length), ids.length);
+  const deadline = Number(opts.deadline) > 0 ? Number(opts.deadline) : (Date.now() + 25000);
+  const toMs = Number(opts.timeoutMs) > 0 ? Number(opts.timeoutMs) : 8000;
+  const ordem = ids.slice().reverse().slice(0, maxN);
+  const CONC = 3;
+  let lidosOk = 0;
+  let falhas = 0;
+  let falhaAuth = false;
+  for (let i = 0; i < ordem.length; i += CONC) {
+    if (Date.now() > deadline) break;
+    if (typeof opts.onProgress === 'function') {
+      try { opts.onProgress(Math.min(i + CONC, ordem.length), ordem.length); } catch (_) {}
+    }
+    const slice = ordem.slice(i, i + CONC);
+    const resultados = await Promise.all(slice.map(async (id) => {
+      try {
+        const rows = await nfeFetchJsonPdf(
+          base + '?id=eq.' + encodeURIComponent(id) + '&select=data',
+          { timeoutMs: toMs, retry: false, skipAuthEnsure: true }
+        );
+        return { id: id, rows: rows, ok: true, status: 0 };
+      } catch (e) {
+        const st = e && e.status;
+        return { id: id, rows: null, ok: false, status: st || 0 };
+      }
+    }));
+    for (let j = 0; j < resultados.length; j++) {
+      const r = resultados[j];
+      if (r.ok) lidosOk++;
+      else {
+        falhas++;
+        if (r.status === 401 || r.status === 403) falhaAuth = true;
+      }
+      if (r.rows) nfeColherChavesPdf(r.id, r.rows);
+      if (r.rows && nfeMapaTemBytes(nfeMapaDeRowsPdf(r.rows), ch)) {
+        return { rows: r.rows, chunkId: r.id, lidosOk: lidosOk, falhas: falhas, falhaAuth: falhaAuth };
+      }
+    }
+  }
+  return { rows: null, chunkId: '', lidosOk: lidosOk, falhas: falhas, falhaAuth: falhaAuth };
+}
+
+/**
+ * Um PDF por nota, no Storage (bucket contratos, pasta nfe-pdf/).
+ * Abrir é um GET. Não se varre nfe_pdfs_0…N — com 1000–4000 NF isso mata a app
+ * (o GET do bloco JSON grande responde 400 e o contador fica em 87/232).
+ */
+const NFE_PDF_STORAGE_MIG_ID = 'nfe_pdf_storage_mig';
+let _nfeMigraPdfPromise = null;
+let _nfeMigraPdfEstado = null;
+
+function nfePdfStoragePath(ch) {
+  return 'nfe-pdf/' + String(ch || '').replace(/[^0-9A-Za-z]/g, '') + '.pdf';
+}
+
+function nfePdfStorageUrl(ch) {
+  const base = (typeof STORAGE_BASE === 'string' && STORAGE_BASE)
+    ? STORAGE_BASE
+    : 'https://qnscwppgljobelplgbkp.supabase.co/storage/v1/object';
+  const bucket = (typeof STORAGE_BUCKET === 'string' && STORAGE_BUCKET) ? STORAGE_BUCKET : 'contratos';
+  return base.replace(/\/$/, '') + '/' + bucket + '/' + nfePdfStoragePath(ch);
+}
+
+function nfeHeadersStorage(extra) {
+  let headers = {};
+  if (typeof dataApiHeaders === 'function') {
+    try { headers = Object.assign({}, dataApiHeaders() || {}); } catch (_) { headers = {}; }
+  }
+  if (!headers.apikey && typeof SUPA_KEY === 'string') headers.apikey = SUPA_KEY;
+  if (!headers.Authorization) {
+    let bearer = '';
+    try { if (typeof authBearerToken === 'function') bearer = authBearerToken(); } catch (_) {}
+    if (!bearer && typeof SUPA_KEY === 'string') bearer = SUPA_KEY;
+    headers.Authorization = 'Bearer ' + bearer;
+  }
+  return Object.assign(headers, extra || {});
+}
+
+function nfeBytesParaBase64Pdf(bytes) {
+  const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes || []);
+  let bin = '';
+  const passo = 0x8000;
+  for (let i = 0; i < u8.length; i += passo) {
+    bin += String.fromCharCode.apply(null, u8.subarray(i, i + passo));
+  }
+  return btoa(bin);
+}
+
+function nfeBinarioAbrir(n) {
+  if (!n) return null;
+  if (typeof n.pdfJuntoBase64 === 'string' && n.pdfJuntoBase64) {
+    return { b64: n.pdfJuntoBase64, nome: n.pdfJuntoNome || '' };
+  }
+  if (typeof n.pdfBase64 === 'string' && n.pdfBase64) {
+    return { b64: n.pdfBase64, nome: n.pdfNome || '' };
+  }
+  if (typeof n.boletoBase64 === 'string' && n.boletoBase64) {
+    return { b64: n.boletoBase64, nome: n.boletoNome || '' };
+  }
+  const lista = Array.isArray(n.boletos) ? n.boletos : [];
+  for (let i = 0; i < lista.length; i++) {
+    const b = lista[i];
+    const b64 = b && (b.pdfBase64 || b.b64 || b.boletoBase64);
+    if (b64) return { b64: b64, nome: b.nome || b.boletoNome || '' };
+  }
+  return null;
+}
+
+function nfeEsquecerBinario(n) {
+  if (!n) return;
+  delete n.pdfBase64;
+  delete n.pdfJuntoBase64;
+  delete n.boletoBase64;
+  if (Array.isArray(n.boletos)) {
+    n.boletos = n.boletos.map(b => {
+      if (!b) return b;
+      const o = Object.assign({}, b);
+      delete o.pdfBase64;
+      delete o.b64;
+      delete o.boletoBase64;
+      return o;
+    });
+  }
+  n.pdfStorage = true;
+}
+
+async function nfeFetchBinario(url, opts) {
+  opts = opts || {};
+  const ms = Number(opts.timeoutMs) > 0 ? Number(opts.timeoutMs) : 20000;
+  const ctrl = (typeof AbortController === 'function') ? new AbortController() : null;
+  let timer = null;
+  try {
+    if (ctrl && typeof setTimeout === 'function') {
+      timer = setTimeout(() => { try { ctrl.abort(); } catch (_) {} }, ms);
+    }
+    return await fetch(url, {
+      method: opts.method || 'GET',
+      headers: opts.headers,
+      body: opts.body,
+      cache: 'no-store',
+      signal: ctrl ? ctrl.signal : undefined,
+    });
+  } finally {
+    if (timer != null) { try { clearTimeout(timer); } catch (_) {} }
+  }
+}
+
+async function nfeStoragePutPdf(ch, b64) {
+  const id = String(ch || '').replace(/[^0-9A-Za-z]/g, '');
+  if (!id || !b64 || typeof fetch !== 'function') return false;
+  let bytes;
+  try { bytes = nfeBytesDeBase64(b64); } catch (_) { return false; }
+  if (!bytes || !bytes.length) return false;
+  try {
+    const res = await nfeFetchBinario(nfePdfStorageUrl(id), {
+      method: 'POST',
+      timeoutMs: 60000,
+      headers: nfeHeadersStorage({ 'Content-Type': 'application/pdf', 'x-upsert': 'true' }),
+      body: bytes,
+    });
+    return !!(res && res.ok);
+  } catch (_) { return false; }
+}
+
+/** Devolve { b64 } ou null. Erro de rede lança { rede: true }. 401/403 lança com status. */
+async function nfeStorageGetPdf(ch) {
+  const id = String(ch || '').replace(/[^0-9A-Za-z]/g, '');
+  if (!id || typeof fetch !== 'function') return null;
+  let res;
+  try {
+    res = await nfeFetchBinario(nfePdfStorageUrl(id), {
+      timeoutMs: 15000,
+      headers: nfeHeadersStorage({ Accept: 'application/pdf, application/octet-stream, */*' }),
+    });
+  } catch (e) {
+    const err = new Error('storage');
+    err.status = e && e.status;
+    err.rede = true;
+    throw err;
+  }
+  if (!res) return null;
+  if (res.status === 401 || res.status === 403) {
+    const err = new Error('HTTP ' + res.status);
+    err.status = res.status;
+    throw err;
+  }
+  if (!res.ok || typeof res.arrayBuffer !== 'function') return null;
+  let buf;
+  try { buf = await res.arrayBuffer(); } catch (_) { return null; }
+  const bytes = new Uint8Array(buf || []);
+  if (bytes.length < 5 || bytes[0] !== 0x25 || bytes[1] !== 0x50) return null;
+  let b64 = '';
+  try { b64 = nfeBytesParaBase64Pdf(bytes); } catch (_) { b64 = ''; }
+  if (!b64) return null;
+  return { b64: b64, nome: id + '.pdf' };
+}
+
+function nfeHitDeStorage(ch, pack) {
+  const b64 = pack && pack.b64;
+  if (!b64) return null;
+  return {
+    nome: (pack && pack.nome) || (ch + '.pdf'),
+    b64: b64,
+    juntoB64: b64,
+    juntoNome: (pack && pack.nome) || (ch + '.pdf'),
+  };
+}
+
+async function nfeEnviarPdfsParaStorage(notas, onProgress) {
+  const lista = (notas || []).filter(n => n && n.chave && nfeBinarioAbrir(n));
+  const falhas = [];
+  let feitos = 0;
+  const CONC = 3;
+  for (let i = 0; i < lista.length; i += CONC) {
+    const slice = lista.slice(i, i + CONC);
+    const results = await Promise.all(slice.map(async (n) => {
+      const pack = nfeBinarioAbrir(n);
+      if (!pack || !pack.b64) return { n: n, ok: true };
+      const ok = await nfeStoragePutPdf(n.chave, pack.b64);
+      if (ok) nfeEsquecerBinario(n);
+      return { n: n, ok: ok };
+    }));
+    results.forEach(r => {
+      feitos++;
+      if (!r.ok) falhas.push(r.n);
+    });
+    if (typeof onProgress === 'function') {
+      try { onProgress(feitos, lista.length); } catch (_) {}
+    }
+  }
+  return { falhas: falhas, ok: lista.length - falhas.length };
+}
+
+function nfePodeMigrarPdfStorage() {
+  try { return typeof isAdmin === 'function' && !!isAdmin(); } catch (_) { return false; }
+}
+
+async function nfeLerMigraPdf() {
+  const base = nfeListaUrlPdf();
+  if (!base || typeof nfeFetchJsonPdf !== 'function') return { ok: [], falha: [] };
+  try {
+    const rows = await nfeFetchJsonPdf(base + '?id=eq.' + NFE_PDF_STORAGE_MIG_ID + '&select=data', { timeoutMs: 8000, skipAuthEnsure: true });
+    const data = rows && rows[0] && rows[0].data;
+    return {
+      ok: (data && Array.isArray(data.ok)) ? data.ok.map(String) : [],
+      falha: (data && Array.isArray(data.falha)) ? data.falha.map(String) : [],
+    };
+  } catch (_) {
+    return { ok: [], falha: [] };
+  }
+}
+
+async function nfeGravarMigraPdf(estado) {
+  const base = nfeListaUrlPdf();
+  if (!base || typeof fetch !== 'function') return;
+  const headers = nfeHeadersStorage({
+    Accept: 'application/json',
+    'Content-Type': 'application/json',
+    Prefer: 'resolution=merge-duplicates',
+  });
+  await fetch(base, {
+    method: 'POST',
+    headers: headers,
+    body: JSON.stringify({
+      id: NFE_PDF_STORAGE_MIG_ID,
+      data: {
+        __format: 'nfe_pdf_storage_mig',
+        ok: (estado && estado.ok) || [],
+        falha: (estado && estado.falha) || [],
+      },
+      atualizado_em: new Date().toISOString(),
+    }),
+  });
+}
+
+async function nfeMigrarChunkParaStorage(rows) {
+  const map = nfeMapaDeRowsPdf(rows);
+  const chaves = map ? Object.keys(map) : [];
+  let postos = 0;
+  let falhou = 0;
+  for (let i = 0; i < chaves.length; i++) {
+    const hit = map[chaves[i]];
+    const b64 = hit && (hit.juntoB64 || hit.pdfJuntoBase64 || hit.b64 || hit.pdfBase64 || hit.boletoB64 || hit.boletoBase64);
+    if (!b64) continue;
+    const ok = await nfeStoragePutPdf(chaves[i], b64);
+    if (ok) postos++;
+    else falhou++;
+    hit.b64 = '';
+    hit.juntoB64 = '';
+    hit.boletoB64 = '';
+    hit.pdfBase64 = '';
+    hit.pdfJuntoBase64 = '';
+  }
+  return { postos: postos, falhou: falhou };
+}
+
+function nfeAgendarMigracaoPdfStorage() {
+  if (!nfePodeMigrarPdfStorage()) return null;
+  if (_nfeMigraPdfPromise) return _nfeMigraPdfPromise;
+  _nfeMigraPdfPromise = nfeMigrarPdfsParaStorage().catch((e) => {
+    try { console.warn('nfe migrar pdf', e); } catch (_) {}
+  }).finally(() => { _nfeMigraPdfPromise = null; });
+  return _nfeMigraPdfPromise;
+}
+
+/** Um bloco de cada vez, só no PC de quem carrega os ZIP. O clique do vendedor não entra aqui. */
+async function nfeMigrarPdfsParaStorage() {
+  if (!nfePodeMigrarPdfStorage()) return { feito: 0, total: 0, falhas: 0 };
+  let ids = [];
+  try { ids = await nfeListarIdsChunksPdf(); } catch (_) { ids = []; }
+  if (!ids.length) return { feito: 0, total: 0, falhas: 0 };
+  const prev = await nfeLerMigraPdf();
+  const ja = new Set(prev.ok || []);
+  const fila = ids.filter(id => !ja.has(String(id)));
+  const ok = (prev.ok || []).slice();
+  const falha = [];
+  let falhas = 0;
+  _nfeMigraPdfEstado = { aCorrer: true, feito: ok.length, total: ids.length, falhas: 0 };
+  _nfeStatusMsg = 'A preparar PDF ' + ok.length + '/' + ids.length + '…';
+  try { nfeSyncVistas(); } catch (_) {}
+  for (let i = 0; i < fila.length; i++) {
+    const id = String(fila[i]);
+    let rows = null;
+    let leu = false;
+    for (let tentativa = 0; tentativa < 2 && !leu; tentativa++) {
+      try {
+        rows = await nfeFetchJsonPdf(
+          nfeListaUrlPdf() + '?id=eq.' + encodeURIComponent(id) + '&select=data',
+          { timeoutMs: 25000, retry: false, skipAuthEnsure: true }
+        );
+        leu = true;
+      } catch (e) {
+        rows = null;
+        if (e && (e.status === 401 || e.status === 403)) throw e;
+      }
+    }
+    if (!leu) {
+      falhas++;
+      falha.push(id);
+    } else {
+      let posto = { postos: 0, falhou: 0 };
+      try { posto = await nfeMigrarChunkParaStorage(rows); } catch (_) { posto = { postos: 0, falhou: 1 }; }
+      rows = null;
+      if (posto.falhou > 0) {
+        falhas++;
+        falha.push(id);
+      } else {
+        ok.push(id);
+      }
+    }
+    _nfeMigraPdfEstado = { aCorrer: true, feito: ok.length, total: ids.length, falhas: falhas };
+    _nfeStatusMsg = 'A preparar PDF ' + ok.length + '/' + ids.length + '…';
+    try { nfeSyncVistas(); } catch (_) {}
+    try { await nfeGravarMigraPdf({ ok: ok, falha: falha }); } catch (_) {}
+    await new Promise(r => { setTimeout(r, 40); });
+  }
+  _nfeMigraPdfEstado = { aCorrer: false, feito: ok.length, total: ids.length, falhas: falhas };
+  _nfeStatusMsg = falhas
+    ? ('PDF individuais: ' + ok.length + ' prontos. ' + falhas + ' blocos a nuvem recusou — volta a carregar o ZIP desses meses.')
+    : ('PDF prontos. Cada nota abre num pedido só.');
+  try { nfeSyncVistas(); } catch (_) {}
+  return { feito: ok.length, total: ids.length, falhas: falhas };
+}
+
+/**
+ * Blocos que a migração ainda não passou a ficheiro (no fim, são poucos).
+ * Um GET de cada vez até achar esta chave. Não relê os blocos já migrados
+ * nem percorre centenas de blocos quando a migração ainda não começou.
+ */
+async function nfePdfNosBlocosPorMigrar(ch, jaTentado) {
+  const base = nfeListaUrlPdf();
+  if (!base || !ch) return null;
+  let ids = [];
+  try { ids = await nfeListarIdsChunksPdf(); } catch (_) { ids = []; }
+  if (!ids.length) return null;
+  let mig = { ok: [], falha: [] };
+  try { mig = await nfeLerMigraPdf(); } catch (_) { mig = { ok: [], falha: [] }; }
+  const feitos = new Set((mig.ok || []).map(String));
+  if (!feitos.size) return null;
+  const conhecidos = new Set(ids.map(String));
+  const pulado = String(jaTentado || '');
+  const pendentes = [];
+  const visto = new Set();
+  function por(id) {
+    const s = String(id || '');
+    if (!s || s === pulado || visto.has(s) || feitos.has(s) || !conhecidos.has(s)) return;
+    visto.add(s);
+    pendentes.push(s);
+  }
+  (mig.falha || []).forEach(por);
+  ids.slice().reverse().forEach(por);
+  const fila = pendentes.slice(0, 12);
+  if (!fila.length) return null;
+  for (let i = 0; i < fila.length; i++) {
+    const id = fila[i];
+    let rows = null;
+    try {
+      rows = await nfeFetchJsonPdf(
+        base + '?id=eq.' + encodeURIComponent(id) + '&select=data',
+        { timeoutMs: 20000, retry: false, skipAuthEnsure: true }
+      );
+    } catch (_) { rows = null; }
+    if (rows) nfeColherChavesPdf(id, rows);
+    const map = nfeMapaDeRowsPdf(rows || []);
+    if (!nfeMapaTemBytes(map, ch)) continue;
+    const hit = nfeMapaHitPdf(map, ch);
+    if (typeof _nfePdfsNuvem === 'object' && _nfePdfsNuvem && hit) _nfePdfsNuvem[ch] = hit;
+    nfeGuardarHitNoIdb(ch, hit);
+    nfeMarcarIndicePdfChave(ch, id);
+    const b64 = hit && (hit.juntoB64 || hit.pdfJuntoBase64 || hit.b64 || hit.pdfBase64);
+    if (b64) nfeStoragePutPdf(ch, b64).then(function () {}, function () {});
+    return { map: map, chunkId: id };
+  }
+  return null;
+}
+
+/**
+ * O tablet não tem o IndexedDB do PC.
+ * 1) Ficheiro próprio (um GET).
+ * 2) Se o índice já sabe o bloco, um GET desse bloco — e copia para o ficheiro.
+ * 3) Se a migração ainda tem blocos por passar, lê só esses até achar a nota.
+ * Nunca percorre os blocos já migrados neste clique.
  */
 async function nfeCarregarPdfDaNuvem(ch) {
   const base = nfeListaUrlPdf();
   if (!ch || !base || typeof fetch !== 'function') return { map: null, erro: false, semLigacao: true };
   if (typeof _nfePdfsNuvem === 'object' && _nfePdfsNuvem && nfeMapaTemBytes(_nfePdfsNuvem, ch)) {
-    return { map: _nfePdfsNuvem, erro: false };
+    return { map: _nfePdfsNuvem, erro: false, indiceCompleto: true };
   }
   try {
+    try {
+      if (typeof ensureAuthAccessToken === 'function') await ensureAuthAccessToken();
+    } catch (_) {}
+
+    let rede = false;
+    try {
+      const st = await nfeStorageGetPdf(ch);
+      const hitSt = nfeHitDeStorage(ch, st);
+      if (hitSt) {
+        const mapSt = {};
+        mapSt[ch] = hitSt;
+        if (typeof _nfePdfsNuvem === 'object' && _nfePdfsNuvem) _nfePdfsNuvem[ch] = hitSt;
+        nfeGuardarHitNoIdb(ch, hitSt);
+        return { map: mapSt, erro: false, indiceCompleto: true, storage: true };
+      }
+    } catch (e) {
+      if (e && (e.status === 401 || e.status === 403)) return { map: {}, erro: true };
+      if (e && e.rede) rede = true;
+    }
+
+    let indice = null;
+    let indiceFalhou = false;
+    try { indice = await nfeLerIndicePdfNuvem(); } catch (_) { indiceFalhou = true; }
+
+    const idxHit = indice && indice.map
+      ? (Object.prototype.hasOwnProperty.call(indice.map, ch) ? indice.map[ch]
+        : (Object.prototype.hasOwnProperty.call(indice.map, String(ch)) ? indice.map[String(ch)] : null))
+      : null;
+
     let rows = null;
     let chunkId = '';
-    let indice = null;
-    try { indice = await nfeLerIndicePdfNuvem(); } catch (_) { indice = null; }
-    if (indice && indice.map && Object.prototype.hasOwnProperty.call(indice.map, ch) && indice.map[ch] != null && indice.map[ch] !== '') {
-      chunkId = nfePrefixPdfNuvem() + indice.map[ch];
-    }
-    if (!chunkId) {
-      // Chave fora do mapa: varrer os blocos. Índice «coberto» sem a chave
-      // (desactualizado) saltava a busca e mentia «não tem PDF».
-      const total = await nfeLimiteChunksPdf();
-      if (total > 0) {
-        chunkId = await nfeProcurarChunkPdf(ch, 0, total);
-      } else {
-        const filtro = encodeURIComponent(JSON.stringify([{ chave: ch }]));
-        const url = base + '?id=like.' + nfePrefixPdfNuvem() + '*&select=data&data-%3Epdfs=cs.' + filtro;
-        try {
-          rows = await nfeFetchJsonPdf(url);
-        } catch (e) {
-          if (e && e.status === 400) rows = await nfeChunksPdfPorIndice(ch);
-          else throw e;
+    let tentadoId = '';
+    let recusado = false;
+    if (idxHit != null && idxHit !== '') {
+      chunkId = nfePrefixPdfNuvem() + idxHit;
+      try {
+        rows = await nfeFetchJsonPdf(
+          base + '?id=eq.' + encodeURIComponent(chunkId) + '&select=data',
+          { timeoutMs: 20000, retry: true, skipAuthEnsure: true }
+        );
+      } catch (e) {
+        rows = null;
+        if (e && (e.status === 401 || e.status === 403)) return { map: {}, erro: true };
+        if (e && (e.status === 400 || e.status === 408 || e.status === 500 || e.status === 502 || e.status === 503 || e.status === 504)) {
+          recusado = true;
+        } else {
+          rede = true;
         }
       }
+      if (rows) nfeColherChavesPdf(chunkId, rows);
+      tentadoId = chunkId;
+      if (!nfeMapaTemBytes(nfeMapaDeRowsPdf(rows), ch)) {
+        chunkId = '';
+        rows = null;
+      }
     }
-    if (chunkId) {
-      rows = await nfeFetchJsonPdf(base + '?id=eq.' + encodeURIComponent(chunkId) + '&select=data');
-    }
-    if (!rows) rows = [];
-    let map = nfeMapaDeRowsPdf(rows);
-    if (!nfeMapaTemBytes(map, ch)) {
-      const inline = await nfePdfInlineDaCelula(ch);
-      if (inline) map = Object.assign({}, map || {}, inline);
-    }
+
+    const map = nfeMapaDeRowsPdf(rows || []);
     if (nfeMapaTemBytes(map, ch)) {
-      if (typeof _nfePdfsNuvem === 'object' && _nfePdfsNuvem) _nfePdfsNuvem[ch] = map[ch];
-      nfeGuardarHitNoIdb(ch, map[ch]);
+      const hit = nfeMapaHitPdf(map, ch);
+      if (typeof _nfePdfsNuvem === 'object' && _nfePdfsNuvem) _nfePdfsNuvem[ch] = hit;
+      nfeGuardarHitNoIdb(ch, hit);
+      if (chunkId) nfeMarcarIndicePdfChave(ch, chunkId);
+      const b64 = hit && (hit.juntoB64 || hit.pdfJuntoBase64 || hit.b64 || hit.pdfBase64);
+      if (b64) nfeStoragePutPdf(ch, b64).then(() => {}, () => {});
+      return { map: map || {}, erro: false, indiceCompleto: true };
     }
-    return { map: map || {}, erro: false };
+
+    let achado = null;
+    try { achado = await nfePdfNosBlocosPorMigrar(ch, tentadoId); } catch (_) { achado = null; }
+    if (achado && nfeMapaTemBytes(achado.map, ch)) {
+      return { map: achado.map, erro: false, indiceCompleto: true };
+    }
+
+    if (rede || indiceFalhou) return { map: {}, erro: true };
+    if (recusado) return { map: {}, erro: false, recusado: true };
+    try { nfeAgendarMigracaoPdfStorage(); } catch (_) {}
+    return { map: {}, erro: false, indiceIncompleto: true };
   } catch (e) {
     console.warn('nfe pdf nuvem clique', e);
     return { map: null, erro: true };
+  } finally {
+    try { await nfePersistirIndiceColhido(); } catch (_) {}
   }
 }
 
@@ -18983,10 +19905,22 @@ async function nfePdfResolvido(chave) {
       : hit;
     if (hit && hit.ok && hit.pdfBase64) return { nota, hit };
   }
+  if (nuvem && nuvem.recusado) {
+    return { nota, hit: { ok: false, msg: 'A nuvem recusou o bloco antigo deste PDF (ficheiro grande demais). No PC, volta a carregar o ZIP de XML e PDF da TTI — a nota fica num ficheiro próprio e abre de imediato.' } };
+  }
+  if (nuvem && nuvem.indiceIncompleto) {
+    const est = (typeof _nfeMigraPdfEstado === 'object' && _nfeMigraPdfEstado) ? _nfeMigraPdfEstado : null;
+    const prog = (est && est.total) ? (' A preparar ' + est.feito + ' / ' + est.total + '.') : '';
+    const admin = typeof nfePodeMigrarPdfStorage === 'function' && nfePodeMigrarPdfStorage();
+    const msg = admin
+      ? ('Não encontrei o PDF desta NF no ficheiro individual nem nos blocos que ainda faltam passar.' + prog + ' Se o contador chegar ao fim e continuar assim, volta a carregar o ZIP de XML e PDF da TTI.')
+      : 'Este PDF ainda não está num ficheiro individual. No PC, quem carrega os ZIP abre a app em Dados — a mesma NF não duplica e passa a abrir num único pedido.';
+    return { nota, hit: { ok: false, msg: msg } };
+  }
   if (nuvem && nuvem.erro) {
     return { nota, hit: { ok: false, msg: 'Não consegui ler o PDF na nuvem. Se continuar, sai com Mudar, volta a entrar e tenta outra vez.' } };
   }
-  if (nuvem && !nuvem.erro && !nuvem.semLigacao && nfeNotaTemMarcaPdf(nota)) {
+  if (nuvem && nuvem.ausente && nfeNotaTemMarcaPdf(nota)) {
     return { nota, hit: { ok: false, msg: 'Esta NF não tem o PDF na nuvem. No PC, carrega outra vez o ZIP de XML e PDF da TTI.' } };
   }
   if (!hit || hit.ok) {
@@ -19246,14 +20180,111 @@ function nfeErroSemFicheiro(err) {
   return !!(err && (err.name === 'TypeError' || err.name === 'DataError' || err.name === 'NotSupportedError'));
 }
 
-function nfeAbrirBlobPdf(url, popup) {
-  if (popup && !popup.closed && popup.location) {
-    try {
-      if (typeof popup.location.replace === 'function') popup.location.replace(url);
-      else popup.location.href = url;
-      return true;
-    } catch (_) {}
+let _nfePdfOverlayUrl = '';
+let _nfePdfOverlayFile = null;
+
+function nfePdfOverlayEl(id) {
+  try {
+    return (typeof document !== 'undefined' && document.getElementById) ? document.getElementById(id) : null;
+  } catch (_) { return null; }
+}
+
+function nfePdfOverlayAbrir(titulo, htmlCorpo) {
+  const ov = nfePdfOverlayEl('nfe-pdf-overlay');
+  const title = nfePdfOverlayEl('nfe-pdf-overlay-title');
+  const body = nfePdfOverlayEl('nfe-pdf-overlay-body');
+  const dl = nfePdfOverlayEl('nfe-pdf-overlay-dl');
+  if (title) title.textContent = titulo || 'PDF';
+  if (body) body.innerHTML = htmlCorpo || '';
+  if (dl) dl.style.display = 'none';
+  if (ov) {
+    try { ov.hidden = false; ov.removeAttribute('hidden'); } catch (_) {}
+    ov.style.display = 'flex';
+    try { ov.classList.add('open'); } catch (_) {}
   }
+}
+
+function nfePdfOverlayEstaAberto() {
+  const ov = nfePdfOverlayEl('nfe-pdf-overlay');
+  if (!ov) return false;
+  if (ov.style && ov.style.display === 'flex') return true;
+  try { if (ov.classList && ov.classList.contains('open')) return true; } catch (_) {}
+  return false;
+}
+
+function nfePdfOverlayProgresso(feito, total) {
+  if (!nfePdfOverlayEstaAberto()) return;
+  const n = Number(feito) || 0;
+  const t = Number(total) || 0;
+  const msg = t > 0
+    ? ('A localizar o PDF no arquivo… ' + n + ' / ' + t)
+    : 'A localizar o PDF no arquivo…';
+  nfePdfOverlayAbrir(msg, '<div class="nfe-pdf-overlay-msg">' + msg + '</div>');
+}
+
+function nfePdfOverlayErro(msg) {
+  const texto = String(msg || 'Não consegui abrir este PDF.');
+  nfePdfOverlayAbrir('PDF', '<div class="nfe-pdf-overlay-msg">' + texto.replace(/[&<>]/g, function (c) {
+    return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c];
+  }) + '</div>');
+}
+
+function nfePdfOverlayMostrar(url, file) {
+  _nfePdfOverlayFile = file || null;
+  if (_nfePdfOverlayUrl && _nfePdfOverlayUrl !== url) {
+    try { URL.revokeObjectURL(_nfePdfOverlayUrl); } catch (_) {}
+  }
+  _nfePdfOverlayUrl = url || '';
+  const nome = (file && file.name) ? String(file.name) : 'PDF';
+  const src = String(url || '').replace(/"/g, '');
+  nfePdfOverlayAbrir(nome, '<iframe title="PDF" src="' + src + '"></iframe>');
+  const dl = nfePdfOverlayEl('nfe-pdf-overlay-dl');
+  if (dl) dl.style.display = file ? '' : 'none';
+}
+
+function nfeDescarregarPdfOverlay() {
+  if (_nfePdfOverlayFile) {
+    try { nfeDescarregarPdf(_nfePdfOverlayFile); } catch (_) {}
+  }
+}
+
+function nfeFecharPdfOverlay() {
+  const ov = nfePdfOverlayEl('nfe-pdf-overlay');
+  if (ov) {
+    ov.style.display = 'none';
+    try { ov.classList.remove('open'); ov.hidden = true; } catch (_) {}
+  }
+  const body = nfePdfOverlayEl('nfe-pdf-overlay-body');
+  if (body) body.innerHTML = '';
+  if (_nfePdfOverlayUrl) {
+    try { URL.revokeObjectURL(_nfePdfOverlayUrl); } catch (_) {}
+    _nfePdfOverlayUrl = '';
+  }
+  _nfePdfOverlayFile = null;
+}
+
+/** Escreve o PDF na janela (iframe). location=blob fecha a aba no Chrome (descarrega e some). */
+function nfeEscreverPdfNaJanela(popup, url) {
+  if (!popup || popup.closed || !url) return false;
+  const src = String(url).replace(/"/g, '');
+  const html = '<!DOCTYPE html><html><head><meta charset="utf-8"><title>PDF</title></head>'
+    + '<body style="margin:0;background:#0f172a">'
+    + '<iframe src="' + src + '" style="border:0;width:100%;height:100vh"></iframe></body></html>';
+  try {
+    if (popup.document && typeof popup.document.write === 'function') {
+      popup.document.open();
+      popup.document.write(html);
+      if (typeof popup.document.close === 'function') popup.document.close();
+      try { popup.focus(); } catch (_) {}
+      return true;
+    }
+  } catch (_) {}
+  return false;
+}
+
+/** Devolve true se a janela/aba do PDF ficou utilizável. */
+function nfeAbrirBlobPdf(url, popup) {
+  if (nfeEscreverPdfNaJanela(popup, url)) return true;
   let aberto = false;
   try {
     if (typeof window !== 'undefined' && typeof window.open === 'function') {
@@ -19269,41 +20300,71 @@ function nfeAbrirBlobPdf(url, popup) {
     if (document.body) document.body.appendChild(a);
     a.click();
     if (a.remove) a.remove();
+    return false;
   }
-  return true;
+  return !!aberto;
 }
 
 async function nfeAbrirPdf(chave) {
   const ch = String(chave || '').replace(/[^0-9A-Za-z]/g, '');
-  // No Android o window.open depois do await é bloqueado. A janela abre já no toque.
-  let popup = null;
-  if (nfeEhTelemovel() && typeof window !== 'undefined' && typeof window.open === 'function') {
-    try { popup = window.open('about:blank', '_blank'); } catch (_) { popup = null; }
-  }
+  // O PDF fica no overlay da app. Uma segunda aba repetia o mesmo ficheiro.
+  nfePdfOverlayAbrir('A abrir o PDF…', '<div class="nfe-pdf-overlay-msg">A abrir o PDF…</div>');
+  let loadingTimer = null;
+  const limparLoading = () => {
+    if (loadingTimer != null) {
+      try { clearTimeout(loadingTimer); } catch (_) {}
+      loadingTimer = null;
+    }
+  };
   try {
     let pack = _nfeWaCache.get(ch);
     if (!pack || !pack.file || !pack.file.size) {
+      if (typeof toast === 'function' && typeof setTimeout === 'function') {
+        loadingTimer = setTimeout(() => { toast('A abrir o PDF…'); }, 400);
+      }
       let pendente = _nfeWaPronto.get(ch);
       if (!pendente) pendente = nfeIniciarPacoteWhatsapp(ch);
-      pack = await pendente;
+      const comTempo = (typeof Promise !== 'undefined' && Promise.race)
+        ? Promise.race([
+          pendente,
+          new Promise((_, rej) => {
+            const t = setTimeout(() => {
+              const err = new Error('timeout PDF');
+              err.status = 408;
+              rej(err);
+            }, 30000);
+            if (pendente && typeof pendente.finally === 'function') {
+              pendente.finally(() => { try { clearTimeout(t); } catch (_) {} });
+            }
+          }),
+        ])
+        : pendente;
+      pack = await comTempo;
+      limparLoading();
       _nfeWaPronto.delete(ch);
     }
     const hit = pack && pack.hit;
     const file = pack && pack.file;
     if (!hit || !hit.ok || !file || !file.size) {
-      if (popup && popup.close) { try { popup.close(); } catch (_) {} }
-      if (typeof toast === 'function') toast((hit && hit.msg) || 'Esta NF não tem PDF.', 'error');
+      limparLoading();
+      const msg = (hit && hit.msg) || 'Esta NF não tem PDF.';
+      nfePdfOverlayErro(msg);
+      if (typeof toast === 'function') toast(msg, 'error');
       _nfeWaCache.delete(ch);
       return;
     }
+    limparLoading();
     const url = URL.createObjectURL(file);
-    nfeAbrirBlobPdf(url, popup);
-    setTimeout(() => { try { URL.revokeObjectURL(url); } catch (_) {} }, 120000);
+    nfePdfOverlayMostrar(url, file);
   } catch (e) {
-    if (popup && popup.close) { try { popup.close(); } catch (_) {} }
+    limparLoading();
     _nfeWaPronto.delete(ch);
     console.warn('nfe pdf', e);
-    if (typeof toast === 'function') toast('O PDF está gravado, mas este ecrã não conseguiu abri-lo. Tenta outra vez.', 'error');
+    const msg = (e && e.status === 408)
+      ? 'Não encontrei o PDF a tempo. Tenta outra vez.'
+      : 'O PDF está gravado, mas este ecrã não conseguiu abri-lo. Tenta outra vez.';
+    nfePdfOverlayErro(msg);
+    if (typeof toast === 'function') toast(msg, 'error');
   }
 }
 
@@ -30283,20 +31344,9 @@ function renderVendasCobertura(map, opts = {}) {
     const extra = opts.fromCache
       ? ('resumo em cache' + (opts.fonte ? ' (' + opts.fonte + ')' : ''))
       : 'resumo recalculado';
-    const pintarCob = (iso) => {
-      ultCob.innerHTML = (typeof dadosHtmlAtualizadoEm === 'function')
-        ? dadosHtmlAtualizadoEm(iso, extra)
-        : (iso ? String(iso) : 'Ainda sem data de actualização.');
-    };
-    pintarCob(opts.atualizado_em);
-    if (typeof lerInstantesVendasServidor === 'function') {
-      lerInstantesVendasServidor().then(inst => {
-        const iso = (typeof dadosPickMaisRecente === 'function')
-          ? dadosPickMaisRecente(opts.atualizado_em, inst && inst.iso)
-          : (opts.atualizado_em || (inst && inst.iso) || '');
-        if (iso) pintarCob(iso);
-      }).catch(() => {});
-    }
+    ultCob.innerHTML = (typeof dadosHtmlAtualizadoEm === 'function')
+      ? dadosHtmlAtualizadoEm(opts.atualizado_em, extra)
+      : (opts.atualizado_em ? String(opts.atualizado_em) : 'Ainda sem data de actualização.');
   }
 
   el.innerHTML = `
@@ -36737,7 +37787,7 @@ async function showVendasImport() {
   const pinStep = document.getElementById('vendas-pin-step');
   if (pinStep) pinStep.style.display = 'none';
   document.getElementById('vendas-upload-step').style.display = 'block';
-  renderUltimaVendasCarga();
+  try { await renderUltimaVendasCarga(); } catch (_) {}
   const el = document.getElementById('dados-vendas-status') || document.getElementById('vendas-status');
   if (el) {
     const janela = mesesJanelaCargaVendas();
@@ -37187,7 +38237,7 @@ async function processVendasFile(event) {
           ${txtFolha}
         </div>`
       );
-      await gravarUltimaVendasCarga({
+      await guardarUltimaVendasCarga({
         data: new Date().toISOString(),
         ficheiro: nomesFicheiros.join(', '),
         novos: 0,
@@ -37199,6 +38249,7 @@ async function processVendasFile(event) {
         mesesAbertos: mesesAbertosArr,
         mesesFora: mesesForaArr,
       });
+      try { await renderUltimaVendasCarga(); } catch (_) {}
       clearInput();
       return;
     }
@@ -37367,7 +38418,7 @@ async function processVendasFile(event) {
       </div>`
     );
 
-    await gravarUltimaVendasCarga({
+    await guardarUltimaVendasCarga({
       data: new Date().toISOString(),
       ficheiro: nomesFicheiros.join(', '),
       novos: inserted,
@@ -37381,6 +38432,7 @@ async function processVendasFile(event) {
       mesesAbertos: mesesAbertosArr,
       mesesFora: mesesForaArr,
     });
+    try { await renderUltimaVendasCarga(); } catch (_) {}
     clearInput();
     try { if (typeof clearContratosCache === 'function') clearContratosCache(); } catch (e) {}
     try { loadContratosTab(true); } catch (e) {}
@@ -37404,10 +38456,10 @@ async function clearVendas() {
     localStorage.removeItem(VENDAS_STORE);
     window._vendasMemCache = null;
     invalidateVendasCoberturaCache();
-    try { localStorage.removeItem('delta_vendas_ultima_carga'); } catch (_) {}
-    _vendasInstantesCache = null;
+    try { localStorage.removeItem(VENDAS_ULTIMA_LS_KEY); } catch (_) {}
+    try { if (typeof idbSet === 'function') await idbSet(VENDAS_ULTIMA_IDB_KEY, null); } catch (_) {}
     try {
-      await fetch(`${LISTA_CLIENTES_SUPA_URL}?id=eq.${VENDAS_ULTIMA_CARGA_ID}`, { method: 'DELETE', headers: HEADERS });
+      await fetch(`${LISTA_CLIENTES_SUPA_URL}?id=eq.${VENDAS_ULTIMA_SUPA_ID}`, { method: 'DELETE', headers: HEADERS });
     } catch (_) {}
     try { localStorage.removeItem(VENDAS_COBERTURA_LS_KEY); } catch (_) {}
     try { if (typeof idbSet === 'function') await idbSet(VENDAS_COBERTURA_LS_KEY, null); } catch (_) {}
@@ -38490,7 +39542,10 @@ function parseContentRangeTotal(cr) {
 
 function vendasCargaStamp() {
   try {
-    const s = localStorage.getItem('delta_vendas_ultima_carga');
+    const key = (typeof VENDAS_ULTIMA_LS_KEY === 'string' && VENDAS_ULTIMA_LS_KEY)
+      ? VENDAS_ULTIMA_LS_KEY
+      : 'delta_vendas_ultima_carga';
+    const s = localStorage.getItem(key);
     if (!s) return '';
     const j = JSON.parse(s);
     return String(j.data || '') + '|' + String(j.novos ?? '') + '|' + String(j.noPeriodo ?? '');
@@ -42390,11 +43445,11 @@ async function initLogin() {
     console.warn('consumirCallbackAuthUrl', e);
   }
 
-  // Sessão Auth expirada → tenta refresh antes de expulsar
+  // Sessão Auth expirada → refresh; se morreu, DF-… guardado neste PC (sem expulsar à toa).
   try {
-    if (typeof lerSessaoAuth === 'function' && lerSessaoAuth() && typeof sessaoAuthValida === 'function' && !sessaoAuthValida()
-        && typeof refrescarSessaoAuth === 'function') {
-      await refrescarSessaoAuth();
+    if (typeof sessaoAuthValida === 'function' && !sessaoAuthValida()
+        && typeof ensureAuthAccessToken === 'function') {
+      await ensureAuthAccessToken();
     }
   } catch (_) {}
 
@@ -42523,8 +43578,8 @@ function loginActualizarModoEntrada(opts) {
   if (title) title.textContent = 'Entrar';
   if (desc) {
     desc.innerHTML = usarPin
-      ? 'Neste PC já entraste. Escreve o teu <b>PIN de 4 dígitos</b> (o código DF-… só na 1.ª vez).'
-      : '1.ª vez ou outro utilizador: email + <b>código de acesso</b>. Depois o dia-a-dia é só email + PIN.';
+      ? 'Neste PC o teu acesso é <b>email + PIN</b>. O código DF-… já não é preciso.'
+      : '1.ª vez neste PC (ou outro utilizador): email + <b>código de acesso</b>. Depois fica só email + PIN — para sempre neste browser.';
   }
   return usarPin;
 }
@@ -42632,6 +43687,16 @@ async function loginEntrarComPin() {
   const pin = pinEl ? String(pinEl.value || '').trim() : '';
   const btn = document.getElementById('login-btn-pin');
   if (btn) btn.disabled = true;
+  const mostrarCodigo = (msg) => {
+    loginShowErro(msg);
+    const pinWrap = document.getElementById('login-pin-wrap');
+    const codWrap = document.getElementById('login-codigo-wrap');
+    if (pinWrap) pinWrap.style.display = 'none';
+    if (codWrap) codWrap.style.display = '';
+    setTimeout(() => {
+      try { document.getElementById('login-codigo-acesso')?.focus(); } catch (_) {}
+    }, 40);
+  };
   try {
     const em = (typeof normEmailAuth === 'function' ? normEmailAuth(email) : String(email || '').trim().toLowerCase());
     const emailGuard = (typeof emailAuthGuardado === 'function' ? emailAuthGuardado() : '') || '';
@@ -42639,7 +43704,12 @@ async function loginEntrarComPin() {
       loginShowErro('Este email não é o guardado neste PC. Usa «Outro utilizador / código de acesso».');
       return;
     }
-    // Renova JWT se puder — falha de rede NÃO apaga o dispositivo / email.
+    if (typeof pinFormatoValido === 'function' && !pinFormatoValido(pin)) {
+      loginShowErro('O PIN tem de ter 4 dígitos.');
+      return;
+    }
+    // Renova JWT ANTES do hash do PIN (utilizador_pins também exige JWT).
+    // include: refresh + DF-… guardado neste PC.
     let tok = '';
     if (typeof ensureAuthAccessToken === 'function') {
       tok = await ensureAuthAccessToken();
@@ -42651,18 +43721,24 @@ async function loginEntrarComPin() {
       loginShowErro('Não há utilizador para este email. Contacta a direcção.');
       return;
     }
-    if (typeof pinFormatoValido === 'function' && !pinFormatoValido(pin)) {
-      loginShowErro('O PIN tem de ter 4 dígitos.');
-      return;
-    }
     let hash = null;
     try {
       hash = await fetchUtilizadorPinHash(nome);
     } catch (e) {
       console.warn('loginEntrarComPin hash', e);
+      // Sem JWT a nuvem devolve 401 — usa o hash em cache deste PC.
+      try {
+        hash = (typeof pinCacheGet === 'function')
+          ? pinCacheGet(typeof normNomeUtilizador === 'function' ? normNomeUtilizador(nome) : String(nome || '').toUpperCase())
+          : null;
+      } catch (_) { hash = null; }
     }
     if (!hash) {
-      // Ainda não criou PIN → entra e o canal pede criar PIN
+      if (!tok) {
+        mostrarCodigo('Neste PC falta o código DF-… uma vez (grava-se e depois é só email + PIN).');
+        return;
+      }
+      // JWT ok, ainda sem PIN → entra e o canal pede criar PIN
       const sel = document.getElementById('login-select');
       if (sel) sel.value = nome;
       if (typeof marcarDispositivoAuth === 'function') marcarDispositivoAuth(emailSess || em);
@@ -42676,16 +43752,22 @@ async function loginEntrarComPin() {
       return;
     }
     if (!tok) {
-      // PIN correcto mas JWT morto: pede DF-… sem limpar email/dispositivo
-      loginShowErro('PIN correcto. A sessão cloud pediu o código DF-… outra vez (só desta vez).');
-      const pinWrap = document.getElementById('login-pin-wrap');
-      const codWrap = document.getElementById('login-codigo-wrap');
-      if (pinWrap) pinWrap.style.display = 'none';
-      if (codWrap) codWrap.style.display = '';
-      setTimeout(() => {
-        try { document.getElementById('login-codigo-acesso')?.focus(); } catch (_) {}
-      }, 40);
-      return;
+      // PIN correcto: última tentativa com DF-… guardado (ensureAuth pode ter falhado sem secret).
+      const secret = (typeof lerCodigoAcessoDispositivo === 'function')
+        ? lerCodigoAcessoDispositivo(emailSess || em)
+        : '';
+      if (secret && typeof entrarComSenhaAuth === 'function') {
+        const r = await entrarComSenhaAuth(emailSess || em, secret, UTILIZADOR_EMAILS);
+        if (r && r.ok) {
+          tok = (typeof accessTokenAuth === 'function' && accessTokenAuth()) || 'ok';
+        } else {
+          mostrarCodigo('PIN correcto, mas o código guardado neste PC já não serve. Cola o DF-… uma vez para renovar.');
+          return;
+        }
+      } else {
+        mostrarCodigo('PIN correcto. Neste PC ainda falta gravar o DF-… uma vez — depois é só PIN (NF e boletos precisam disso).');
+        return;
+      }
     }
     const sel = document.getElementById('login-select');
     if (sel) sel.value = nome;
@@ -42724,6 +43806,10 @@ async function loginEntrarComCodigo() {
       return;
     }
     if (typeof marcarDispositivoAuth === 'function') marcarDispositivoAuth(r.email || email);
+    // Grava o DF-… neste PC: nos próximos arranques basta email + PIN.
+    if (typeof gravarCodigoAcessoDispositivo === 'function') {
+      gravarCodigoAcessoDispositivo(r.email || email, codigo);
+    }
     const sel = document.getElementById('login-select');
     if (sel) sel.value = nome;
     if (codEl) codEl.value = '';
@@ -42823,7 +43909,7 @@ function confirmarLoginComNome(nome, opts) {
   atualizarHomeCanais();
   if (typeof toast === 'function') {
     if (o.pinOk) toast('Olá, ' + n + '.');
-    else if (o.primeiroAcesso) toast('Olá, ' + n + '. Ao abrires um canal, cria o teu PIN (só 1.ª vez). Depois é só email + PIN.');
+    else if (o.primeiroAcesso) toast('Olá, ' + n + '. Ao abrires um canal, cria o teu PIN (só 1.ª vez). Neste PC fica email + PIN para sempre.');
     else toast('Olá, ' + n + '.');
   }
   if (typeof tentarAbrirComissaoRcDeepLink === 'function') tentarAbrirComissaoRcDeepLink();
@@ -52599,12 +53685,12 @@ window.addEventListener('DOMContentLoaded', async () => {
 });
 </script>
 <script>
-// v2026-12-07-auth-pin-persiste: email+PIN no dia-a-dia; DF-… só 1.ª vez
+// v2026-12-16-ferias-prod: calendário de férias + produtivo (PDF NF-e)
 (function registerSwSafe() {
   if (!('serviceWorker' in navigator)) return;
   var SW_URL = '/delta-foods-equipamentos-app/sw.js';
   var SW_SCOPE = '/delta-foods-equipamentos-app/';
-  var CACHE_KEEP = 'v2026-12-08-ferias-cal2';
+  var CACHE_KEEP = 'v2026-12-16-ferias-prod';
 
   function tryRegister() {
     try {

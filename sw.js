@@ -1,6 +1,6 @@
-// Service Worker v2026-12-08-ferias-cal2 — calendário de férias
+// Service Worker v2026-12-16-ferias-prod — calendário de férias + produtivo (PDF NF-e)
 // Mantém-se registado (obrigatório para «Instalar aplicação» / PWA standalone).
-const CACHE = 'v2026-12-08-ferias-cal2';
+const CACHE = 'v2026-12-16-ferias-prod';
 
 self.addEventListener('install', e => {
   self.skipWaiting();
