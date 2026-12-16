@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- dfb-build: v2026-12-16-ferias-prod Calendário de férias + produtivo (PDF NF-e) -->
+<!-- dfb-build: v2026-12-16-pin-qualquer-pc Email + PIN em qualquer PC; DF-… só na 1.ª vez -->
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
@@ -2261,7 +2261,7 @@ var _unused_placeholder = 1;
 <script src="comissao-rc-mapa.js"></script>
 <script src="comissao-rc.js?v=2026-12-02-lista-sap-tel-cpgt"></script>
 <script src="portal-rc.js?v=2026-12-02-lista-sap-tel-cpgt"></script>
-<script src="auth-delta.js?v=2026-12-10-jwt-silent"></script>
+<script src="auth-delta.js?v=2026-12-16-pin-qualquer-pc"></script>
 <script src="premios-equipa.js?v=2026-11-24-total-pagar"></script>
 <script src="ferias.js?v=2026-12-16-ferias-prod"></script>
 <script src="vendas-volume-familias.js"></script>
@@ -2310,14 +2310,14 @@ var _unused_placeholder = 1;
   <div class="login-card">
     <div class="login-icon">👤</div>
     <h2 class="login-title" id="login-title">Entrar</h2>
-    <p class="login-desc" id="login-desc">No dia-a-dia: <b>email + PIN</b>. O código de acesso da direcção só na 1.ª vez (ou se mudares de pessoa).</p>
+    <p class="login-desc" id="login-desc">No dia-a-dia: <b>email + PIN</b>, em qualquer PC. O código DF-… só na 1.ª vez, para ligar o PIN — depois já não é preciso.</p>
     <div id="login-step-email">
       <label class="login-desc" style="display:block;margin-bottom:8px;">Email
         <input type="email" id="login-email" class="form-input login-select" placeholder="teu@email.com" autocomplete="username"
           style="margin-top:6px;text-align:left;font-size:14px;letter-spacing:normal;"
           onkeydown="if(event.key==='Enter'){event.preventDefault();loginFocoCampoSeguinte();}">
       </label>
-      <div id="login-pin-wrap" style="display:none;">
+      <div id="login-pin-wrap">
         <label class="login-desc" style="display:block;margin-bottom:8px;">PIN (4 dígitos)
           <input type="password" id="login-pin" class="form-input login-select" placeholder="••••" maxlength="4" inputmode="numeric"
             autocomplete="one-time-code"
@@ -2328,7 +2328,7 @@ var _unused_placeholder = 1;
         <button type="button" class="btn btn-primary login-btn" id="login-btn-pin" onclick="loginEntrarComPin()">Entrar com PIN</button>
         <button type="button" class="btn btn-secondary login-btn" style="margin-top:8px;font-size:12px;" onclick="loginMostrarCodigoAcesso()">Outro utilizador / código de acesso</button>
       </div>
-      <div id="login-codigo-wrap">
+      <div id="login-codigo-wrap" style="display:none;">
         <label class="login-desc" style="display:block;margin-bottom:8px;">Código de acesso <span style="font-weight:400;color:var(--muted);">(só 1.ª vez)</span>
           <input type="password" id="login-codigo-acesso" class="form-input login-select" placeholder="DF-XXXX-XXXX"
             autocomplete="current-password"
@@ -41746,6 +41746,7 @@ async function confirmarUserPin() {
         return;
       }
       toast('PIN criado com sucesso. Usa este PIN da próxima vez (já não é o código antigo partilhado).', 'success');
+      try { await ligarPinDestaSessao(nome, pin); } catch (_) {}
       unlockOk(hash);
       return;
     }
@@ -41780,6 +41781,7 @@ async function confirmarUserPin() {
       if (inp) { inp.value = ''; inp.focus(); }
       return;
     }
+    try { await ligarPinDestaSessao(nome, pin); } catch (_) {}
     unlockOk(expected);
   } finally {
     _pinGateBusy = false;
@@ -43547,7 +43549,7 @@ function loginFocoCampoSeguinte() {
   document.getElementById('login-codigo-acesso')?.focus();
 }
 
-/** Preferir PIN se este PC já entrou com DF-… (código só na 1.ª vez / outro user). */
+/** Dia-a-dia é sempre email + PIN. O DF-… só aparece em «código de acesso». */
 function loginActualizarModoEntrada(opts) {
   const forcarCodigo = !!(opts && opts.forcarCodigo);
   const pinWrap = document.getElementById('login-pin-wrap');
@@ -43564,24 +43566,37 @@ function loginActualizarModoEntrada(opts) {
     }
   } catch (_) {}
   if (emailSessao && emEl && !emEl.value) emEl.value = emailSessao;
-  let usarPin = false;
-  try {
-    if (!forcarCodigo && typeof preferirLoginComPin === 'function') {
-      usarPin = !!preferirLoginComPin(emailSessao || (emEl && emEl.value));
-    } else if (!forcarCodigo && emailSessao) {
-      const s = typeof lerSessaoAuth === 'function' ? lerSessaoAuth() : null;
-      usarPin = !!(s && (s.refresh_token || s.access_token));
-    }
-  } catch (_) { usarPin = false; }
+  const usarPin = !forcarCodigo;
   if (pinWrap) pinWrap.style.display = usarPin ? '' : 'none';
   if (codWrap) codWrap.style.display = usarPin ? 'none' : '';
   if (title) title.textContent = 'Entrar';
   if (desc) {
     desc.innerHTML = usarPin
-      ? 'Neste PC o teu acesso é <b>email + PIN</b>. O código DF-… já não é preciso.'
-      : '1.ª vez neste PC (ou outro utilizador): email + <b>código de acesso</b>. Depois fica só email + PIN — para sempre neste browser.';
+      ? 'Email + <b>PIN</b> em qualquer PC. O código DF-… já não é preciso depois de o ligares uma vez.'
+      : '1.ª vez (ou PIN ainda não ligado): email + <b>código DF-…</b>. A seguir fica só email + PIN, também noutro PC.';
   }
   return usarPin;
+}
+
+/** Depois do PIN certo e com sessão, a senha Auth passa a ser o PIN (qualquer PC). */
+async function ligarPinDestaSessao(nome, pin) {
+  try {
+    if (typeof ligarAcessoAuthAoPin !== 'function' || typeof hashPinUtilizador !== 'function') return false;
+    const em = (typeof emailAuthGuardado === 'function' && emailAuthGuardado())
+      || (typeof lerSessaoAuth === 'function' && ((lerSessaoAuth() || {}).email))
+      || '';
+    if (!em || !pinFormatoValido(pin)) return false;
+    const hx = await hashPinUtilizador(pin, nome);
+    const r = await ligarAcessoAuthAoPin(em, hx, UTILIZADOR_EMAILS);
+    if (!r || !r.ok) {
+      console.warn('ligarPinDestaSessao', r && r.erro);
+      return false;
+    }
+    return true;
+  } catch (e) {
+    console.warn('ligarPinDestaSessao', e);
+    return false;
+  }
 }
 
 function loginMostrarCodigoAcesso() {
@@ -43708,6 +43723,36 @@ async function loginEntrarComPin() {
       loginShowErro('O PIN tem de ter 4 dígitos.');
       return;
     }
+    // Sem código neste browser: se o PIN já foi ligado à conta, entra em qualquer PC.
+    const nomeDigitado = loginResolverNomeDeEmail(em || email);
+    let pinHashLocal = '';
+    if (nomeDigitado && typeof hashPinUtilizador === 'function') {
+      try { pinHashLocal = await hashPinUtilizador(pin, nomeDigitado); } catch (_) { pinHashLocal = ''; }
+    }
+    const derived = (pinHashLocal && typeof senhaAuthDoPinHash === 'function')
+      ? senhaAuthDoPinHash(pinHashLocal) : '';
+    const secretLocal = (typeof lerCodigoAcessoDispositivo === 'function')
+      ? lerCodigoAcessoDispositivo(em || emailGuard) : '';
+    if (!secretLocal && derived && typeof entrarComSenhaAuth === 'function') {
+      const rPin = await entrarComSenhaAuth(em, derived, UTILIZADOR_EMAILS);
+      if (rPin && rPin.ok) {
+        if (typeof gravarCodigoAcessoDispositivo === 'function') gravarCodigoAcessoDispositivo(em, derived);
+        const nomeOk = loginResolverNomeDeEmail(rPin.email || em) || nomeDigitado;
+        if (!nomeOk) {
+          loginShowErro('Não há utilizador para este email. Contacta a direcção.');
+          return;
+        }
+        const selPin = document.getElementById('login-select');
+        if (selPin) selPin.value = nomeOk;
+        if (pinEl) pinEl.value = '';
+        if (typeof marcarDispositivoAuth === 'function') marcarDispositivoAuth(rPin.email || em);
+        confirmarLoginComNome(nomeOk, { pinOk: true });
+        return;
+      }
+      loginShowErro('PIN incorrecto. Se ainda não ligaste o PIN, usa «código de acesso» uma vez — depois fica só o PIN, também noutro PC.');
+      if (pinEl) { pinEl.value = ''; pinEl.focus(); }
+      return;
+    }
     // Renova JWT ANTES do hash do PIN (utilizador_pins também exige JWT).
     // include: refresh + DF-… guardado neste PC.
     let tok = '';
@@ -43760,14 +43805,35 @@ async function loginEntrarComPin() {
         const r = await entrarComSenhaAuth(emailSess || em, secret, UTILIZADOR_EMAILS);
         if (r && r.ok) {
           tok = (typeof accessTokenAuth === 'function' && accessTokenAuth()) || 'ok';
+        } else if (derived && secret !== derived) {
+          const r2 = await entrarComSenhaAuth(emailSess || em, derived, UTILIZADOR_EMAILS);
+          if (r2 && r2.ok) {
+            if (typeof gravarCodigoAcessoDispositivo === 'function') gravarCodigoAcessoDispositivo(emailSess || em, derived);
+            tok = (typeof accessTokenAuth === 'function' && accessTokenAuth()) || 'ok';
+          } else {
+            mostrarCodigo('PIN correcto, mas o código guardado neste PC já não serve. Cola o DF-… uma vez para renovar.');
+            return;
+          }
         } else {
           mostrarCodigo('PIN correcto, mas o código guardado neste PC já não serve. Cola o DF-… uma vez para renovar.');
           return;
         }
+      } else if (derived && typeof entrarComSenhaAuth === 'function') {
+        const r2 = await entrarComSenhaAuth(emailSess || em, derived, UTILIZADOR_EMAILS);
+        if (r2 && r2.ok) {
+          if (typeof gravarCodigoAcessoDispositivo === 'function') gravarCodigoAcessoDispositivo(emailSess || em, derived);
+          tok = (typeof accessTokenAuth === 'function' && accessTokenAuth()) || 'ok';
+        } else {
+          mostrarCodigo('PIN correcto. Cola o código DF-… uma vez para o ligar — depois é só PIN, em qualquer PC.');
+          return;
+        }
       } else {
-        mostrarCodigo('PIN correcto. Neste PC ainda falta gravar o DF-… uma vez — depois é só PIN (NF e boletos precisam disso).');
+        mostrarCodigo('PIN correcto. Cola o código DF-… uma vez para o ligar — depois é só PIN, em qualquer PC.');
         return;
       }
+    }
+    if (pinHashLocal && typeof ligarAcessoAuthAoPin === 'function') {
+      try { await ligarAcessoAuthAoPin(emailSess || em, pinHashLocal, UTILIZADOR_EMAILS); } catch (_) {}
     }
     const sel = document.getElementById('login-select');
     if (sel) sel.value = nome;
@@ -43909,7 +43975,7 @@ function confirmarLoginComNome(nome, opts) {
   atualizarHomeCanais();
   if (typeof toast === 'function') {
     if (o.pinOk) toast('Olá, ' + n + '.');
-    else if (o.primeiroAcesso) toast('Olá, ' + n + '. Ao abrires um canal, cria o teu PIN (só 1.ª vez). Neste PC fica email + PIN para sempre.');
+    else if (o.primeiroAcesso) toast('Olá, ' + n + '. Ao abrires um canal, confirma o PIN (só 1.ª vez). Depois é email + PIN em qualquer PC.');
     else toast('Olá, ' + n + '.');
   }
   if (typeof tentarAbrirComissaoRcDeepLink === 'function') tentarAbrirComissaoRcDeepLink();
@@ -53685,12 +53751,12 @@ window.addEventListener('DOMContentLoaded', async () => {
 });
 </script>
 <script>
-// v2026-12-16-ferias-prod: calendário de férias + produtivo (PDF NF-e)
+// v2026-12-16-pin-qualquer-pc: email + PIN em qualquer PC; DF-… só na 1.ª vez
 (function registerSwSafe() {
   if (!('serviceWorker' in navigator)) return;
   var SW_URL = '/delta-foods-equipamentos-app/sw.js';
   var SW_SCOPE = '/delta-foods-equipamentos-app/';
-  var CACHE_KEEP = 'v2026-12-16-ferias-prod';
+  var CACHE_KEEP = 'v2026-12-16-pin-qualquer-pc';
 
   function tryRegister() {
     try {

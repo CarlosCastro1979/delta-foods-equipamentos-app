@@ -51,8 +51,14 @@ assert.ok(html.includes('gravarCodigoAcessoDispositivo'));
 assert.ok(html.includes('lerCodigoAcessoDispositivo'));
 assert.ok(html.includes('renovarSessaoComCodigoDispositivo'));
 assert.ok(html.includes('para sempre') || html.includes('já não é preciso'));
-assert.ok(html.includes('auth-delta.js?v=2026-12-10-jwt-silent'));
-assert.ok(sw.includes('v2026-12-15-nfe-pdf-abre'));
+assert.ok(html.includes('auth-delta.js?v=2026-12-16-pin-qualquer-pc'));
+assert.ok(sw.includes('v2026-12-16-pin-qualquer-pc'));
 assert.equal(typeof auth.renovarSessaoComCodigoDispositivo, 'function');
+assert.equal(typeof auth.ligarAcessoAuthAoPin, 'function');
+assert.equal(auth.senhaAuthDoPinHash('ab'), '');
+assert.equal(
+  auth.senhaAuthDoPinHash('a'.repeat(64)),
+  'dfb-pin.' + 'a'.repeat(64)
+);
 
 console.log('test-auth-pin-persiste: ok');

@@ -173,6 +173,56 @@
     return s;
   }
 
+  /**
+   * Senha Auth derivada do PIN (hash SHA-256 já calculado).
+   * Não é o PIN de 4 dígitos: é uma senha longa e estável, igual em qualquer PC.
+   */
+  function senhaAuthDoPinHash(pinHash) {
+    var h = String(pinHash || '').trim().toLowerCase();
+    if (!/^[0-9a-f]{64}$/.test(h)) return '';
+    return 'dfb-pin.' + h;
+  }
+
+  /**
+   * Liga o PIN à conta Auth: a senha passa a ser a derivada do PIN.
+   * Depois, email + PIN entra em qualquer PC, sem o código DF-….
+   * pinHash = SHA-256 de pin|nome (o mesmo de hashPinUtilizador).
+   */
+  async function ligarAcessoAuthAoPin(email, pinHash, emailsMap) {
+    var em = normEmailAuth(email);
+    var derived = senhaAuthDoPinHash(pinHash);
+    if (!em || !derived) return { ok: false, erro: 'PIN em falta.' };
+    if (lerCodigoAcessoDispositivo(em) === derived) return { ok: true, already: true };
+    var token = accessTokenAuth();
+    if (!token) {
+      try {
+        var renov = await renovarSessaoComCodigoDispositivo(emailsMap);
+        if (renov && renov.ok) token = accessTokenAuth();
+      } catch (_) {}
+    }
+    if (!token) return { ok: false, erro: 'Sem sessão para ligar o PIN.' };
+    var res = await fetch(authBaseUrl() + '/user', {
+      method: 'PUT',
+      headers: {
+        apikey: anonKey(),
+        Authorization: 'Bearer ' + token,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ password: derived }),
+    });
+    if (!res.ok) {
+      var errTxt = '';
+      try { errTxt = await res.text(); } catch (_) {}
+      return { ok: false, erro: traduzirErroAuth(errTxt || ('HTTP ' + res.status)) };
+    }
+    var login = await entrarComSenhaAuth(em, derived, emailsMap);
+    if (!login || !login.ok) {
+      return { ok: false, erro: (login && login.erro) || 'Não foi possível abrir sessão com o PIN.' };
+    }
+    gravarCodigoAcessoDispositivo(em, derived);
+    return { ok: true };
+  }
+
   /** Guarda o DF-… neste PC para este email (dia-a-dia só PIN). */
   function gravarCodigoAcessoDispositivo(email, codigo) {
     var em = normEmailAuth(email);
@@ -798,6 +848,8 @@
     marcarDispositivoAuth: marcarDispositivoAuth,
     dispositivoAuthPronto: dispositivoAuthPronto,
     gravarCodigoAcessoDispositivo: gravarCodigoAcessoDispositivo,
+    senhaAuthDoPinHash: senhaAuthDoPinHash,
+    ligarAcessoAuthAoPin: ligarAcessoAuthAoPin,
     lerCodigoAcessoDispositivo: lerCodigoAcessoDispositivo,
     temCodigoAcessoDispositivo: temCodigoAcessoDispositivo,
     preferirLoginComPin: preferirLoginComPin,

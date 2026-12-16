@@ -1,6 +1,6 @@
-// Service Worker v2026-12-16-ferias-prod — calendário de férias + produtivo (PDF NF-e)
+// Service Worker v2026-12-16-pin-qualquer-pc — email + PIN em qualquer PC
 // Mantém-se registado (obrigatório para «Instalar aplicação» / PWA standalone).
-const CACHE = 'v2026-12-16-ferias-prod';
+const CACHE = 'v2026-12-16-pin-qualquer-pc';
 
 self.addEventListener('install', e => {
   self.skipWaiting();
