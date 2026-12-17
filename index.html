@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- dfb-build: v2026-12-16-pin-qualquer-pc Email + PIN em qualquer PC; DF-… só na 1.ª vez -->
+<!-- dfb-build: v2026-12-17-contrato-rascunho Rascunho de contrato por código + nº, neste PC e na cloud -->
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
@@ -3369,7 +3369,7 @@ var _unused_placeholder = 1;
           <span id="ctStepLbl" style="margin-left:auto;font-size:12px;color:var(--muted);align-self:center">Passo 1 de 4</span>
           <span id="ct-autosave-hint" style="font-size:11px;color:#64748b;align-self:center;"></span>
         </div>
-        <div style="font-size:11px;color:var(--muted);margin:-12px 0 16px;">Rascunho com autosave por código de cliente — introduz o código para continuar um rascunho. Sem código o formulário fica em branco.</div>
+        <div style="font-size:11px;color:var(--muted);margin:-12px 0 16px;">Rascunho com autosave por código + nº de contrato (neste PC e na cloud). Introduz os dois para continuar ou rever. Sem código o formulário fica em branco. Código + nº continua único.</div>
 
         <!-- PASSO 1 -->
         <div id="ct-passo1">
@@ -3387,7 +3387,7 @@ var _unused_placeholder = 1;
             </div>
           </div>
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px">
-            <div><label class="ct-lbl">Nº do Contrato <span class="ct-req">*</span></label><input id="ct_num_contrato" class="form-input" placeholder="ex: B0029/25" style="text-transform:uppercase" oninput="this.value=this.value.toUpperCase()" onblur="checkNumContratoInput(this)"></div>
+            <div><label class="ct-lbl">Nº do Contrato <span class="ct-req">*</span></label><input id="ct_num_contrato" class="form-input" placeholder="ex: B0029/25" style="text-transform:uppercase" oninput="this.value=this.value.toUpperCase()" onfocus="ctOnNumContratoFocus(this)" onblur="ctOnNumContratoBlur(this)"></div>
             <div></div>
             <div><label class="ct-lbl">Nome da Empresa <span class="ct-req">*</span></label><input id="ct_empresa" class="form-input" placeholder="Razão social"></div>
             <div><label class="ct-lbl">CNPJ <span class="ct-req">*</span></label><input id="ct_cnpj" class="form-input" placeholder="00.000.000/0000-00"></div>
@@ -38874,6 +38874,7 @@ function scoreLinhaContrato(c, r) {
   if (c.duracao) s += 3;
   if (c.lote) s += 2;
   if (c.prazo) s += 1;
+  if (c.formulario && typeof c.formulario === 'object') s += 20;
   const num = numContratoDaLinha(c, r);
   if (contratoLinhaTemAnexo(r && r.docs, num)) s += 8;
   if (r && r.contrato && numsContratoIguais(c.num || c.numero, r.contrato)) s += 2;
@@ -53751,12 +53752,12 @@ window.addEventListener('DOMContentLoaded', async () => {
 });
 </script>
 <script>
-// v2026-12-16-pin-qualquer-pc: email + PIN em qualquer PC; DF-… só na 1.ª vez
+// v2026-12-17-contrato-rascunho: rascunho de contrato por código + nº (PC e cloud)
 (function registerSwSafe() {
   if (!('serviceWorker' in navigator)) return;
   var SW_URL = '/delta-foods-equipamentos-app/sw.js';
   var SW_SCOPE = '/delta-foods-equipamentos-app/';
-  var CACHE_KEEP = 'v2026-12-16-pin-qualquer-pc';
+  var CACHE_KEEP = 'v2026-12-17-contrato-rascunho';
 
   function tryRegister() {
     try {
@@ -53947,8 +53948,10 @@ let equipCatalog = [];
 let ctGamaCount = 1;
 
 /**
- * Rascunhos Gerar Contrato — um por código de cliente.
- * Chave: dfb_ct_gerar_draft_<cod> (legado global dfb_ct_gerar_draft migrado 1×, nunca auto-aplicado ao abrir).
+ * Rascunhos Gerar Contrato.
+ * Legado (último do cliente): dfb_ct_gerar_draft_<cod>
+ * Por contrato: dfb_ct_gerar_draft_<cod>__<nº> + cloud rascunhos/<cod>/<nº>.json
+ * Código + nº continua único. O global antigo migra 1× e nunca é auto-aplicado ao abrir.
  */
 const CT_DRAFT_LS = 'dfb_ct_gerar_draft';
 const CT_AUTOSAVE_MS = 1000;
@@ -53964,6 +53967,17 @@ let _ctAutosaveReady = false;
 let _ctAutosaveAbort = null;
 /** Código (normalizado) do rascunho activo — vazio = formulário sem cliente. */
 let _ctDraftActiveCod = '';
+/** Nº normalizado do contrato activo (chave do par código+nº). */
+let _ctDraftActiveNum = '';
+/** Revisão do contrato que este cliente já tem (não cria segunda linha). */
+let _ctRevisao = false;
+let _ctRevisaoCod = '';
+let _ctRevisaoNum = '';
+let _ctDraftAppliedAt = 0;
+let _ctNumFocus = '';
+let _ctSnapFocus = null;
+let _ctRestoreSeq = 0;
+let _ctAnexoPendente = null;
 let _ctLegacyDraftMigrated = false;
 
 function ctEmptyGama() {
@@ -54183,6 +54197,366 @@ function ctDraftStorageKey(cod) {
   return key ? (CT_DRAFT_LS + '_' + key) : null;
 }
 
+/** Nº canónico para chave: BC042/26 e «bc042 / 26» → BC042_26. */
+function ctDraftNumKey(num) {
+  let n = String(num == null ? '' : num).trim();
+  if (!n) return '';
+  if (typeof normNumContrato === 'function') n = normNumContrato(n);
+  else n = n.toUpperCase().replace(/\s+/g, '');
+  if (!n || (typeof isNumContratoPlaceholder === 'function' && isNumContratoPlaceholder(n))) return '';
+  return n.replace(/[^A-Z0-9]+/g, '_').replace(/^_|_$/g, '');
+}
+
+function ctDraftPairStorageKey(cod, num) {
+  const c = ctDraftCodKey(cod);
+  const n = ctDraftNumKey(num);
+  if (!c || !n) return null;
+  return CT_DRAFT_LS + '_' + c + '__' + n;
+}
+
+function ctDraftCloudPath(cod, num) {
+  const c = ctDraftCodKey(cod);
+  const n = ctDraftNumKey(num);
+  if (!c || !n) return '';
+  return 'rascunhos/' + encodeURIComponent(c) + '/' + encodeURIComponent(n) + '.json';
+}
+
+function ctAvisar(msg, tipo) {
+  if (typeof showToast === 'function') showToast(msg, tipo);
+  else if (typeof toast === 'function') toast(msg, tipo);
+}
+
+function ctDetalhesVazios(draft) {
+  if (!draft || !draft.fields) return true;
+  const clone = {
+    fields: Object.assign({}, draft.fields, { ct_num_contrato: '' }),
+    gamas: draft.gamas,
+    a1: draft.a1,
+    a2: draft.a2,
+  };
+  return ctDraftIsEmpty(clone);
+}
+
+function ctDraftMaisRecente(a, b) {
+  const aOk = a && !ctDraftIsEmpty(a) && !a.parcial;
+  const bOk = b && !ctDraftIsEmpty(b) && !b.parcial;
+  if (!aOk) return bOk ? b : null;
+  if (!bOk) return a;
+  return (Number(a.savedAt) || 0) >= (Number(b.savedAt) || 0) ? a : b;
+}
+
+function ctSaveDraftPair(cod, num, draft) {
+  const key = ctDraftPairStorageKey(cod, num);
+  if (!key || !draft) return false;
+  try {
+    localStorage.setItem(key, JSON.stringify(draft));
+    return true;
+  } catch (e) {
+    console.warn('ctSaveDraftPair', e);
+    return false;
+  }
+}
+
+function ctLoadDraftPair(cod, num) {
+  const key = ctDraftPairStorageKey(cod, num);
+  if (!key) return null;
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return null;
+    const d = JSON.parse(raw);
+    return d && typeof d === 'object' ? d : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function ctAgendarCloudDraft(draft) {
+  if (typeof ctPushDraftCloud !== 'function') return;
+  const d = draft;
+  Promise.resolve().then(() => ctPushDraftCloud(d)).catch(() => {});
+}
+
+async function ctPushDraftCloud(draft) {
+  if (!draft || draft.parcial || ctDraftIsEmpty(draft)) return false;
+  const cod = draft.fields && draft.fields.ct_cod;
+  const num = draft.fields && draft.fields.ct_num_contrato;
+  const path = ctDraftCloudPath(cod, num);
+  if (!path || typeof fetch !== 'function') return false;
+  const base = (typeof STORAGE_BASE === 'string' && STORAGE_BASE)
+    ? STORAGE_BASE
+    : 'https://qnscwppgljobelplgbkp.supabase.co/storage/v1/object';
+  const bucket = (typeof STORAGE_BUCKET === 'string' && STORAGE_BUCKET) ? STORAGE_BUCKET : 'contratos';
+  try {
+    const headers = Object.assign(
+      {},
+      typeof dataApiHeaders === 'function' ? dataApiHeaders() : { apikey: SUPA_KEY, Authorization: 'Bearer ' + authBearerToken() },
+      { 'Content-Type': 'application/json', 'x-upsert': 'true' }
+    );
+    const res = await fetch(base + '/' + bucket + '/' + path, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(draft),
+    });
+    if (!res.ok) {
+      console.warn('ctPushDraftCloud', res.status);
+      return false;
+    }
+    return true;
+  } catch (e) {
+    console.warn('ctPushDraftCloud', e);
+    return false;
+  }
+}
+
+async function ctFetchDraftCloud(cod, num) {
+  const path = ctDraftCloudPath(cod, num);
+  if (!path || typeof fetch !== 'function') return null;
+  const base = (typeof STORAGE_BASE === 'string' && STORAGE_BASE)
+    ? STORAGE_BASE
+    : 'https://qnscwppgljobelplgbkp.supabase.co/storage/v1/object';
+  const bucket = (typeof STORAGE_BUCKET === 'string' && STORAGE_BUCKET) ? STORAGE_BUCKET : 'contratos';
+  try {
+    const headers = typeof dataApiHeaders === 'function'
+      ? dataApiHeaders()
+      : { apikey: SUPA_KEY, Authorization: 'Bearer ' + authBearerToken() };
+    const res = await fetch(base + '/' + bucket + '/' + path + '?t=' + Date.now(), {
+      cache: 'no-store',
+      headers,
+    });
+    if (!res.ok) return null;
+    const d = await res.json();
+    return d && d.fields ? d : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function ctUnidadeDoRegistoParaForm(un) {
+  return /^kg/i.test(String(un || '')) ? 'Kg' : 'Caps';
+}
+
+function ctNumsIguaisLocal(a, b) {
+  if (typeof numsContratoIguais === 'function') return numsContratoIguais(a, b);
+  const na = typeof normNumContrato === 'function' ? normNumContrato(a) : String(a || '').replace(/\s+/g, '').toUpperCase();
+  const nb = typeof normNumContrato === 'function' ? normNumContrato(b) : String(b || '').replace(/\s+/g, '').toUpperCase();
+  return !!(na && nb && na === nb);
+}
+
+/** Linha do registo → rascunho. formulario gravado = completo; senão só o que o registo tem. */
+function ctDraftParcialDoRegisto(reg, num) {
+  if (!reg || !num) return null;
+  const linhas = []
+    .concat(Array.isArray(reg.contratos) ? reg.contratos : [])
+    .concat(Array.isArray(reg.dist_contratos) ? reg.dist_contratos : []);
+  const linha = linhas.find(c => c && ctNumsIguaisLocal(c.num || c.numero, num)) || null;
+  const temNumero = typeof clienteJaTemNumero === 'function'
+    ? clienteJaTemNumero(reg, num)
+    : !!(linha || ctNumsIguaisLocal(reg.contrato, num) || String(reg.contrato || '').split(/[,;]/).some(n => ctNumsIguaisLocal(n, num)));
+  if (!temNumero && !linha) return null;
+  if (linha && linha.formulario && linha.formulario.fields) {
+    return { draft: linha.formulario, completo: true };
+  }
+  const gamasSrc = (linha && Array.isArray(linha.gamas) && linha.gamas.length)
+    ? linha.gamas
+    : (linha ? [{ lote: linha.lote || '', unidade: linha.unidade || 'Capsulas', consumo: linha.consumo }] : []);
+  const gamas = gamasSrc.map(g => ({
+    lote: String((g && (g.lote || g.nome)) || ''),
+    unidade: ctUnidadeDoRegistoParaForm(g && (g.unidade || g.un)),
+    qtd: (g && (g.qtd != null ? g.qtd : g.consumo) != null && String(g.qtd != null ? g.qtd : g.consumo) !== '')
+      ? String(g.qtd != null ? g.qtd : g.consumo)
+      : '',
+  })).filter(g => g.lote || g.qtd);
+  const nContratos = Array.isArray(reg.contratos) ? reg.contratos.filter(c => c && (c.num || c.numero)).length : 0;
+  const eqLinha = linha && Array.isArray(linha.equipamentos) ? linha.equipamentos : [];
+  const eqCliente = (!eqLinha.length && nContratos <= 1 && Array.isArray(reg.equipamentos)) ? reg.equipamentos : [];
+  const listaEq = eqLinha.length ? eqLinha : eqCliente;
+  const a1 = [];
+  for (let i = 0; i < 8; i++) {
+    const e = listaEq[i];
+    a1.push(e && String(e.tipo || '').trim() ? {
+      qtd: '1',
+      equip: '',
+      equipDesc: String(e.tipo || ''),
+      serie: String(e.tag || ''),
+      nf: String(e.nf || ''),
+      valor: '',
+      gama: '0',
+    } : { qtd: '', equip: '', serie: '', nf: '', valor: '', gama: '0' });
+  }
+  const fields = {};
+  CT_DRAFT_FIELD_IDS.forEach(id => { fields[id] = ''; });
+  fields.ct_cod = String(reg.cod || '');
+  fields.ct_num_contrato = String((linha && (linha.num || linha.numero)) || num || '');
+  fields.ct_empresa = String(reg.nome || '');
+  fields.ct_cnpj = String(reg.cnpj || '');
+  fields.ct_vendedor = String(reg.vendedor || '');
+  fields.ct_dur_num = linha && linha.duracao ? String(linha.duracao) : '';
+  fields.ct_dias_num = linha && linha.prazo ? String(linha.prazo) : '';
+  if (gamas[0]) {
+    fields.ct_lote = gamas[0].lote;
+    fields.ct_unidade = gamas[0].unidade;
+    fields.ct_qtd_mes = gamas[0].qtd;
+  }
+  return {
+    draft: {
+      v: 2,
+      parcial: true,
+      savedAt: 0,
+      step: 1,
+      fields,
+      gamas: gamas.length ? gamas : [{ lote: '', unidade: 'Caps', qtd: '' }],
+      foundVisible: !!reg.nome,
+      foundTxt: [reg.nome, reg.vendedor].filter(Boolean).join(' · '),
+      a1,
+      a2: [],
+    },
+    completo: false,
+  };
+}
+
+async function ctLerRegistoCliente(cod) {
+  if (!cod || typeof findRegistoByCod !== 'function') return null;
+  try {
+    const hit = await findRegistoByCod(cod);
+    if (!hit) return null;
+    if (hit.id && typeof fetchRegistoById === 'function') {
+      return (await fetchRegistoById(hit.id)) || hit;
+    }
+    return hit;
+  } catch (e) {
+    console.warn('ctLerRegistoCliente', e);
+    return null;
+  }
+}
+
+function ctMarcarRevisao(cod, num, on) {
+  _ctRevisao = !!on;
+  _ctRevisaoCod = on ? ctDraftCodKey(cod) : '';
+  _ctRevisaoNum = on ? ctDraftNumKey(num) : '';
+}
+
+function ctEstaAReverEsteContrato() {
+  if (!_ctRevisao) return false;
+  const cod = ((document.getElementById('ct_cod') || {}).value || '');
+  const num = ((document.getElementById('ct_num_contrato') || {}).value || '');
+  return ctDraftCodKey(cod) === _ctRevisaoCod && ctDraftNumKey(num) === _ctRevisaoNum && !!_ctRevisaoNum;
+}
+
+async function ctMarcarRevisaoSeExistir(cod, num) {
+  if (!ctDraftCodKey(cod) || !ctDraftNumKey(num)) {
+    ctMarcarRevisao(cod, num, false);
+    return false;
+  }
+  const reg = await ctLerRegistoCliente(cod);
+  const tem = !!(reg && (
+    (typeof clienteJaTemNumero === 'function' && clienteJaTemNumero(reg, num))
+    || ctDraftParcialDoRegisto(reg, num)
+  ));
+  ctMarcarRevisao(cod, num, tem);
+  return tem;
+}
+
+function ctOnNumContratoFocus(el) {
+  _ctNumFocus = el ? (el.value || '') : '';
+  try { _ctSnapFocus = ctCollectDraft(); } catch (_) { _ctSnapFocus = null; }
+}
+
+async function ctOnNumContratoBlur(el) {
+  if (!el) return;
+  const seq = ++_ctRestoreSeq;
+  const cod = ((document.getElementById('ct_cod') || {}).value || '').trim();
+  const num = String(el.value || '').trim();
+  const changed = ctDraftNumKey(_ctNumFocus) !== ctDraftNumKey(num);
+  if (changed && cod && _ctSnapFocus && ctDraftNumKey(_ctNumFocus) && !ctDetalhesVazios(_ctSnapFocus)) {
+    const snap = _ctSnapFocus;
+    if (snap.fields) snap.fields = Object.assign({}, snap.fields, { ct_num_contrato: _ctNumFocus });
+    ctSaveDraftPair(cod, _ctNumFocus, snap);
+    ctAgendarCloudDraft(snap);
+  }
+  const actual = ctCollectDraft();
+  const vazio = ctDetalhesVazios(actual);
+  if (!vazio && !changed) {
+    await ctMarcarRevisaoSeExistir(cod, num);
+    if (seq !== _ctRestoreSeq) return;
+    if (_ctRevisao) el.style.borderColor = '';
+    else if (typeof checkNumContratoInput === 'function') checkNumContratoInput(el);
+    return;
+  }
+  const modo = await ctRestaurarContrato(cod, num);
+  if (seq !== _ctRestoreSeq) return;
+  if (modo) {
+    el.style.borderColor = '';
+    return;
+  }
+  if (changed && _ctSnapFocus && !ctDetalhesVazios(_ctSnapFocus)) {
+    ctBlankForm({ keepCod: true, cod: cod });
+    const numEl = document.getElementById('ct_num_contrato');
+    if (numEl) numEl.value = num.toUpperCase();
+    _ctDraftActiveCod = ctDraftCodKey(cod);
+    _ctDraftActiveNum = ctDraftNumKey(num);
+  }
+  await ctMarcarRevisaoSeExistir(cod, num);
+  if (seq !== _ctRestoreSeq) return;
+  if (_ctRevisao) el.style.borderColor = '';
+  else if (typeof checkNumContratoInput === 'function') checkNumContratoInput(el);
+}
+
+async function ctPrepararContratoAntesDeAvancar(cod, num) {
+  if (!cod || !num) return;
+  if (ctDetalhesVazios(ctCollectDraft())) await ctRestaurarContrato(cod, num);
+  else await ctMarcarRevisaoSeExistir(cod, num);
+}
+
+async function ctRestaurarContrato(cod, num, opts) {
+  const keyCod = ctDraftCodKey(cod);
+  const keyNum = ctDraftNumKey(num);
+  if (!keyCod || !keyNum) return null;
+  const localPair = ctLoadDraftPair(cod, num);
+  const cloud = await ctFetchDraftCloud(cod, num);
+  let legacy = ctLoadDraftLocal(cod);
+  if (legacy && legacy.fields && !ctNumsIguaisLocal(legacy.fields.ct_num_contrato, num)) legacy = null;
+  const reg = await ctLerRegistoCliente(cod);
+  const doReg = reg ? ctDraftParcialDoRegisto(reg, num) : null;
+  const formulario = (doReg && doReg.completo) ? doReg.draft : null;
+  const best = [localPair, cloud, legacy, formulario].reduce((acc, d) => ctDraftMaisRecente(acc, d), null);
+  const existe = !!doReg;
+  if (best) {
+    _ctDraftActiveCod = keyCod;
+    _ctDraftActiveNum = keyNum;
+    ctMarcarRevisao(cod, num, existe);
+    ctApplyDraft(best);
+    const numEl = document.getElementById('ct_num_contrato');
+    if (numEl && !String(numEl.value || '').trim()) numEl.value = String(num).toUpperCase();
+    if (!(opts && opts.silencioso)) ctAvisar('Contrato ' + String(num).toUpperCase() + ' restaurado.', 'success');
+    return 'rascunho';
+  }
+  if (doReg && doReg.draft) {
+    _ctDraftActiveCod = keyCod;
+    _ctDraftActiveNum = keyNum;
+    ctMarcarRevisao(cod, num, true);
+    ctApplyDraft(doReg.draft, { keepFilled: true });
+    if (typeof ctPreencherEnderecoCliente === 'function') {
+      const end = document.getElementById('ct_endereco');
+      if (end && !String(end.value || '').trim()) ctPreencherEnderecoCliente(null, reg);
+    }
+    const faltas = [];
+    const f = doReg.draft.fields || {};
+    if (!String(f.ct_rep_nome || '').trim()) faltas.push('representante');
+    if (!String(f.ct_rep_rg || '').trim()) faltas.push('RG');
+    if (!String(f.ct_rep_cpf || '').trim()) faltas.push('CPF');
+    if (!String(f.ct_email || '').trim()) faltas.push('email');
+    if (!(opts && opts.silencioso)) ctAvisar(
+      'Contrato ' + String(num).toUpperCase() + ' aberto. Recuperámos o que estava no registo'
+      + (faltas.length ? (' — faltam ' + faltas.join(', ') + ', que passam a ficar gravados') : '')
+      + '.',
+      'success'
+    );
+    return 'parcial';
+  }
+  ctMarcarRevisao(cod, num, false);
+  return null;
+}
+
 /** Migra rascunho global antigo → chave por código; remove o global. Nunca auto-aplica ao abrir. */
 function ctMigrateLegacyDraftOnce() {
   if (_ctLegacyDraftMigrated) return;
@@ -54239,7 +54613,12 @@ function ctSaveDraftLocal() {
     // Sem código de cliente: não gravar rascunho global
     if (!storageKey) return true;
     _ctDraftActiveCod = ctDraftCodKey(cod);
-    return ctSaveDraftUnderCod(_ctDraftActiveCod, draft);
+    const num = draft.fields && draft.fields.ct_num_contrato;
+    if (ctDraftNumKey(num)) _ctDraftActiveNum = ctDraftNumKey(num);
+    const ok = ctSaveDraftUnderCod(_ctDraftActiveCod, draft);
+    if (num) ctSaveDraftPair(_ctDraftActiveCod, num, draft);
+    try { if (typeof ctAgendarCloudDraft === 'function') ctAgendarCloudDraft(draft); } catch (_) {}
+    return ok;
   } catch (e) {
     console.warn('ctSaveDraftLocal', e);
     return false;
@@ -54275,6 +54654,10 @@ function ctClearDraft(codOpt) {
   } catch (_) {}
   clearTimeout(_ctAutosaveTimer);
   _ctDraftActiveCod = '';
+  _ctDraftActiveNum = '';
+  _ctRevisao = false;
+  _ctRevisaoCod = '';
+  _ctRevisaoNum = '';
 }
 
 /** Formulário Gerar Contrato em branco (passo 1). keepCod / cod: preserva ou define o código. */
@@ -54379,7 +54762,7 @@ function ctLoadDraftForCod(cod, opts) {
   return false;
 }
 
-function ctApplyAnexoDraft(prefix, rows) {
+function ctApplyAnexoDraft(prefix, rows, opts) {
   if (!Array.isArray(rows)) return;
   rows.forEach((r, idx) => {
     const i = idx + 1;
@@ -54387,13 +54770,25 @@ function ctApplyAnexoDraft(prefix, rows) {
       const el = document.getElementById('ct_' + prefix + '_' + i + '_' + suf);
       if (el) el.value = val == null ? '' : String(val);
     };
+    const keepFilled = !!(opts && opts.keepFilled);
+    const incomingEmpty = !String(r.qtd || '').trim() && !String(r.equip || '').trim()
+      && !String(r.equipDesc || '').trim() && !String(r.serie || '').trim() && !String(r.nf || '').trim();
+    const qEl = document.getElementById('ct_' + prefix + '_' + i + '_qtd');
+    if (keepFilled && incomingEmpty && qEl && String(qEl.value || '').trim()) return;
     set('qtd', r.qtd);
     set('serie', r.serie);
     set('nf', r.nf);
     set('gama', r.gama != null && r.gama !== '' ? r.gama : '0');
     const sel = document.getElementById('ct_' + prefix + '_' + i + '_equip');
     if (sel) {
-      sel.value = r.equip != null ? String(r.equip) : '';
+      const want = r.equip != null ? String(r.equip) : '';
+      sel.value = want;
+      if (want && sel.value !== want) sel.value = '';
+      if (!sel.value && r.equipDesc && sel.options) {
+        const desc = String(r.equipDesc).trim().toUpperCase();
+        const opt = [...sel.options].find(o => String((o.dataset && o.dataset.desc) || '').trim().toUpperCase() === desc);
+        if (opt) sel.value = opt.value;
+      }
       if (sel.value && typeof ctEquipSelected === 'function') ctEquipSelected(sel, prefix, i);
       else set('valor', r.valor);
     } else {
@@ -54402,21 +54797,28 @@ function ctApplyAnexoDraft(prefix, rows) {
   });
 }
 
-function ctApplyDraft(draft) {
+function ctApplyDraft(draft, opts) {
   if (!draft || !draft.fields) return false;
+  const keepFilled = !!(opts && opts.keepFilled);
   _ctAutosaveReady = false;
+  _ctDraftAppliedAt = Number(draft.savedAt) || Date.now();
+  _ctAnexoPendente = { a1: draft.a1, a2: draft.a2 };
   Object.keys(draft.fields).forEach(id => {
     const el = document.getElementById(id);
-    if (el) el.value = draft.fields[id] == null ? '' : String(draft.fields[id]);
+    if (!el) return;
+    const incoming = draft.fields[id] == null ? '' : String(draft.fields[id]);
+    if (keepFilled && String(el.value || '').trim() && !incoming.trim()) return;
+    el.value = incoming;
   });
   const gamas = ctNormalizeGamasDraft(draft);
-  ctRenderGamas(gamas);
+  const gamasTem = gamas.some(g => String((g && g.lote) || '').trim() || String((g && g.qtd) || '').trim());
+  if (!keepFilled || gamasTem) ctRenderGamas(gamas);
   const found = document.getElementById('ct_cliente_found');
   const foundTxt = document.getElementById('ct_found_txt');
   if (foundTxt) foundTxt.textContent = draft.foundTxt || '';
   if (found) found.style.display = draft.foundVisible ? 'block' : 'none';
-  ctApplyAnexoDraft('a1', draft.a1);
-  ctApplyAnexoDraft('a2', draft.a2);
+  ctApplyAnexoDraft('a1', draft.a1, opts);
+  ctApplyAnexoDraft('a2', draft.a2, opts);
   ctRefreshAnexoGamaSelects();
   if (typeof ctCalcTotal === 'function') ctCalcTotal();
   if (typeof ctRecalcValor === 'function') ctRecalcValor();
@@ -54486,6 +54888,11 @@ async function loadEquipCatalogForForm() {
   }
   ctBuildAnexoTable('ct_a1_table', 8, 'a1');
   ctBuildAnexoTable('ct_a2_table', 5, 'a2');
+  if (_ctAnexoPendente) {
+    ctApplyAnexoDraft('a1', _ctAnexoPendente.a1);
+    ctApplyAnexoDraft('a2', _ctAnexoPendente.a2);
+    if (typeof ctRecalcValor === 'function') ctRecalcValor();
+  }
   // Não restaurar rascunho global ao abrir — formulário fica em branco até haver código
   _ctAutosaveReady = true;
 }
@@ -54596,9 +55003,18 @@ async function ctBuscarCliente() {
   const cod = document.getElementById('ct_cod').value.trim();
   if (!cod) { showToast('Introduz o código do cliente','error'); return; }
   // Troca de cliente: gravar rascunho anterior e carregar o deste código (se existir)
+  const numAntesBusca = (document.getElementById('ct_num_contrato')?.value || '').trim();
   const restored = ctLoadDraftForCod(cod, { blankIfMissing: true });
+  if (!restored && numAntesBusca) {
+    const numEl = document.getElementById('ct_num_contrato');
+    if (numEl && !String(numEl.value || '').trim()) numEl.value = numAntesBusca.toUpperCase();
+  }
   if (restored) {
     showToast('Rascunho restaurado para o código ' + cod, 'success');
+    const numR = (document.getElementById('ct_num_contrato')?.value || '').trim();
+    if (numR && typeof ctRestaurarContrato === 'function') {
+      await ctRestaurarContrato(cod, numR, { silencioso: true });
+    }
     if (_ctAutosaveReady) ctScheduleAutosave(400);
     return;
   }
@@ -54669,6 +55085,10 @@ async function ctBuscarCliente() {
       const vendEl = document.getElementById('ct_vendedor');
       if (vendEl) vendEl.value = '';
       ctAplicarTestemunhasDelta();
+    }
+    const numDepois = (document.getElementById('ct_num_contrato')?.value || '').trim();
+    if (numDepois && typeof ctRestaurarContrato === 'function') {
+      await ctRestaurarContrato(cod, numDepois);
     }
     if (_ctAutosaveReady) ctScheduleAutosave(400);
   } catch(e) { showToast('Erro: ' + e.message, 'error'); }
@@ -54788,8 +55208,13 @@ async function ctNext() {
   if (ctCurrentStep === 1) {
     const num = (document.getElementById('ct_num_contrato')?.value || '').trim();
     const cod = (document.getElementById('ct_cod')?.value || '').trim();
-    const dup = await erroSeContratoJaCriado(num, { cod });
-    if (dup) { showToast(dup, 'error'); return; }
+    if (typeof ctPrepararContratoAntesDeAvancar === 'function') {
+      await ctPrepararContratoAntesDeAvancar(cod, num);
+    }
+    if (!(typeof ctEstaAReverEsteContrato === 'function' && ctEstaAReverEsteContrato())) {
+      const dup = await erroSeContratoJaCriado(num, { cod });
+      if (dup) { showToast(dup, 'error'); return; }
+    }
   }
   ctGoto(ctCurrentStep + 1);
 }
@@ -55121,6 +55546,10 @@ function ctGetData() {
     data['A2_R' + i + '_VALOR'] = document.getElementById('ct_a2_'+i+'_valor')?.value || '';
     data['A2_R' + i + '_GAMA'] = String(gIdx);
   }
+  if (typeof ctCollectDraft === 'function') {
+    try { data.FORMULARIO = ctCollectDraft(); } catch (_) { data.FORMULARIO = null; }
+  }
+  data.REVISAR = typeof ctEstaAReverEsteContrato === 'function' && ctEstaAReverEsteContrato();
   return data;
 }
 
@@ -55134,7 +55563,12 @@ async function ctGerar() {
   }
   const numGerar = (document.getElementById('ct_num_contrato')?.value || '').trim();
   const codGerar = (document.getElementById('ct_cod')?.value || '').trim();
-  const dupGerar = await erroSeContratoJaCriado(numGerar, { cod: codGerar });
+  if (typeof ctPrepararContratoAntesDeAvancar === 'function') {
+    await ctPrepararContratoAntesDeAvancar(codGerar, numGerar);
+  }
+  const dupGerar = (typeof ctEstaAReverEsteContrato === 'function' && ctEstaAReverEsteContrato())
+    ? null
+    : await erroSeContratoJaCriado(numGerar, { cod: codGerar });
   if (dupGerar) {
     document.getElementById('ct_erros').style.display = 'block';
     document.getElementById('ct_erros').innerHTML = '<strong>' + dupGerar + '</strong>';
@@ -55320,6 +55754,10 @@ async function ctGerar() {
     // limpar o rascunho e de abrir o email de assinatura.
     const gravado = await ctGuardarContratoSuapbase(data);
     if (!gravado || gravado.ok === false) return;
+    try { ctSaveDraftLocal(); } catch (_) {}
+    try {
+      if (typeof ctPushDraftCloud === 'function') await ctPushDraftCloud(data.FORMULARIO || ctCollectDraft());
+    } catch (_) {}
     if (typeof ctClearDraft === 'function') ctClearDraft();
     setTimeout(() => ctAbrirEmail(filename, data, out), 800);
 
@@ -55593,12 +56031,13 @@ function ctJuntarEquipamentos(existentes, novos, dist) {
   return out;
 }
 
-function ctJuntarDistContratos(existentes, numero, equipamentos) {
+function ctJuntarDistContratos(existentes, numero, equipamentos, substituir) {
   const list = (Array.isArray(existentes) ? existentes : []).map(c => ({
     numero: String((c && (c.numero || c.num)) || '').trim(),
     equipamentos: Array.isArray(c && c.equipamentos) ? c.equipamentos.map(e => ({ ...e })) : [],
+    formulario: c && c.formulario ? c.formulario : undefined,
   }));
-  list.push({
+  const item = {
     numero: String(numero || '').trim(),
     equipamentos: (equipamentos || []).filter(e => e && e.tipo).map(e => ({
       tipo: e.tipo,
@@ -55607,7 +56046,19 @@ function ctJuntarDistContratos(existentes, numero, equipamentos) {
       nf: e.nf || '',
       origem: 'contrato',
     })),
-  });
+  };
+  if (substituir) {
+    const idx = list.findIndex(c => {
+      if (typeof numsContratoIguais === 'function') return numsContratoIguais(c.numero, numero);
+      return String(c.numero || '').replace(/\s+/g, '').toUpperCase() === String(numero || '').replace(/\s+/g, '').toUpperCase();
+    });
+    if (idx >= 0) {
+      item.formulario = list[idx].formulario;
+      list[idx] = item;
+      return list;
+    }
+  }
+  list.push(item);
   return list;
 }
 
@@ -55682,7 +56133,8 @@ function ctMontarRegistoDoContrato(data, opts) {
   const num = String((data && data.NUM_CONTRATO) || '').trim();
   if (!cod) return { error: 'Falta o código do cliente.' };
   if (!num) return { error: 'Falta o número do contrato.' };
-  if (ctClienteJaTemEsteNumero(existente, num)) {
+  const rever = !!opts.revisar && ctClienteJaTemEsteNumero(existente, num);
+  if (ctClienteJaTemEsteNumero(existente, num) && !rever) {
     const msg = typeof msgContratoJaCriado === 'function'
       ? msgContratoJaCriado(num, existente)
       : ('Este cliente já tem o contrato ' + num + '.');
@@ -55691,7 +56143,16 @@ function ctMontarRegistoDoContrato(data, opts) {
   const nome = String((data && data.COMOD_EMPRESA) || sap.nome || (existente && existente.nome) || '').trim();
   const vendedor = String((data && data.VENDEDOR) || sap.vendedor || (existente && existente.vendedor) || '').trim();
   const cep = String((existente && existente.cep) || sap.cep || '').trim();
-  const inicio = opts.inicio || ctInicioMesActual();
+  let inicio = opts.inicio || ctInicioMesActual();
+  if (rever && existente) {
+    const linhasInicio = [].concat(existente.contratos || [], existente.dist_contratos || []);
+    const antigaInicio = linhasInicio.find(c => c && (
+      typeof numsContratoIguais === 'function'
+        ? numsContratoIguais(c.num || c.numero, num)
+        : String(c.num || c.numero || '').replace(/\s+/g, '').toUpperCase() === String(num).replace(/\s+/g, '').toUpperCase()
+    ));
+    if (antigaInicio && antigaInicio.inicio) inicio = antigaInicio.inicio;
+  }
   const novosEq = ctEquipamentosDoAnexoI(data);
 
   if (dist) {
@@ -55711,7 +56172,16 @@ function ctMontarRegistoDoContrato(data, opts) {
         prevDist = [{ numero: /^SEM/i.test(numAntigo) ? '' : numAntigo, equipamentos: existente.equipamentos }];
       }
     }
-    const dist_contratos = ctJuntarDistContratos(prevDist, num, novosEq);
+    const dist_contratos = ctJuntarDistContratos(prevDist, num, novosEq, rever);
+    if (data && data.FORMULARIO) {
+      dist_contratos.forEach(c => {
+        if (!c) return;
+        const igual = typeof numsContratoIguais === 'function'
+          ? numsContratoIguais(c.numero, num)
+          : String(c.numero || '').replace(/\s+/g, '').toUpperCase() === String(num).replace(/\s+/g, '').toUpperCase();
+        if (igual) c.formulario = data.FORMULARIO;
+      });
+    }
     const equipamentos = ctEquipamentosPlanosDist(dist_contratos);
     return {
       acao: existente && existente.id ? 'patch' : 'post',
@@ -55731,7 +56201,34 @@ function ctMontarRegistoDoContrato(data, opts) {
   if (typeof colapsarContratosArray === 'function') {
     prevList = colapsarContratosArray(prevList, existente || { cod, contrato: '' }).list;
   }
-  let contratos = prevList.concat([ctLinhaContratoDoGerador(data, inicio)]);
+  const linhaNova = ctLinhaContratoDoGerador(data, inicio);
+  if (data && data.FORMULARIO) linhaNova.formulario = data.FORMULARIO;
+  let contratos;
+  if (rever) {
+    const antiga = prevList.find(c => c && (
+      typeof numsContratoIguais === 'function'
+        ? numsContratoIguais(c.num || c.numero, num)
+        : String(c.num || c.numero || '').replace(/\s+/g, '').toUpperCase() === String(num).replace(/\s+/g, '').toUpperCase()
+    ));
+    if (antiga) {
+      if (antiga.pdv) linhaNova.pdv = antiga.pdv;
+      if (antiga.cods) linhaNova.cods = antiga.cods;
+      if (antiga.principal) linhaNova.principal = antiga.principal;
+    }
+    let replaced = false;
+    contratos = prevList.map(c => {
+      const igual = c && (
+        typeof numsContratoIguais === 'function'
+          ? numsContratoIguais(c.num || c.numero, num)
+          : String(c.num || c.numero || '').replace(/\s+/g, '').toUpperCase() === String(num).replace(/\s+/g, '').toUpperCase()
+      );
+      if (igual) { replaced = true; return linhaNova; }
+      return c;
+    });
+    if (!replaced) contratos.push(linhaNova);
+  } else {
+    contratos = prevList.concat([linhaNova]);
+  }
   if (typeof colapsarContratosArray === 'function') {
     contratos = colapsarContratosArray(contratos, existente || { cod, contrato: '' }).list;
   }
@@ -55780,6 +56277,7 @@ async function ctGuardarContratoSuapbase(data) {
     existente,
     sap: ctSapDoCodigo(cod),
     inicio: ctInicioMesActual(),
+    revisar: !!(data && data.REVISAR),
   });
   if (!montado || montado.error) {
     const msg = (montado && montado.error) || 'Não consegui montar o registo do contrato.';
