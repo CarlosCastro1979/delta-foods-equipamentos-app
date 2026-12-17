@@ -12,7 +12,7 @@ import path from 'path';
 const root = path.dirname(fileURLToPath(import.meta.url));
 const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
 const sw = fs.readFileSync(path.join(root, 'sw.js'), 'utf8');
-const CACHE = 'v2026-12-17-contrato-rascunho';
+const CACHE = 'v2026-12-17-contrato-abre-cliente';
 
 function extractFn(src, name) {
   const start = src.indexOf(`function ${name}(`);
@@ -206,6 +206,8 @@ for (const name of [
   'ctNumsIguaisLocal',
   'ctDraftParcialDoRegisto',
   'ctDetalhesVazios',
+  'ctNumsDoRegistoCliente',
+  'ctEscolherNumeroContrato',
   'ctEmptyGama',
   'ctCollectGamas',
   'ctSyncLegacyGamaFields',
@@ -453,6 +455,17 @@ check('ctOnCodInput com código vazio limpa formulário', () => {
   context.ctOnCodInput();
   assert.equal(els.ct_empresa.value, '');
   assert.equal(els.ct_email.value, '');
+});
+
+check('sem nº no ecrã escolhe o contrato com formulário gravado', () => {
+  const nums = context.ctNumsDoRegistoCliente({
+    contrato: 'B0001/26',
+    contratos: [
+      { num: 'B0001/26', duracao: 12 },
+      { num: 'BC042/26', formulario: { savedAt: 50, fields: { ct_email: 'a@b.c' } } },
+    ],
+  });
+  assert.equal(context.ctEscolherNumeroContrato(nums), 'BC042/26');
 });
 
 check('código + nº distinto não mistura rascunhos do mesmo cliente', () => {

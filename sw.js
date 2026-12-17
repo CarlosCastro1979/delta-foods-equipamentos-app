@@ -1,6 +1,6 @@
-// Service Worker v2026-12-17-contrato-rascunho — rascunho de contrato por código + nº
+// Service Worker v2026-12-17-contrato-abre-cliente — rascunho de contrato por código + nº
 // Mantém-se registado (obrigatório para «Instalar aplicação» / PWA standalone).
-const CACHE = 'v2026-12-17-contrato-rascunho';
+const CACHE = 'v2026-12-17-contrato-abre-cliente';
 
 self.addEventListener('install', e => {
   self.skipWaiting();
