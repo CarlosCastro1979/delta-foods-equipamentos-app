@@ -12,7 +12,7 @@ import path from 'path';
 const root = path.dirname(fileURLToPath(import.meta.url));
 const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
 const sw = fs.readFileSync(path.join(root, 'sw.js'), 'utf8');
-const CACHE = 'v2026-11-16-outlook-anexo-eml';
+const CACHE = 'v2026-12-17-contrato-rascunho';
 
 function extractFn(src, name) {
   const start = src.indexOf(`function ${name}(`);
@@ -198,6 +198,14 @@ context.ctRenderGamas = function (gamas) {
 context.ctRefreshAnexoGamaSelects = function () {};
 
 for (const name of [
+  'ctDraftNumKey',
+  'ctDraftPairStorageKey',
+  'ctSaveDraftPair',
+  'ctLoadDraftPair',
+  'ctUnidadeDoRegistoParaForm',
+  'ctNumsIguaisLocal',
+  'ctDraftParcialDoRegisto',
+  'ctDetalhesVazios',
   'ctEmptyGama',
   'ctCollectGamas',
   'ctSyncLegacyGamaFields',
@@ -288,6 +296,7 @@ check('grava sob chave do código e restaura só com esse código', () => {
   assert.equal(context.ctSaveDraftLocal(), true);
   const keyA = context.CT_DRAFT_LS + '_12345';
   assert.ok(store[keyA], 'rascunho na chave por código');
+  assert.ok(store[context.CT_DRAFT_LS + '_12345__B0099_26'], 'rascunho também na chave código + nº');
   assert.equal(store[context.CT_DRAFT_LS], undefined, 'sem chave global');
   const saved = JSON.parse(store[keyA]);
   assert.ok(Array.isArray(saved.gamas));
@@ -385,6 +394,55 @@ check('ctClearDraft remove só o rascunho do código (após gerar)', () => {
   assert.ok(context.ctLoadDraftLocal('99999'));
 });
 
+check('registo sem formulário devolve o que estava gravado e marca o resto em falta', () => {
+  const out = context.ctDraftParcialDoRegisto({
+    cod: '458532',
+    nome: 'CAFÉ EXEMPLO',
+    vendedor: 'FILIPE NEVES',
+    cnpj: '00.000.000/0001-00',
+    contrato: 'BC042/26',
+    contratos: [{
+      num: 'BC042/26',
+      inicio: '2026-12',
+      consumo: 40,
+      duracao: 24,
+      unidade: 'Capsulas',
+      lote: 'Delta Q',
+      prazo: 30,
+    }],
+    equipamentos: [{ tipo: 'MAQ. MAYOR DIG. 1GR. PRETA', tag: 'SN1', nf: '123' }],
+  }, 'BC042/26');
+  assert.equal(out.completo, false);
+  assert.equal(out.draft.fields.ct_empresa, 'CAFÉ EXEMPLO');
+  assert.equal(out.draft.fields.ct_dur_num, '24');
+  assert.equal(out.draft.fields.ct_dias_num, '30');
+  assert.equal(out.draft.fields.ct_rep_nome, '');
+  assert.equal(out.draft.fields.ct_email, '');
+  assert.equal(out.draft.gamas[0].lote, 'Delta Q');
+  assert.equal(out.draft.gamas[0].qtd, '40');
+  assert.equal(out.draft.gamas[0].unidade, 'Caps');
+  assert.equal(out.draft.a1[0].equipDesc, 'MAQ. MAYOR DIG. 1GR. PRETA');
+  assert.equal(out.draft.a1[0].serie, 'SN1');
+});
+
+check('formulário gravado no contrato volta completo', () => {
+  const out = context.ctDraftParcialDoRegisto({
+    cod: '458532',
+    nome: 'CAFÉ EXEMPLO',
+    contrato: 'BC042/26',
+    contratos: [{
+      num: 'BC042/26',
+      formulario: {
+        fields: { ct_cod: '458532', ct_num_contrato: 'BC042/26', ct_empresa: 'CAFÉ EXEMPLO', ct_email: 'a@b.c', ct_rep_nome: 'Ana' },
+        gamas: [{ lote: 'Delta Q', unidade: 'Caps', qtd: '40' }],
+      },
+    }],
+  }, 'BC042/26');
+  assert.equal(out.completo, true);
+  assert.equal(out.draft.fields.ct_email, 'a@b.c');
+  assert.equal(out.draft.fields.ct_rep_nome, 'Ana');
+});
+
 check('ctOnCodInput com código vazio limpa formulário', () => {
   resetDom();
   els.ct_cod.value = '99999';
@@ -395,6 +453,28 @@ check('ctOnCodInput com código vazio limpa formulário', () => {
   context.ctOnCodInput();
   assert.equal(els.ct_empresa.value, '');
   assert.equal(els.ct_email.value, '');
+});
+
+check('código + nº distinto não mistura rascunhos do mesmo cliente', () => {
+  resetDom();
+  Object.keys(store).forEach(k => delete store[k]);
+  context._ctLegacyDraftMigrated = true;
+  els.ct_cod.value = '458532';
+  els.ct_num_contrato.value = 'BC042/26';
+  els.ct_empresa.value = 'Café BC';
+  els.ct_email.value = 'bc@cliente.com';
+  context._ctDraftActiveCod = '458532';
+  assert.equal(context.ctSaveDraftLocal(), true);
+  els.ct_num_contrato.value = 'BC099/26';
+  els.ct_empresa.value = 'Café Outro';
+  els.ct_email.value = 'outro@cliente.com';
+  assert.equal(context.ctSaveDraftLocal(), true);
+  const a = context.ctLoadDraftPair('458532', 'bc042 / 26');
+  const b = context.ctLoadDraftPair('458532', 'BC099/26');
+  assert.equal(a.fields.ct_empresa, 'Café BC');
+  assert.equal(a.fields.ct_email, 'bc@cliente.com');
+  assert.equal(b.fields.ct_empresa, 'Café Outro');
+  assert.equal(b.fields.ct_num_contrato, 'BC099/26');
 });
 
 if (!process.exitCode) console.log('\nTodos os testes de autosave de contratos passaram.');

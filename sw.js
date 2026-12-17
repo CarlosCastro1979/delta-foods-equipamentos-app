@@ -1,6 +1,6 @@
-// Service Worker v2026-12-16-pin-qualquer-pc — email + PIN em qualquer PC
+// Service Worker v2026-12-17-contrato-rascunho — rascunho de contrato por código + nº
 // Mantém-se registado (obrigatório para «Instalar aplicação» / PWA standalone).
-const CACHE = 'v2026-12-16-pin-qualquer-pc';
+const CACHE = 'v2026-12-17-contrato-rascunho';
 
 self.addEventListener('install', e => {
   self.skipWaiting();

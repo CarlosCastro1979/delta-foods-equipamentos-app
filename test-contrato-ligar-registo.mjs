@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
-const CACHE = 'v2026-12-15-nfe-pdf-abre';
+const CACHE = 'v2026-12-17-contrato-rascunho';
 const html = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
 const sw = fs.readFileSync(path.join(root, 'sw.js'), 'utf8');
 
@@ -135,6 +135,25 @@ const dup = plain(ctx.ctMontarRegistoDoContrato(base, {
 }));
 assert.ok(dup.error, 'não duplica o mesmo número');
 assert.equal(dup.body, undefined);
+
+const rever = plain(ctx.ctMontarRegistoDoContrato({
+  ...base,
+  FORMULARIO: { fields: { ct_email: 'ana@cliente.com', ct_rep_nome: 'Ana' }, gamas: [] },
+}, {
+  dist: false,
+  revisar: true,
+  existente: {
+    ...existente,
+    contrato: 'B0100/26',
+    contratos: [{ num: 'B0100/26', consumo: 1, duracao: 12, inicio: '2025-01', pdv: 'unico' }],
+  },
+  inicio: '2026-11',
+}));
+assert.equal(rever.error, undefined);
+assert.deepEqual(rever.body.contratos.map(c => c.num), ['B0100/26']);
+assert.equal(rever.body.contratos[0].inicio, '2025-01');
+assert.equal(rever.body.contratos[0].duracao, 24);
+assert.equal(rever.body.contratos[0].formulario.fields.ct_email, 'ana@cliente.com');
 
 const distNovo = plain(ctx.ctMontarRegistoDoContrato(base, { dist: true, inicio: '2026-11', sap: { cep: '88301-320' } }));
 assert.equal(distNovo.acao, 'post');
