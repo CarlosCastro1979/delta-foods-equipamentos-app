@@ -6,6 +6,7 @@
  * - Trimestre: se meta trim ≥ 100% → prémio trim + recuperação (tecto 3×mensal − já pago)
  * - Semestre (Jun/Dez): se meta sem ≥ 100% → recuperação 6×mensal − mensais − rec. trim já paga
  * - Anual (Dez): se meta ano ≥ 100% → recuperação 12×mensal − mensais − rec. trim/sem já pagas
+ * - Acumulado do ano: soma do Total a pagar de Janeiro até ao mês escolhido
  * Sem DOM na parte de cálculo (browser + Node).
  */
 (function (root, factory) {
@@ -55,10 +56,11 @@
   var _peAno = null;
   var _peGen = 0;
   var _peFiltroId = '';
-  var _peVista = 'mensal'; // mensal | scorecard
+  var _peVista = 'mensal'; // mensal | acumulado | scorecard
   var _peSeries = null;
   var _peModelo = null;
   var _peScore = null;
+  var _peAcum = null;
 
   function premiosTectoTrim(mensal) {
     return (Number(mensal) || 0) * 3;
@@ -603,6 +605,104 @@
     return { ateMesIdx: ate, linhas: out };
   }
 
+  /** Total a pagar de um mês: no fecho trim entra prémio trim. + recuperações. */
+  function premiosTotalAPagarLinha(row) {
+    if (!row) return 0;
+    if (row.ehFechoTrim && row.totalFecho != null && Number.isFinite(+row.totalFecho)) return +row.totalFecho;
+    var t = Number(row.totalMes);
+    return Number.isFinite(t) ? t : 0;
+  }
+
+  function peAcumSomar(linhas) {
+    var lista = Array.isArray(linhas) ? linhas : [];
+    var meses = [];
+    for (var m = 0; m < 12; m++) meses.push({ pagar: 0, tem: false });
+    var t = {
+      premio: 0,
+      comissao: 0,
+      premioTrim: 0,
+      recuperacaoTrim: 0,
+      recuperacaoSem: 0,
+      recuperacaoAnual: 0,
+      recuperacao: 0,
+      total: 0,
+      meses: meses,
+    };
+    for (var i = 0; i < lista.length; i++) {
+      var r = lista[i];
+      t.premio += Number(r.premio) || 0;
+      t.comissao += Number(r.comissao) || 0;
+      t.premioTrim += Number(r.premioTrim) || 0;
+      t.recuperacaoTrim += Number(r.recuperacaoTrim) || 0;
+      t.recuperacaoSem += Number(r.recuperacaoSem) || 0;
+      t.recuperacaoAnual += Number(r.recuperacaoAnual) || 0;
+      t.recuperacao += Number(r.recuperacao) || 0;
+      t.total += Number(r.total) || 0;
+      var ms = r.meses || [];
+      for (var k = 0; k < 12; k++) {
+        var cel = ms[k] || {};
+        if (cel.tem) {
+          t.meses[k].tem = true;
+          t.meses[k].pagar += Number(cel.pagar) || 0;
+        }
+      }
+    }
+    return t;
+  }
+
+  /**
+   * Acumulado do ano até ateMesIdx (0–11), inclusive.
+   * Total = soma do Total a pagar de cada mês (prémio + comissão + prémio trim. + recuperações).
+   * Meses depois de ateMesIdx ficam de fora (futuro).
+   */
+  function premiosCalcularAcumulado(pessoasCfg, seriesPorId, ateMesIdx) {
+    var lista = Array.isArray(pessoasCfg) ? pessoasCfg : PREMIOS_EQUIPA_PESSOAS;
+    var ate = ateMesIdx == null ? 11 : (ateMesIdx | 0);
+    if (ate < 0) ate = 0;
+    if (ate > 11) ate = 11;
+    var linhas = [];
+    for (var i = 0; i < lista.length; i++) {
+      var cfg = lista[i];
+      var serie = (seriesPorId && seriesPorId[cfg.id]) || [];
+      var acc = {
+        id: cfg.id,
+        nome: cfg.nome,
+        comissaoCfg: !!cfg.comissao,
+        premio: 0,
+        comissao: 0,
+        premioTrim: 0,
+        recuperacaoTrim: 0,
+        recuperacaoSem: 0,
+        recuperacaoAnual: 0,
+        recuperacao: 0,
+        total: 0,
+        meses: [],
+      };
+      for (var m = 0; m < 12; m++) {
+        if (m > ate) {
+          acc.meses.push({ pagar: 0, tem: false, futuro: true });
+          continue;
+        }
+        var row = premiosCalcularPessoaMes(cfg, serie, m);
+        var pagar = premiosTotalAPagarLinha(row);
+        var tem = !!(row.temVendas || (row.obj != null && Number.isFinite(+row.obj)) || pagar > 0);
+        acc.meses.push({ pagar: pagar, tem: tem, futuro: false });
+        acc.premio += Number(row.premio) || 0;
+        acc.comissao += Number(row.comissao) || 0;
+        if (row.ehFechoTrim) {
+          acc.premioTrim += Number(row.premioTrim) || 0;
+          acc.recuperacaoTrim += Number(row.recuperacaoTrim) || 0;
+          acc.recuperacaoSem += Number(row.recuperacaoSem) || 0;
+          acc.recuperacaoAnual += Number(row.recuperacaoAnual) || 0;
+        }
+        acc.total += pagar;
+      }
+      acc.recuperacao = acc.recuperacaoTrim + acc.recuperacaoSem + acc.recuperacaoAnual;
+      linhas.push(acc);
+    }
+    return { ateMesIdx: ate, linhas: linhas, totais: peAcumSomar(linhas) };
+  }
+
   // ── UI ────────────────────────────────────────────────────────
 
   function peEsc(s) {
@@ -660,39 +760,66 @@
     anoEl.value = String(_peAno);
   }
 
-  function peResumoHtml(modelo) {
+  function peFiltroLabel(id) {
+    if (id === 'atingiu') return 'Atingiram meta';
+    if (id === 'premio') return 'Prémios';
+    if (id === 'comissao') return 'Comissões';
+    if (id === 'trim') return 'Prémio trim.';
+    if (id === 'rec') return 'Recuperação';
+    if (id === 'rec-trim') return 'Rec. trim.';
+    if (id === 'rec-sem') return 'Rec. semestral';
+    if (id === 'rec-anual') return 'Rec. anual';
+    return id || '';
+  }
+
+  function peSumCell(id, label, texto, numero, modo) {
+    var filtrar = modo === 'filtro' && numero != null && Number(numero) !== 0;
+    var nav = modo === 'nav';
+    var ok = filtrar || nav;
+    var estilo = ok ? ' style="cursor:pointer;"' : '';
+    var onclick = '';
+    if (nav) onclick = ' onclick="showPremiosEquipaSub(\'acumulado\')"';
+    else if (filtrar) onclick = ' onclick="premiosEquipaFiltrarResumo(\'' + peEsc(id) + '\')"';
+    var valorStyle = ok
+      ? 'font-size:16px;font-weight:600;text-decoration:underline;'
+      : 'font-size:16px;font-weight:600;';
+    var title = nav ? ' title="Abrir o acumulado do ano"' : '';
+    return '<div class="pe-sum-cell"' + estilo + onclick + title + '>'
+      + '<div style="font-size:11px;color:var(--muted,#6b7280);">' + peEsc(label) + '</div>'
+      + '<div style="' + valorStyle + '">' + texto + '</div></div>';
+  }
+
+  function peBannerFiltro(filtro) {
+    if (!filtro) return '';
+    return '<div class="vq-banner" style="margin-bottom:10px;"><span>Filtro resumo: <strong>'
+      + peEsc(peFiltroLabel(filtro)) + '</strong></span>'
+      + '<button type="button" class="btn btn-secondary btn-sm" onclick="premiosEquipaFiltrarResumo(\'\')">Limpar</button></div>';
+  }
+
+  function peResumoHtml(modelo, acum) {
     var t = modelo.totais;
     var filtro = _peFiltroId;
-    function cell(id, label, valor, clicavel) {
-      var ok = clicavel && valor != null && valor !== 0;
-      var cls = ok ? ' style="cursor:pointer;text-decoration:underline;"' : '';
-      var onclick = ok ? ' onclick="premiosEquipaFiltrarResumo(\'' + peEsc(id) + '\')"' : '';
-      return '<div class="pe-sum-cell"' + cls + onclick + '>'
-        + '<div style="font-size:11px;color:var(--muted);">' + peEsc(label) + '</div>'
-        + '<div style="font-size:16px;font-weight:600;">' + valor + '</div></div>';
-    }
     var atingTxt = t.nAtingiu + ' / ' + t.n;
     var html = '<div style="display:flex;flex-wrap:wrap;gap:16px;margin-bottom:14px;">'
-      + cell('atingiu', 'Atingiram meta', atingTxt, true)
-      + cell('premio', 'Prémios mês', peRs(t.premio), true)
-      + cell('comissao', 'Comissões 2,3%', peRs(t.comissao), true)
-      + cell('total', 'Total a pagar', peRs(t.totalMes), false);
+      + peSumCell('atingiu', 'Atingiram meta', atingTxt, t.nAtingiu, 'filtro')
+      + peSumCell('premio', 'Prémios mês', peRs(t.premio), t.premio, 'filtro')
+      + peSumCell('comissao', 'Comissões 2,3%', peRs(t.comissao), t.comissao, 'filtro')
+      + peSumCell('total', 'Total a pagar', peRs(t.totalMes), t.totalMes, 'texto');
+    if (acum && acum.totais) {
+      html += peSumCell('acumulado', 'Acumulado no ano', peRs(acum.totais.total), acum.totais.total, 'nav');
+    }
     if (modelo.linhas[0] && modelo.linhas[0].ehFechoTrim) {
-      html += cell('trim', 'Prémio trim.', peRs(t.premioTrim), true)
-        + cell('rec', 'Recuperação', peRs(t.recuperacao), true);
+      html += peSumCell('trim', 'Prémio trim.', peRs(t.premioTrim), t.premioTrim, 'filtro')
+        + peSumCell('rec', 'Recuperação', peRs(t.recuperacao), t.recuperacao, 'filtro');
       if (modelo.linhas[0].ehFechoSem) {
-        html += cell('rec-sem', 'Rec. semestral', peRs(t.recuperacaoSem), true);
+        html += peSumCell('rec-sem', 'Rec. semestral', peRs(t.recuperacaoSem), t.recuperacaoSem, 'filtro');
       }
       if (modelo.linhas[0].ehFechoAnual) {
-        html += cell('rec-anual', 'Rec. anual', peRs(t.recuperacaoAnual), true);
+        html += peSumCell('rec-anual', 'Rec. anual', peRs(t.recuperacaoAnual), t.recuperacaoAnual, 'filtro');
       }
     }
     html += '</div>';
-    if (filtro) {
-      html += '<div class="vq-banner" style="margin-bottom:10px;"><span>Filtro resumo: <strong>'
-        + peEsc(filtro) + '</strong></span>'
-        + '<button type="button" class="btn btn-secondary btn-sm" onclick="premiosEquipaFiltrarResumo(\'\')">Limpar</button></div>';
-    }
+    html += peBannerFiltro(filtro);
     return html;
   }
 
@@ -829,6 +956,196 @@
       + '<div style="overflow:auto;">' + peScorecardTabelaHtml(score, { email: false }) + '</div>';
   }
 
+  function peAcumPassa(row, filtro) {
+    var f = filtro || '';
+    if (!f) return true;
+    if (f === 'premio') return (Number(row.premio) || 0) > 0;
+    if (f === 'comissao') return (Number(row.comissao) || 0) > 0;
+    if (f === 'trim') return (Number(row.premioTrim) || 0) > 0;
+    if (f === 'rec-trim') return (Number(row.recuperacaoTrim) || 0) > 0;
+    if (f === 'rec') return (Number(row.recuperacao) || 0) > 0;
+    if (f === 'rec-sem') return (Number(row.recuperacaoSem) || 0) > 0;
+    if (f === 'rec-anual') return (Number(row.recuperacaoAnual) || 0) > 0;
+    return true;
+  }
+
+  function peAcumVisiveis(acum, filtro) {
+    var linhas = (acum && acum.linhas) || [];
+    var out = [];
+    for (var i = 0; i < linhas.length; i++) {
+      if (peAcumPassa(linhas[i], filtro)) out.push(linhas[i]);
+    }
+    return out;
+  }
+
+  function peNomeHtml(r, email) {
+    var nome = peEsc(r.nome) + (r.id === 'filipe' ? (email ? ' (ele+equipa)' : ' <span style="font-size:11px;color:var(--muted,#6b7280);">ele+equipa</span>') : '');
+    if (!email && r.comissaoCfg) {
+      nome += ' <span style="font-size:11px;color:var(--muted,#6b7280);">(+2,3%)</span>';
+    }
+    return nome;
+  }
+
+  function peEstilosTabela(email) {
+    if (email) {
+      var td = 'border:1px solid #d1d5db;padding:6px 8px;font-family:Calibri,Arial,sans-serif;font-size:12px;';
+      return {
+        td: td,
+        th: td + 'background:#c8102e;color:#ffffff;font-weight:700;',
+        table: 'border-collapse:collapse;border:1px solid #c8102e;margin:0 0 16px;',
+        tr: '',
+        totalBg: 'font-weight:700;background:#f3f4f6;',
+        sticky: '',
+        corPos: '',
+      };
+    }
+    return {
+      td: 'padding:8px 8px;white-space:nowrap;',
+      th: 'background:var(--bg-secondary,#f3f4f6);padding:8px 8px;white-space:nowrap;',
+      table: 'width:100%;border-collapse:collapse;font-size:13px;',
+      tr: 'border-bottom:1px solid var(--border,#e5e7eb);',
+      totalBg: 'font-weight:700;background:var(--bg-secondary,#f3f4f6);',
+      sticky: 'position:sticky;left:0;background:var(--bg,#fff);z-index:1;',
+      corPos: 'color:#166534;',
+    };
+  }
+
+  function peDinheiroCelula(n, st, extra) {
+    var v = Number(n) || 0;
+    var cor = v > 0 ? (st.corPos || '') : '';
+    return '<td style="' + st.td + 'text-align:right;' + cor + (extra || '') + '">' + peRs(v) + '</td>';
+  }
+
+  function peAcumResumoHtml(acum, filtro) {
+    var t = (acum && acum.totais) || {};
+    var html = '<div style="display:flex;flex-wrap:wrap;gap:16px;margin-bottom:14px;">'
+      + peSumCell('premio', 'Prémios mensais', peRs(t.premio), t.premio, 'filtro')
+      + peSumCell('comissao', 'Comissões 2,3%', peRs(t.comissao), t.comissao, 'filtro')
+      + peSumCell('trim', 'Prémios trim.', peRs(t.premioTrim), t.premioTrim, 'filtro')
+      + peSumCell('rec-trim', 'Rec. trim.', peRs(t.recuperacaoTrim), t.recuperacaoTrim, 'filtro')
+      + peSumCell('rec-sem', 'Rec. semestral', peRs(t.recuperacaoSem), t.recuperacaoSem, 'filtro')
+      + peSumCell('rec-anual', 'Rec. anual', peRs(t.recuperacaoAnual), t.recuperacaoAnual, 'filtro')
+      + peSumCell('total', 'Total acumulado', peRs(t.total), t.total, 'texto')
+      + '</div>';
+    html += peBannerFiltro(filtro);
+    return html;
+  }
+
+  function peAcumTabelaRubricas(acum, opts) {
+    var o = opts || {};
+    var email = !!o.email;
+    var st = peEstilosTabela(email);
+    var vis = email ? ((acum && acum.linhas) || []) : peAcumVisiveis(acum, o.filtro);
+    var tot = email ? ((acum && acum.totais) || peAcumSomar(vis)) : peAcumSomar(vis);
+    var cols = ['Vendedor', 'Prémios mensais', 'Comissões', 'Prémio trim.', 'Rec. trim.', 'Rec. sem.', 'Rec. anual', 'Total acumulado'];
+    var head = '<tr' + (email ? '' : ' style="background:var(--bg-secondary,#f3f4f6);"') + '>';
+    for (var c = 0; c < cols.length; c++) {
+      var align = c === 0 ? 'left' : 'right';
+      var sticky = !email && c === 0 ? st.sticky + 'background:var(--bg-secondary,#f3f4f6);' : '';
+      head += '<th style="' + st.th + 'text-align:' + align + ';' + sticky + '">' + peEsc(cols[c]) + '</th>';
+    }
+    head += '</tr>';
+    var body = '';
+    if (!vis.length) {
+      body = '<tr><td colspan="' + cols.length + '" style="' + st.td + 'text-align:center;color:var(--muted,#6b7280);">Nenhuma linha neste filtro.</td></tr>';
+    } else {
+      for (var i = 0; i < vis.length; i++) {
+        var r = vis[i];
+        body += '<tr' + (st.tr ? ' style="' + st.tr + '"' : '') + '>'
+          + '<td style="' + st.td + 'text-align:left;' + (email ? '' : st.sticky) + '">' + peNomeHtml(r, email) + '</td>'
+          + peDinheiroCelula(r.premio, st)
+          + (r.comissaoCfg
+            ? peDinheiroCelula(r.comissao, st)
+            : '<td style="' + st.td + 'text-align:right;color:var(--muted,#6b7280);">—</td>')
+          + peDinheiroCelula(r.premioTrim, st)
+          + peDinheiroCelula(r.recuperacaoTrim, st)
+          + peDinheiroCelula(r.recuperacaoSem, st)
+          + peDinheiroCelula(r.recuperacaoAnual, st)
+          + peDinheiroCelula(r.total, st, 'font-weight:700;')
+          + '</tr>';
+      }
+      body += '<tr style="' + st.totalBg + '">'
+        + '<td style="' + st.td + 'text-align:left;' + (email ? '' : st.sticky + 'background:var(--bg-secondary,#f3f4f6);') + '">Total</td>'
+        + peDinheiroCelula(tot.premio, st)
+        + peDinheiroCelula(tot.comissao, st)
+        + peDinheiroCelula(tot.premioTrim, st)
+        + peDinheiroCelula(tot.recuperacaoTrim, st)
+        + peDinheiroCelula(tot.recuperacaoSem, st)
+        + peDinheiroCelula(tot.recuperacaoAnual, st)
+        + peDinheiroCelula(tot.total, st, 'font-weight:700;')
+        + '</tr>';
+    }
+    return '<table cellpadding="0" cellspacing="0" style="' + st.table + '"><thead>' + head + '</thead><tbody>' + body + '</tbody></table>';
+  }
+
+  function peMesCelulaTxt(cel) {
+    if (!cel || cel.futuro || !cel.tem) return null;
+    return Number(cel.pagar) || 0;
+  }
+
+  function peAcumTabelaMeses(acum, opts) {
+    var o = opts || {};
+    var email = !!o.email;
+    var st = peEstilosTabela(email);
+    var vis = email ? ((acum && acum.linhas) || []) : peAcumVisiveis(acum, o.filtro);
+    var tot = email ? ((acum && acum.totais) || peAcumSomar(vis)) : peAcumSomar(vis);
+    var nCols = 14;
+    var head = '<tr' + (email ? '' : ' style="background:var(--bg-secondary,#f3f4f6);"') + '>'
+      + '<th style="' + st.th + 'text-align:left;' + (email ? '' : st.sticky + 'background:var(--bg-secondary,#f3f4f6);') + '">Vendedor</th>';
+    for (var m = 0; m < 12; m++) {
+      head += '<th style="' + st.th + 'text-align:right;">' + peEsc(PREMIOS_MESES[m].slice(0, 3)) + '</th>';
+    }
+    head += '<th style="' + st.th + 'text-align:right;font-weight:700;">Acumulado</th></tr>';
+    var body = '';
+    if (!vis.length) {
+      body = '<tr><td colspan="' + nCols + '" style="' + st.td + 'text-align:center;color:var(--muted,#6b7280);">Nenhuma linha neste filtro.</td></tr>';
+    } else {
+      for (var i = 0; i < vis.length; i++) {
+        var r = vis[i];
+        body += '<tr' + (st.tr ? ' style="' + st.tr + '"' : '') + '>'
+          + '<td style="' + st.td + 'text-align:left;font-weight:600;' + (email ? '' : st.sticky) + '">' + peNomeHtml(r, email) + '</td>';
+        for (var j = 0; j < 12; j++) {
+          var val = peMesCelulaTxt(r.meses[j]);
+          if (val == null) {
+            body += '<td style="' + st.td + 'text-align:right;color:var(--muted,#6b7280);">—</td>';
+          } else {
+            body += peDinheiroCelula(val, st);
+          }
+        }
+        body += peDinheiroCelula(r.total, st, 'font-weight:700;') + '</tr>';
+      }
+      body += '<tr style="' + st.totalBg + '">'
+        + '<td style="' + st.td + 'text-align:left;' + (email ? '' : st.sticky + 'background:var(--bg-secondary,#f3f4f6);') + '">Total</td>';
+      for (var k = 0; k < 12; k++) {
+        var tm = tot.meses[k];
+        if (!tm || !tm.tem) body += '<td style="' + st.td + 'text-align:right;color:var(--muted,#6b7280);">—</td>';
+        else body += peDinheiroCelula(tm.pagar, st);
+      }
+      body += peDinheiroCelula(tot.total, st, 'font-weight:700;') + '</tr>';
+    }
+    return '<table cellpadding="0" cellspacing="0" style="' + st.table + '"><thead>' + head + '</thead><tbody>' + body + '</tbody></table>';
+  }
+
+  function peAcumuladoHtml(acum, ano, filtro) {
+    var f = filtro != null ? String(filtro) : _peFiltroId;
+    var base = acum || { ateMesIdx: 11, linhas: [], totais: {} };
+    var ate = base.ateMesIdx | 0;
+    var mesAte = PREMIOS_MESES[ate] || '';
+    var extra = ate < 11
+      ? ' Meses depois de ' + mesAte + ' não entram neste acumulado.'
+      : '';
+    var lead = '<p style="font-size:12px;color:var(--muted,#6b7280);margin:0 0 12px;line-height:1.45;">'
+      + 'Janeiro a <strong>' + peEsc(mesAte) + '</strong> de ' + peEsc(ano)
+      + '. Cada mês é o Total a pagar desse apuramento (prémio + comissão + prémio trim. + recuperações).'
+      + peEsc(extra) + '</p>';
+    return lead
+      + peAcumResumoHtml(base, f)
+      + '<h3 style="font-size:14px;font-weight:600;margin:4px 0 8px;">Acumulado por rubrica</h3>'
+      + '<div style="overflow:auto;">' + peAcumTabelaRubricas(base, { email: false, filtro: f }) + '</div>'
+      + '<h3 style="font-size:14px;font-weight:600;margin:18px 0 8px;">Total a pagar, mês a mês</h3>'
+      + '<div style="overflow:auto;">' + peAcumTabelaMeses(base, { email: false, filtro: f }) + '</div>';
+  }
+
   function peSaudacao(agora) {
     var d = agora || new Date();
     return d.getHours() < 12 ? 'Bom dia' : 'Boa tarde';
@@ -952,6 +1269,91 @@
     };
   }
 
+  function peMontarEmailAcumulado(opts) {
+    var o = opts || {};
+    var acum = o.acum || { linhas: [], totais: peAcumSomar([]), ateMesIdx: 11 };
+    var ate = acum.ateMesIdx | 0;
+    var ano = o.ano | 0;
+    var mesNome = PREMIOS_MESES[ate] || '';
+    var saudacao = peSaudacao(o.agora);
+    var remetente = String(o.remetente || '').trim();
+    var frase = 'Segue abaixo o acumulado dos prémios de Janeiro a ' + mesNome + ' de ' + ano
+      + ' para a devida contabilização e pagamento.';
+    var rubricas = peAcumTabelaRubricas(acum, { email: true });
+    var mesesTbl = peAcumTabelaMeses(acum, { email: true });
+    var html = '<!DOCTYPE html><html><head><meta charset="UTF-8"></head>'
+      + '<body style="font-family:Calibri,Arial,sans-serif;font-size:14px;color:#111827;line-height:1.45;">'
+      + '<div>' + peEsc(saudacao) + ',</div>'
+      + '<div style="margin-top:12px;padding-left:48px;">' + peEsc(frase) + '</div>'
+      + '<div style="height:22px;line-height:22px;font-size:12px;">&nbsp;</div>'
+      + rubricas
+      + '<div style="height:16px;line-height:16px;">&nbsp;</div>'
+      + mesesTbl
+      + '<div style="margin-top:16px;">Obrigado,'
+      + (remetente ? '<br>' + peEsc(remetente) : '')
+      + '</div></body></html>';
+    var texto = [saudacao + ',', '', '\t' + frase, '', 'Obrigado,', remetente].filter(Boolean).join('\n');
+    var linhas = acum.linhas || [];
+    var tot = acum.totais || peAcumSomar(linhas);
+    var colsR = ['Vendedor', 'Prémios mensais', 'Comissões', 'Prémio trim.', 'Rec. trim.', 'Rec. sem.', 'Rec. anual', 'Total acumulado'];
+    var rowsR = [colsR];
+    function nomeXl(r) {
+      return r.nome + (r.id === 'filipe' ? ' (ele+equipa)' : '');
+    }
+    for (var i = 0; i < linhas.length; i++) {
+      var r = linhas[i];
+      rowsR.push([
+        nomeXl(r),
+        r.premio,
+        r.comissaoCfg ? r.comissao : '',
+        r.premioTrim,
+        r.recuperacaoTrim,
+        r.recuperacaoSem,
+        r.recuperacaoAnual,
+        r.total,
+      ]);
+    }
+    rowsR.push(['Total', tot.premio, tot.comissao, tot.premioTrim, tot.recuperacaoTrim, tot.recuperacaoSem, tot.recuperacaoAnual, tot.total]);
+    var colsM = ['Vendedor'].concat(PREMIOS_MESES.map(function (n) { return n.slice(0, 3); })).concat(['Acumulado']);
+    var rowsM = [colsM];
+    for (var j = 0; j < linhas.length; j++) {
+      var row = linhas[j];
+      var line = [nomeXl(row)];
+      for (var m = 0; m < 12; m++) {
+        var cel = row.meses[m] || {};
+        line.push(cel.tem && !cel.futuro ? (Number(cel.pagar) || 0) : '');
+      }
+      line.push(row.total);
+      rowsM.push(line);
+    }
+    var totM = ['Total'];
+    for (var k = 0; k < 12; k++) {
+      var tm = tot.meses[k];
+      totM.push(tm && tm.tem ? tm.pagar : '');
+    }
+    totM.push(tot.total);
+    rowsM.push(totM);
+    function tiposDe(cols) {
+      return cols.map(function (_, idx) { return idx === 0 ? 'text' : 'rs'; });
+    }
+    function larguras(cols) {
+      return cols.map(function (_, idx) { return { wch: idx === 0 ? 28 : 14 }; });
+    }
+    var mm = String(ate + 1).padStart(2, '0');
+    return {
+      to: PREMIOS_EMAIL_TO,
+      cc: PREMIOS_EMAIL_CC,
+      subject: 'Prémios Equipa de Vendas — Acumulado até ' + mesNome + ' ' + ano,
+      html: html,
+      texto: texto,
+      filename: 'Premios_Equipa_Acumulado_' + ano + '-' + mm + '.xlsx',
+      folhas: [
+        { name: 'Acumulado', tipos: tiposDe(colsR), cols: larguras(colsR), rows: rowsR },
+        { name: 'Mes a mes', tipos: tiposDe(colsM), cols: larguras(colsM), rows: rowsM },
+      ],
+    };
+  }
+
   function peBlobXlsx(folhas) {
     var XLSX = (typeof window !== 'undefined' && window.XLSX) ? window.XLSX : null;
     if (!XLSX || !XLSX.utils) throw new Error('Excel indisponível');
@@ -1012,7 +1414,15 @@
       var remetente = typeof getUtilizadorAtual === 'function' ? String(getUtilizadorAtual() || '').trim() : '';
       var email;
       var folhas;
-      if (_peVista === 'scorecard' && _peScore) {
+      if (_peVista === 'acumulado' && _peAcum) {
+        email = peMontarEmailAcumulado({
+          acum: _peAcum,
+          ano: _peAno,
+          remetente: remetente,
+          agora: new Date(),
+        });
+        folhas = email.folhas.slice();
+      } else if (_peVista === 'scorecard' && _peScore) {
         // Scorecard: só a tabela (sem saudação / fecho).
         email = {
           to: '',
@@ -1072,16 +1482,22 @@
   }
 
   function showPremiosEquipaSub(sub) {
-    _peVista = sub === 'scorecard' ? 'scorecard' : 'mensal';
+    _peVista = sub === 'scorecard' ? 'scorecard' : (sub === 'acumulado' ? 'acumulado' : 'mensal');
+    _peFiltroId = '';
     var mesWrap = document.getElementById('pe-mes-wrap');
     if (mesWrap) mesWrap.style.display = '';
     document.getElementById('pe-sub-mensal')?.classList.toggle('active', _peVista === 'mensal');
+    document.getElementById('pe-sub-acum')?.classList.toggle('active', _peVista === 'acumulado');
     document.getElementById('pe-sub-score')?.classList.toggle('active', _peVista === 'scorecard');
     var lead = document.getElementById('pe-lead');
     if (lead) {
-      lead.textContent = _peVista === 'scorecard'
-        ? '% de prémios ganhos face ao tecto possível (mensal + trim.). Comissões 2,3% não entram. Útil para ranking nas áreas comerciais.'
-        : 'Apuramento automático (vendas ÷ objectivo). Meta ≥ 100%. Hélcio e Daniela: 2,3% acima de R$ 55.000. Recuperação: trim (3 meses), semestre (6) e anual (12).';
+      if (_peVista === 'scorecard') {
+        lead.textContent = '% de prémios ganhos face ao tecto possível (mensal + trim.). Comissões 2,3% não entram. Útil para ranking nas áreas comerciais.';
+      } else if (_peVista === 'acumulado') {
+        lead.textContent = 'Soma do Total a pagar, de Janeiro até ao mês escolhido: prémio mensal, comissão 2,3%, prémio trim. e recuperações. O que já foi recuperado não volta a ser pago.';
+      } else {
+        lead.textContent = 'Apuramento automático (vendas ÷ objectivo). Meta ≥ 100%. Hélcio e Daniela: 2,3% acima de R$ 55.000. Recuperação: trim (3 meses), semestre (6) e anual (12).';
+      }
     }
     renderPremiosEquipa();
   }
@@ -1118,9 +1534,14 @@
     _peSeries = series;
     _peModelo = premiosCalcularQuadro(PREMIOS_EQUIPA_PESSOAS, series, _peMes);
     _peScore = premiosCalcularScorecard(PREMIOS_EQUIPA_PESSOAS, series, _peMes);
+    _peAcum = premiosCalcularAcumulado(PREMIOS_EQUIPA_PESSOAS, series, _peMes);
 
     if (_peVista === 'scorecard') {
       host.innerHTML = peScorecardHtml(_peScore);
+      return;
+    }
+    if (_peVista === 'acumulado') {
+      host.innerHTML = peAcumuladoHtml(_peAcum, _peAno);
       return;
     }
 
@@ -1132,7 +1553,7 @@
       + 'Fecho semestre (Jun/Dez): rec. dos 6 meses. Fecho anual (Dez): rec. dos 12 meses '
       + '(sem pagar duas vezes o que já foi recuperado).</p>';
 
-    host.innerHTML = lead + peResumoHtml(_peModelo) + peTabelaHtml(_peModelo);
+    host.innerHTML = lead + peResumoHtml(_peModelo, _peAcum) + peTabelaHtml(_peModelo);
   }
 
   function premiosEquipaFiltrarResumo(id) {
@@ -1180,6 +1601,12 @@
     premiosCalcularPessoaMes: premiosCalcularPessoaMes,
     premiosCalcularQuadro: premiosCalcularQuadro,
     premiosCalcularScorecard: premiosCalcularScorecard,
+    premiosCalcularAcumulado: premiosCalcularAcumulado,
+    premiosTotalAPagarLinha: premiosTotalAPagarLinha,
+    peAcumuladoHtml: peAcumuladoHtml,
+    peResumoHtml: peResumoHtml,
+    peTabelaHtml: peTabelaHtml,
+    peMontarEmailAcumulado: peMontarEmailAcumulado,
     premiosVendasObjScope: premiosVendasObjScope,
     premiosSerieAno: premiosSerieAno,
     premiosMontarSeries: premiosMontarSeries,
