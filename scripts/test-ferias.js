@@ -212,6 +212,21 @@ const mapaCal = F.contagemMes(store([
 ]), ['andrea', 'filipe', 'paulo', 'carlos'], 2026, 3);
 ok(mapaCal['2026-03-02'] && mapaCal['2026-03-02'].length === 1, 'um dia com uma pessoa');
 ok(mapaCal['2026-03-04'] && mapaCal['2026-03-04'].length === 2 && mapaCal['2026-03-04'].indexOf('paulo') < 0, 'duas equipas no mesmo dia');
+
+ok(F.podeRegistarHistorico(carlos) && !F.podeRegistarHistorico(andrea) && !F.podeRegistarHistorico(filipe), 'só o administrador regista histórico');
+r = F.validarPedido(store(), 'paulo', '2026-01-08', '2026-01-22', { hoje: '2026-12-18' });
+ok(!r.ok && r.erro.indexOf('já passou') >= 0, 'pedido normal não aceita 2026 já passado');
+r = F.validarPedido({ saldos: {}, pedidos: [] }, 'paulo', '2026-01-08', '2026-01-22', { hoje: '2026-12-18', historico: true });
+ok(r.ok && r.dias === 15, 'histórico de 2026 entra sem saldo e sem regra de início: ' + (r.erro || r.dias));
+const horecaPassado = store([ped('paulo', '2026-03-02', '2026-03-16', 'aprovado')]);
+r = F.validarPedido(horecaPassado, 'daniela-s', '2026-03-02', '2026-03-16', { hoje: '2026-12-18', historico: true });
+ok(r.ok, 'histórico pode sobrepor a mesma equipa: ' + (r.erro || ''));
+r = F.validarPedido(horecaPassado, 'paulo', '2026-03-10', '2026-03-20', { hoje: '2026-12-18', historico: true });
+ok(!r.ok && r.erro.indexOf('Já tens') >= 0, 'histórico não duplica os dias da mesma pessoa');
+const curtoHist = store();
+curtoHist.saldos.paulo = { dias: 10, historico: [] };
+r = F.validarPedido(curtoHist, 'paulo', '2026-02-02', '2026-02-20', { hoje: '2026-12-18', historico: true });
+ok(r.ok && r.dias === 19, 'histórico pode passar o saldo carregado: ' + (r.erro || r.dias));
 ok(!mapaCal['2026-03-11'], 'dia vazio fora dos períodos');
 ok(fs.readFileSync(path.join(__dirname, '..', 'ferias.js'), 'utf8').indexOf('És o DG') < 0, 'sem texto de DG no ecrã');
 ok(index.indexOf('id="home-ferias-card"') >= 0, 'cartão na home');
