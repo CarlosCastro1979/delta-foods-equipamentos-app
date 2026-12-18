@@ -5,7 +5,7 @@
  * Dentro de cada equipa (Andrea, Horeca, Distribuidores, AT) só 1 pessoa de cada vez.
  * O pedido já bloqueia o dia — não espera pela aprovação final.
  * RH (Andrea e Daniela Kucinski) carregam o saldo, com quem e quando.
- * Carlos é master: vê tudo e pode aprovar no lugar de qualquer chefe.
+ * Carlos é master: vê tudo, aprova no lugar de qualquer chefe e regista o histórico de qualquer pessoa.
  */
 (function (root) {
   'use strict';
@@ -361,24 +361,27 @@
     if (!b) return { ok: false, erro: 'Indica a data de fim.' };
     if (b < a) return { ok: false, erro: 'A data de fim é anterior ao início.' };
     var hoje = opts.hoje || feriasHoje();
-    if (!pessoa.uteis) {
+    var historico = !!opts.historico;
+    if (!pessoa.uteis && !historico) {
       var motivo = feriasMotivoInicio(inicio, hoje);
       if (motivo) return { ok: false, erro: motivo };
     }
     var dias = feriasContaDias(pessoa, inicio, fim, store);
     if (pessoa.uteis && dias < 1) return { ok: false, erro: 'Este período não tem dias úteis.' };
-    var saldo = feriasSaldoEfectivo(store, pessoa);
-    if (saldo == null) return { ok: false, erro: 'O RH ainda não carregou os teus dias de férias.' };
-    var usados = feriasDiasUsados(store, pessoaId, opts.ignorarId);
-    if (dias > saldo - usados) {
-      var resta = Math.max(0, saldo - usados);
-      var unidade = pessoa.uteis ? 'dias úteis' : 'dias';
-      return { ok: false, erro: 'São ' + dias + ' ' + unidade + ' e tens ' + resta + ' disponíveis.' };
-    }
-    if (!pessoa.uteis) {
-      var periodos = feriasPeriodosActivos(store, pessoaId, opts.ignorarId).concat([dias]);
-      var fracao = feriasValidarFracao(periodos, saldo);
-      if (fracao) return { ok: false, erro: fracao };
+    if (!historico) {
+      var saldo = feriasSaldoEfectivo(store, pessoa);
+      if (saldo == null) return { ok: false, erro: 'O RH ainda não carregou os teus dias de férias.' };
+      var usados = feriasDiasUsados(store, pessoaId, opts.ignorarId);
+      if (dias > saldo - usados) {
+        var resta = Math.max(0, saldo - usados);
+        var unidade = pessoa.uteis ? 'dias úteis' : 'dias';
+        return { ok: false, erro: 'São ' + dias + ' ' + unidade + ' e tens ' + resta + ' disponíveis.' };
+      }
+      if (!pessoa.uteis) {
+        var periodos = feriasPeriodosActivos(store, pessoaId, opts.ignorarId).concat([dias]);
+        var fracao = feriasValidarFracao(periodos, saldo);
+        if (fracao) return { ok: false, erro: fracao };
+      }
     }
     var pedidos = (store && store.pedidos) || [];
     for (var i = 0; i < pedidos.length; i++) {
@@ -388,7 +391,7 @@
         return { ok: false, erro: 'Já tens férias marcadas nesses dias.' };
       }
     }
-    var conflito = feriasConflito(store, pessoa, inicio, fim, opts.ignorarId);
+    var conflito = historico ? null : feriasConflito(store, pessoa, inicio, fim, opts.ignorarId);
     if (conflito) {
       var quando = feriasFmt(conflito.pedido.inicio) + ' a ' + feriasFmt(conflito.pedido.fim);
       return { ok: false, erro: conflito.pessoa.nome + ' já marcou ' + quando + '.' };
@@ -407,6 +410,11 @@
 
   function feriasPodeEditarSaldo(eu) {
     return !!(eu && (eu.rh || eu.master || eu.dg));
+  }
+
+  /** O administrador lança no mapa férias já gozadas, de qualquer pessoa. */
+  function feriasPodeRegistarHistorico(eu) {
+    return !!(eu && (eu.master || eu.dg));
   }
 
   function feriasPodeDecidir(eu, pedido) {
@@ -660,6 +668,7 @@
       '<div><strong>' + feriasEsc(nome) + '</strong> · ' + feriasFmt(p.inicio) + ' a ' + feriasFmt(p.fim) +
       ' · ' + feriasContaDias(quem, p.inicio, p.fim, _ferias) + (quem && quem.uteis ? ' dias úteis' : ' dias') + '</div>' +
       '<span class="ferias-tag st-' + feriasEsc(p.status) + '">' + feriasEsc(feriasEstadoLabel(p.status)) + '</span>' +
+      (p.historico ? '<span class="ferias-tag st-hist">Histórico</span>' : '') +
       (accoes ? '<div class="ferias-accoes">' + accoes + '</div>' : '') +
       extra + nota +
       '</div>';
@@ -683,6 +692,7 @@
     if (FERIAS_PESSOAS.some(function (p) { return p.chefeId === eu.id; }) || eu.rh || eu.dg || eu.master) {
       tabs.push({ id: 'aprovar', label: 'Aprovar' + (esperaN ? ' (' + esperaN + ')' : '') });
     }
+    if (feriasPodeRegistarHistorico(eu)) tabs.push({ id: 'registar', label: 'Registar' });
     if (feriasPodeEditarSaldo(eu)) tabs.push({ id: 'saldos', label: 'Saldos' });
     if (!tabs.some(function (t) { return t.id === _feriasTab; })) _feriasTab = 'equipa';
 
@@ -697,6 +707,7 @@
     else if (_feriasTab === 'calendario') html += feriasHtmlCalendario(eu);
     else if (_feriasTab === 'pedir') html += feriasHtmlPedir(eu);
     else if (_feriasTab === 'aprovar') html += feriasHtmlAprovar(eu);
+    else if (_feriasTab === 'registar') html += feriasHtmlRegistar(eu);
     else if (_feriasTab === 'saldos') html += feriasHtmlSaldos(eu);
     rootEl.innerHTML = html;
   }
@@ -757,6 +768,57 @@
     meus.forEach(function (p) { html += feriasHtmlPedido(p, eu); });
     html += '</section>';
     setTimeout(feriasPrever, 0);
+    return html;
+  }
+
+  function feriasHistLer() {
+    var pessoaEl = document.getElementById('ferias-hist-pessoa');
+    var ini = document.getElementById('ferias-hist-ini');
+    var fim = document.getElementById('ferias-hist-fim');
+    if (pessoaEl || ini || fim) {
+      return {
+        pessoa: pessoaEl ? pessoaEl.value : '',
+        ini: ini ? ini.value : '',
+        fim: fim ? fim.value : '',
+      };
+    }
+    try { return JSON.parse(localStorage.getItem('dfb_ferias_hist') || '{}') || {}; } catch (_) { return {}; }
+  }
+
+  function feriasHistGuardar(obj) {
+    try { localStorage.setItem('dfb_ferias_hist', JSON.stringify(obj || {})); } catch (_) {}
+  }
+
+  function feriasHtmlRegistar(eu) {
+    if (!feriasPodeRegistarHistorico(eu)) return '';
+    var draft = {};
+    try { draft = JSON.parse(localStorage.getItem('dfb_ferias_hist') || '{}') || {}; } catch (_) {}
+    var pessoaId = feriasPessoa(draft.pessoa) ? draft.pessoa : FERIAS_PESSOAS[0].id;
+    var pessoa = feriasPessoa(pessoaId);
+    var saldo = feriasSaldoDias(_ferias, pessoaId);
+    var usados = feriasDiasUsados(_ferias, pessoaId);
+    var unidade = pessoa.uteis ? 'dias úteis' : 'dias';
+    var saldoTxt = saldo == null ? 'sem saldo' : (usados + ' usados de ' + saldo + ' ' + unidade);
+    var opts = FERIAS_PESSOAS.map(function (p) {
+      var g = p.grupo ? (FERIAS_GRUPOS[p.grupo] || '') : 'Sem equipa';
+      return '<option value="' + feriasEsc(p.id) + '"' + (p.id === pessoaId ? ' selected' : '') + '>' + feriasEsc(p.nome + ' · ' + g) + '</option>';
+    }).join('');
+    var html = '<section class="ferias-sec"><p class="ferias-nota">Lança as férias já gozadas de qualquer pessoa, por exemplo todo o ano de 2026. Ficam aprovadas no mapa, mesmo que a data já tenha passado.</p>' +
+      '<div class="ferias-form">' +
+      '<label>Pessoa<select id="ferias-hist-pessoa" onchange="feriasHistPessoa()">' + opts + '</select></label>' +
+      '<label>Início<input type="date" id="ferias-hist-ini" value="' + feriasEsc(draft.ini || '') + '" oninput="feriasHistRascunho()"></label>' +
+      '<label>Fim<input type="date" id="ferias-hist-fim" value="' + feriasEsc(draft.fim || '') + '" oninput="feriasHistRascunho()"></label>' +
+      '<button type="button" class="btn btn-primary" onclick="feriasRegistarHistorico()">Registar no mapa</button></div>' +
+      '<p id="ferias-hist-previsao" class="ferias-nota"></p><p id="ferias-hist-draft" class="ferias-nota"></p>' +
+      '<label class="ferias-saldo"><span><strong>Dias de férias</strong><small>' + feriasEsc(pessoa.nome + ' · ' + saldoTxt) + '</small></span>' +
+      '<input type="number" min="0" max="60" step="1" inputmode="numeric" value="' + feriasEsc(saldo == null ? '' : String(saldo)) + '" oninput="feriasSaldoEdit(\'' + pessoa.id + '\', this.value)"></label>' +
+      '<p id="ferias-save-ind" class="ferias-nota"></p></section>';
+    var lista = feriasPedidosPessoa(pessoaId).filter(function (p) { return feriasOcupa(p) || p.status === 'cancelado'; });
+    html += '<section class="ferias-sec"><h3>Já no mapa</h3>';
+    if (!lista.length) html += '<p class="ferias-vazio">Esta pessoa ainda não tem férias no mapa.</p>';
+    lista.forEach(function (p) { html += feriasHtmlPedido(p, eu); });
+    html += '</section>';
+    setTimeout(feriasHistPrever, 0);
     return html;
   }
 
@@ -838,10 +900,10 @@
       '.ferias-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px 0;border-top:1px solid var(--border);font-size:13px;}',
       '.ferias-tag{border-radius:999px;padding:2px 8px;font-size:12px;font-weight:600;}',
       '.st-aprovado{background:#dcfce7;color:#166534;} .st-pendente_chefe,.st-pendente_rh,.st-pendente_dg{background:#fef3c7;color:#92400e;}',
-      '.st-recusado{background:#fee2e2;color:#991b1b;} .st-cancelado{background:#f1f5f9;color:#475569;}',
+      '.st-recusado{background:#fee2e2;color:#991b1b;} .st-cancelado{background:#f1f5f9;color:#475569;} .st-hist{background:#e0e7ff;color:#3730a3;}',
       '.ferias-accoes,.ferias-form,.ferias-recusa{display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;}',
       '.ferias-form label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted);}',
-      '.ferias-form input,.ferias-recusa input,.ferias-recusa textarea,.ferias-saldo input{min-height:44px;font-size:16px;padding:8px 10px;border:1px solid var(--border);border-radius:8px;font-family:inherit;}',
+      '.ferias-form input,.ferias-form select,.ferias-cal-nav select,.ferias-recusa input,.ferias-recusa textarea,.ferias-saldo input{min-height:44px;font-size:16px;padding:8px 10px;border:1px solid var(--border);border-radius:8px;font-family:inherit;background:var(--surface,#fff);}',
       '.ferias-recusa{width:100%;} .ferias-recusa textarea{width:100%;min-height:88px;resize:vertical;}',
       '.ferias-aviso{background:#fff7ed;border:1px solid #fed7aa;color:#9a3412;border-radius:10px;padding:8px 10px;font-size:13px;margin-bottom:10px;}',
       '.ferias-saldo{display:flex;justify-content:space-between;gap:12px;align-items:center;padding:8px 0;border-bottom:1px solid var(--border);}',
@@ -864,15 +926,15 @@
       '.ferias-cal tr.g-at th.nome{box-shadow:inset 3px 0 0 #7c3aed;}',
       '.ferias-cal tr.g-none th.nome{box-shadow:inset 3px 0 0 #64748b;}',
       '.ferias-cal td.fds,.ferias-cal th.fds{background:#f1f5f9;}',
+      '.ferias-cal td.c-andrea{background:#60a5fa;}',
+      '.ferias-cal td.c-horeca{background:#4ade80;}',
+      '.ferias-cal td.c-dist{background:#fb923c;}',
+      '.ferias-cal td.c-at{background:#c084fc;}',
+      '.ferias-cal td.c-none{background:#94a3b8;}',
       '.ferias-cal th.marca{color:#9a3412;}',
       '.ferias-cal th.hoje,.ferias-cal td.hoje{box-shadow:inset 0 -2px 0 var(--accent);}',
       '.ferias-cal th.sel,.ferias-cal td.sel{box-shadow:inset 0 0 0 2px var(--accent);}',
       '.ferias-cal th.multi{background:#fecaca;}',
-      '.ferias-cal .c-andrea{background:#60a5fa;}',
-      '.ferias-cal .c-horeca{background:#4ade80;}',
-      '.ferias-cal .c-dist{background:#fb923c;}',
-      '.ferias-cal .c-at{background:#c084fc;}',
-      '.ferias-cal .c-none{background:#94a3b8;}',
       '.ferias-cal td.pend{background-image:repeating-linear-gradient(135deg,transparent,transparent 3px,rgba(255,255,255,.6) 3px,rgba(255,255,255,.6) 6px);}',
       '.ferias-cal button.ferias-cal-n{border:0;background:transparent;font:inherit;font-weight:700;cursor:pointer;width:100%;height:100%;min-height:28px;padding:0;text-decoration:underline;}',
       '.ferias-cal button.ferias-cal-n.multi{color:#991b1b;}',
@@ -885,6 +947,13 @@
   function feriasCalActual() {
     if (/^\d{4}-\d{2}$/.test(_feriasCal)) return _feriasCal;
     return String(feriasHoje()).slice(0, 7);
+  }
+
+  function feriasCalIr(valor) {
+    if (!/^\d{4}-\d{2}$/.test(String(valor || ''))) return;
+    _feriasCal = valor;
+    _feriasCalDia = '';
+    feriasRender();
   }
 
   function feriasCalMover(delta) {
@@ -927,9 +996,18 @@
     var ids = [];
     seccoes.forEach(function (s) { s.ids.forEach(function (id) { ids.push(id); }); });
     var mapa = feriasContagemMes(_ferias, ids, ano, mes);
+    var anos = '';
+    for (var y = 2025; y <= 2028; y++) {
+      anos += '<option value="' + y + '"' + (y === ano ? ' selected' : '') + '>' + y + '</option>';
+    }
+    var mesesOpt = '';
+    for (var mi = 0; mi < 12; mi++) {
+      mesesOpt += '<option value="' + String(mi + 1).padStart(2, '0') + '"' + (mi + 1 === mes ? ' selected' : '') + '>' + FERIAS_MESES[mi] + '</option>';
+    }
     var html = '<div class="ferias-cal"><div class="ferias-cal-nav">' +
       '<button type="button" class="btn btn-secondary btn-sm" onclick="feriasCalMover(-1)" aria-label="Mês anterior">‹</button>' +
-      '<strong>' + FERIAS_MESES[mes - 1] + ' ' + ano + '</strong>' +
+      '<select aria-label="Mês" onchange="feriasCalIr(\'' + ano + '-' + '\' + this.value)">' + mesesOpt + '</select>' +
+      '<select aria-label="Ano" onchange="feriasCalIr(this.value + \'-' + String(mes).padStart(2, '0') + '\')">' + anos + '</select>' +
       '<button type="button" class="btn btn-secondary btn-sm" onclick="feriasCalMover(1)" aria-label="Mês seguinte">›</button>' +
       '</div>';
     if (_feriasCalDia && mapa[_feriasCalDia]) {
@@ -1139,7 +1217,75 @@
     }
   }
 
+  function feriasHistRascunho() {
+    feriasHistGuardar(feriasHistLer());
+    feriasHistPrever();
+    clearTimeout(_feriasDraftTimer);
+    _feriasDraftTimer = setTimeout(function () {
+      var ind = document.getElementById('ferias-hist-draft');
+      if (!ind) return;
+      ind.textContent = 'Rascunho guardado';
+      setTimeout(function () { if (ind) ind.textContent = ''; }, 1500);
+    }, 800);
+  }
+
+  function feriasHistPessoa() {
+    var atual = feriasHistLer();
+    feriasHistGuardar({ pessoa: atual.pessoa, ini: atual.ini, fim: atual.fim });
+    feriasRender();
+  }
+
+  function feriasHistPrever() {
+    var el = document.getElementById('ferias-hist-previsao');
+    var pessoaEl = document.getElementById('ferias-hist-pessoa');
+    var ini = document.getElementById('ferias-hist-ini');
+    var fim = document.getElementById('ferias-hist-fim');
+    if (!el || !pessoaEl || !ini || !fim) return;
+    if (!ini.value || !fim.value) { el.textContent = ''; return; }
+    var pessoa = feriasPessoa(pessoaEl.value);
+    var r = feriasValidarPedido(_ferias, pessoaEl.value, ini.value, fim.value, { hoje: feriasHoje(), historico: true });
+    var unidade = pessoa && pessoa.uteis ? ' dias úteis' : ' dias';
+    el.textContent = r.ok ? (r.dias + unidade + '. Fica no mapa como histórico aprovado.') : r.erro;
+  }
+
+  async function feriasRegistarHistorico() {
+    var eu = feriasEu();
+    var form = feriasHistLer();
+    if (!eu || !form.pessoa) return;
+    feriasHistGuardar(form);
+    var r = await feriasMutar(function (store) {
+      if (!feriasPodeRegistarHistorico(eu)) return { ok: false, erro: 'Só o administrador regista o histórico.' };
+      var v = feriasValidarPedido(store, form.pessoa, form.ini, form.fim, { hoje: feriasHoje(), historico: true });
+      if (!v.ok) return v;
+      var agora = new Date().toISOString();
+      store.pedidos.push({
+        id: 'f' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+        pessoaId: form.pessoa,
+        inicio: form.ini,
+        fim: form.fim,
+        dias: v.dias,
+        status: 'aprovado',
+        historico: true,
+        criadoEm: agora,
+        criadoPor: eu.nome,
+        dgPor: eu.nome,
+        dgEm: agora,
+      });
+      return { ok: true, dias: v.dias };
+    });
+    if (!r || r.ok === false) {
+      if (typeof toast === 'function') toast((r && r.erro) || 'Não registei as férias.', 'error');
+      var prev = document.getElementById('ferias-hist-previsao');
+      if (prev && r && r.erro) prev.textContent = r.erro;
+      return;
+    }
+    feriasHistGuardar({ pessoa: form.pessoa, ini: '', fim: '' });
+    if (typeof toast === 'function') toast('Férias registadas no mapa.');
+  }
+
   function feriasSaldoEdit(id, valor) {
+    var hist = feriasHistLer();
+    if (hist && (hist.pessoa || hist.ini || hist.fim)) feriasHistGuardar(hist);
     _feriasSaldoDraft[id] = valor;
     var ind = document.getElementById('ferias-save-ind');
     if (ind) ind.textContent = 'A gravar…';
@@ -1249,6 +1395,7 @@
     validarPedido: feriasValidarPedido,
     podeVer: feriasPodeVer,
     podeEditarSaldo: feriasPodeEditarSaldo,
+    podeRegistarHistorico: feriasPodeRegistarHistorico,
     podeDecidir: feriasPodeDecidir,
     estadoInicial: feriasEstadoInicial,
     aplicarDecisao: feriasAplicarDecisao,
@@ -1263,6 +1410,10 @@
   root.feriasAbrir = feriasAbrir;
   root.feriasTab = feriasTab;
   root.feriasCalMover = feriasCalMover;
+  root.feriasCalIr = feriasCalIr;
+  root.feriasHistRascunho = feriasHistRascunho;
+  root.feriasHistPessoa = feriasHistPessoa;
+  root.feriasRegistarHistorico = feriasRegistarHistorico;
   root.feriasCalDia = feriasCalDia;
   root.feriasFiltrar = feriasFiltrar;
   root.feriasRascunho = feriasRascunho;
