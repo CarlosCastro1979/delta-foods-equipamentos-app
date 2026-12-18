@@ -330,6 +330,87 @@ check('acumulado do ano: soma do Total a pagar até ao mês, comissão entra, fu
   const ateDez = pe.premiosCalcularAcumulado([cfg], { massimo: serie }, 11);
   assert.ok(ateDez.linhas[0].total > linha.total, 'Dezembro entra quando o mês escolhido é Dezembro');
   assert.equal(ateDez.totais.total, ateDez.linhas[0].total);
+  assert.equal(ateDez.mesAbertoIdx, null);
+});
+
+check('acumulado: mês corrente fica a zero até fechar (calendário de São Paulo)', () => {
+  const cfg = { id: 'massimo', nome: 'Massimo Bottello', mensal: 3000, trim: 3000, comissao: false };
+  const serie = [
+    { vendas: 100, obj: 200, temVendas: true },
+    { vendas: 100, obj: 200, temVendas: true },
+    { vendas: 700, obj: 200, temVendas: true },
+  ];
+  while (serie.length < 12) serie.push({ vendas: 0, obj: null, temVendas: false });
+  serie[11] = { vendas: 500, obj: 100, temVendas: true };
+  const agoraDez = new Date('2026-12-18T15:00:00Z');
+  const hoje = pe.premiosHojeAnoMes(agoraDez);
+  assert.equal(hoje.ano, 2026);
+  assert.equal(hoje.mesIdx, 11);
+  const acum = pe.premiosCalcularAcumulado([cfg], { massimo: serie }, 11, { ano: 2026, agora: agoraDez });
+  const linha = acum.linhas[0];
+  assert.equal(acum.mesAbertoIdx, 11);
+  assert.equal(linha.meses[11].aberto, true);
+  assert.equal(linha.meses[11].pagar, 0);
+  assert.equal(linha.meses[11].futuro, false);
+  const ateNov = pe.premiosCalcularAcumulado([cfg], { massimo: serie }, 10);
+  const comDez = pe.premiosCalcularAcumulado([cfg], { massimo: serie }, 11);
+  assert.equal(linha.total, ateNov.linhas[0].total, 'Dezembro atingido não entra no acumulado enquanto está aberto');
+  assert.ok(comDez.linhas[0].total > linha.total, 'o mesmo Dezembro entra depois de fechar');
+  assert.equal(acum.totais.total, linha.total);
+  const html = pe.peAcumuladoHtml(acum, 2026, '');
+  assert.ok(html.includes('ainda está aberto e fica a zero'));
+  assert.ok(html.includes('Novembro'));
+  assert.ok(html.includes('0,00'));
+  assert.ok(html.includes('pago depois do fecho'));
+  const email = pe.peMontarEmailAcumulado({
+    acum: acum,
+    ano: 2026,
+    remetente: 'Carlos Castro',
+    agora: agoraDez,
+  });
+  assert.ok(email.subject.includes('Acumulado até Novembro 2026'));
+  assert.ok(email.html.includes('fica a zero'));
+  assert.ok(email.filename.includes('Premios_Equipa_Acumulado_2026-11'));
+  assert.equal(email.folhas[1].rows[1][12], 0);
+  const anoPassado = pe.premiosCalcularAcumulado([cfg], { massimo: serie }, 11, { ano: 2025, agora: agoraDez });
+  assert.equal(anoPassado.mesAbertoIdx, null);
+  assert.ok(anoPassado.linhas[0].total > 12000, 'Dezembro de um ano já encerrado entra no acumulado');
+  const aindaNov = pe.premiosHojeAnoMes(new Date('2026-12-01T02:00:00Z'));
+  assert.equal(aindaNov.ano, 2026);
+  assert.equal(aindaNov.mesIdx, 10, '01:00 UTC de 1 Dez ainda é 30 Nov em São Paulo');
+  const serieNov = serie.slice();
+  serieNov[10] = { vendas: 500, obj: 100, temVendas: true };
+  const ateDezEmNov = pe.premiosCalcularAcumulado(
+    [cfg], { massimo: serieNov }, 11, { ano: 2026, agora: new Date('2026-12-01T02:00:00Z') }
+  );
+  assert.equal(ateDezEmNov.mesAbertoIdx, 10);
+  assert.equal(ateDezEmNov.linhas[0].meses[10].aberto, true);
+  assert.equal(ateDezEmNov.linhas[0].meses[10].pagar, 0);
+  assert.equal(ateDezEmNov.linhas[0].meses[11].futuro, true);
+  const ateSet = pe.premiosCalcularAcumulado([cfg], { massimo: serieNov }, 9);
+  const comNov = pe.premiosCalcularAcumulado([cfg], { massimo: serieNov }, 10);
+  assert.equal(ateDezEmNov.linhas[0].total, ateSet.linhas[0].total, 'Novembro atingido fica de fora enquanto ainda é Novembro');
+  assert.ok(comNov.linhas[0].total > ateDezEmNov.linhas[0].total);
+  const aindaDez = pe.premiosHojeAnoMes(new Date('2027-01-01T02:00:00Z'));
+  assert.equal(aindaDez.ano, 2026);
+  assert.equal(aindaDez.mesIdx, 11);
+  const jaJan = pe.premiosHojeAnoMes(new Date('2027-01-01T15:00:00Z'));
+  assert.equal(jaJan.ano, 2027);
+  assert.equal(jaJan.mesIdx, 0);
+  const dezFechado = pe.premiosCalcularAcumulado(
+    [cfg], { massimo: serie }, 11, { ano: 2026, agora: new Date('2027-01-01T15:00:00Z') }
+  );
+  assert.equal(dezFechado.mesAbertoIdx, null);
+  assert.ok(dezFechado.linhas[0].meses[11].pagar > 0);
+  const serieJan = serie.slice();
+  serieJan[0] = { vendas: 500, obj: 100, temVendas: true };
+  const janAberto = pe.premiosCalcularAcumulado(
+    [cfg], { massimo: serieJan }, 0, { ano: 2026, agora: new Date('2026-01-15T15:00:00Z') }
+  );
+  assert.equal(janAberto.mesAbertoIdx, 0);
+  assert.equal(janAberto.linhas[0].total, 0);
+  assert.equal(janAberto.linhas[0].meses[0].pagar, 0);
+  assert.equal(janAberto.linhas[0].premio, 0);
 });
 
 check('acumulado: comissão 2,3% soma com o prémio; quem não tem comissão fica de fora', () => {
@@ -401,9 +482,9 @@ check('UI: separador Acumulado do ano e cartão no apuramento mensal', () => {
   assert.ok(html.includes('id="pe-sub-acum"'));
   assert.ok(html.includes("showPremiosEquipaSub('acumulado')"));
   assert.ok(html.includes('Acumulado do ano'));
-  assert.ok(html.includes('premios-equipa.js?v=2026-12-18-premios-acumulado'));
+  assert.ok(html.includes('premios-equipa.js?v=2026-12-18-premios-mes-aberto'));
   const js = fs.readFileSync(path.join(root, 'premios-equipa.js'), 'utf8');
-  assert.ok(js.includes('Acumulado no ano'));
+  assert.ok(js.includes('Acumulado (meses fechados)'));
   assert.ok(js.includes('premiosCalcularAcumulado'));
   assert.ok(js.includes("showPremiosEquipaSub(\\'acumulado\\')"));
   assert.ok(!js.includes('Total mês'));
