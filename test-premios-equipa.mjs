@@ -303,10 +303,117 @@ check('scorecard email: só tabela, sem saudação', () => {
   assert.ok(js.includes('Scorecard: só a tabela'));
 });
 
-check('Cache SW / dfb-build alinhados (dist-sem-equip-auto)', () => {
-  assert.ok(html.includes('v2026-12-15-nfe-pdf-abre'));
-  assert.ok(sw.includes('v2026-12-15-nfe-pdf-abre'));
-  assert.ok(/<!--\s*dfb-build:[^>]*nfe-pdf-abre[^>]*-->/.test(html.slice(0, 400)));
+check('acumulado do ano: soma do Total a pagar até ao mês, comissão entra, futuro fica de fora', () => {
+  const cfg = { id: 'massimo', nome: 'Massimo Bottello', mensal: 3000, trim: 3000, comissao: false };
+  const serie = [
+    { vendas: 100, obj: 200, temVendas: true },
+    { vendas: 100, obj: 200, temVendas: true },
+    { vendas: 700, obj: 200, temVendas: true },
+  ];
+  while (serie.length < 12) serie.push({ vendas: 0, obj: null, temVendas: false });
+  serie[11] = { vendas: 500, obj: 100, temVendas: true };
+  const ateMar = pe.premiosCalcularAcumulado([cfg], { massimo: serie }, 2);
+  const linha = ateMar.linhas[0];
+  assert.equal(linha.premio, 3000);
+  assert.equal(linha.premioTrim, 3000);
+  assert.equal(linha.recuperacaoTrim, 6000);
+  assert.equal(linha.recuperacaoSem, 0);
+  assert.equal(linha.recuperacaoAnual, 0);
+  assert.equal(linha.comissao, 0);
+  assert.equal(linha.total, 12000);
+  assert.equal(linha.meses[0].pagar, 0);
+  assert.equal(linha.meses[2].pagar, 12000);
+  assert.equal(linha.meses[11].futuro, true);
+  assert.equal(linha.total, linha.premio + linha.comissao + linha.premioTrim + linha.recuperacao);
+  const somaMeses = linha.meses.reduce((s, m) => s + (m.futuro || !m.tem ? 0 : m.pagar), 0);
+  assert.equal(somaMeses, linha.total);
+  const ateDez = pe.premiosCalcularAcumulado([cfg], { massimo: serie }, 11);
+  assert.ok(ateDez.linhas[0].total > linha.total, 'Dezembro entra quando o mês escolhido é Dezembro');
+  assert.equal(ateDez.totais.total, ateDez.linhas[0].total);
+});
+
+check('acumulado: comissão 2,3% soma com o prémio; quem não tem comissão fica de fora', () => {
+  const helcio = { id: 'helcio', nome: 'Hélcio Grégio', mensal: 1300, trim: 1600, comissao: true };
+  const marcio = { id: 'marcio', nome: 'Marcio Gorga', mensal: 500, trim: 1000, comissao: false };
+  const serieH = Array.from({ length: 12 }, () => ({ vendas: 0, obj: null, temVendas: false }));
+  serieH[0] = { vendas: 92055, obj: 80000, temVendas: true };
+  const serieM = Array.from({ length: 12 }, () => ({ vendas: 0, obj: null, temVendas: false }));
+  serieM[0] = { vendas: 100, obj: 100, temVendas: true };
+  const acum = pe.premiosCalcularAcumulado(
+    [helcio, marcio],
+    { helcio: serieH, marcio: serieM },
+    0
+  );
+  const h = acum.linhas[0];
+  const comissao = (92055 - 55000) * 0.023;
+  assert.ok(Math.abs(h.comissao - comissao) < 0.001);
+  assert.ok(Math.abs(h.total - (1300 + comissao)) < 0.001);
+  assert.equal(acum.linhas[1].premio, 500);
+  assert.equal(acum.linhas[1].comissao, 0);
+  assert.equal(acum.linhas[1].total, 500);
+  assert.ok(Math.abs(acum.totais.total - (h.total + 500)) < 0.001);
+  const htmlAcum = pe.peAcumuladoHtml(acum, 2026, 'comissao');
+  assert.ok(htmlAcum.includes('Hélcio'));
+  assert.ok(!htmlAcum.includes('Marcio'), 'filtro comissão esconde quem não tem comissão');
+  assert.ok(htmlAcum.includes('Limpar'));
+  assert.ok(htmlAcum.includes('Filtro resumo'));
+  const htmlTudo = pe.peAcumuladoHtml(acum, 2026, '');
+  assert.ok(htmlTudo.includes('Marcio'));
+  assert.ok(htmlTudo.includes('Acumulado por rubrica'));
+  assert.ok(htmlTudo.includes('Total a pagar, mês a mês'));
+  assert.ok(htmlTudo.includes('Janeiro'));
+  const email = pe.peMontarEmailAcumulado({
+    acum: acum,
+    ano: 2026,
+    remetente: 'Carlos Castro',
+    agora: new Date(2026, 0, 15, 15, 0, 0),
+  });
+  assert.equal(email.to, pe.PREMIOS_EMAIL_TO);
+  assert.equal(email.cc, pe.PREMIOS_EMAIL_CC);
+  assert.ok(email.subject.includes('Acumulado até Janeiro 2026'));
+  assert.ok(email.html.includes('Boa tarde'));
+  assert.ok(email.html.includes('Segue abaixo o acumulado'));
+  assert.ok(email.html.includes('padding-left:48px'));
+  assert.ok(email.texto.includes('\tSegue abaixo'));
+  assert.ok(email.filename.includes('Premios_Equipa_Acumulado_2026-01'));
+  assert.equal(email.folhas.length, 2);
+  assert.equal(email.folhas[0].rows[1][7], h.total);
+});
+
+check('acumulado: recuperação de semestre não é paga duas vezes', () => {
+  const cfg = { id: 'diogo', nome: 'Diogo Oliveira', mensal: 3000, trim: 3000, comissao: false };
+  const serie = Array.from({ length: 12 }, () => ({ vendas: 0, obj: 100, temVendas: true }));
+  serie[5] = { vendas: 600, obj: 100, temVendas: true };
+  const acum = pe.premiosCalcularAcumulado([cfg], { diogo: serie }, 5);
+  const linha = acum.linhas[0];
+  assert.equal(linha.recuperacaoTrim, 6000);
+  assert.equal(linha.recuperacaoSem, 9000);
+  assert.equal(linha.recuperacao, 15000);
+  assert.equal(linha.premio, 3000);
+  assert.equal(linha.premioTrim, 3000);
+  assert.equal(linha.total, 3000 + 3000 + 15000);
+  assert.equal(linha.total, linha.premio + linha.comissao + linha.premioTrim + linha.recuperacao);
+  const ganhos = pe.premiosGanhosAteMes(cfg, serie, 5);
+  assert.equal(linha.total, ganhos + linha.comissao);
+});
+
+check('UI: separador Acumulado do ano e cartão no apuramento mensal', () => {
+  assert.ok(html.includes('id="pe-sub-acum"'));
+  assert.ok(html.includes("showPremiosEquipaSub('acumulado')"));
+  assert.ok(html.includes('Acumulado do ano'));
+  assert.ok(html.includes('premios-equipa.js?v=2026-12-18-premios-acumulado'));
+  const js = fs.readFileSync(path.join(root, 'premios-equipa.js'), 'utf8');
+  assert.ok(js.includes('Acumulado no ano'));
+  assert.ok(js.includes('premiosCalcularAcumulado'));
+  assert.ok(js.includes("showPremiosEquipaSub(\\'acumulado\\')"));
+  assert.ok(!js.includes('Total mês'));
+  assert.ok(!js.includes('Total fecho'));
+});
+
+check('Cache SW / dfb-build alinhados', () => {
+  assert.ok(html.includes('v2026-12-17-contrato-abre-cliente'));
+  assert.ok(sw.includes('v2026-12-17-contrato-abre-cliente'));
+  assert.ok(/<!--\s*dfb-build:[^>]*contrato-abre-cliente[^>]*-->/.test(html.slice(0, 400)));
 });
 
 if (!process.exitCode) console.log('\nTodos os testes Prémios Equipa passaram.');
