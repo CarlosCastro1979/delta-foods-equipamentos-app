@@ -6,7 +6,7 @@
  * - Trimestre: se meta trim ≥ 100% → prémio trim + recuperação (tecto 3×mensal − já pago)
  * - Semestre (Jun/Dez): se meta sem ≥ 100% → recuperação 6×mensal − mensais − rec. trim já paga
  * - Anual (Dez): se meta ano ≥ 100% → recuperação 12×mensal − mensais − rec. trim/sem já pagas
- * - Acumulado do ano: soma do Total a pagar de Janeiro até ao mês escolhido
+ * - Acumulado do ano: soma do Total a pagar dos meses já fechados (o mês corrente fica a zero)
  * Sem DOM na parte de cálculo (browser + Node).
  */
 (function (root, factory) {
@@ -650,16 +650,47 @@
     return t;
   }
 
+  /** Ano e mês (0–11) no calendário de São Paulo. O fecho do prémio segue esse mês. */
+  function premiosHojeAnoMes(agora) {
+    var d = agora || new Date();
+    try {
+      var fmt = new Intl.DateTimeFormat('en-US', {
+        timeZone: 'America/Sao_Paulo',
+        year: 'numeric',
+        month: 'numeric',
+      });
+      var parts = fmt.formatToParts(d);
+      var ano = 0;
+      var mes = 0;
+      for (var i = 0; i < parts.length; i++) {
+        if (parts[i].type === 'year') ano = parseInt(parts[i].value, 10);
+        if (parts[i].type === 'month') mes = parseInt(parts[i].value, 10);
+      }
+      if (ano && mes >= 1 && mes <= 12) return { ano: ano, mesIdx: mes - 1 };
+    } catch (e) { /* calendário local */ }
+    return { ano: d.getFullYear(), mesIdx: d.getMonth() };
+  }
+
   /**
    * Acumulado do ano até ateMesIdx (0–11), inclusive.
-   * Total = soma do Total a pagar de cada mês (prémio + comissão + prémio trim. + recuperações).
-   * Meses depois de ateMesIdx ficam de fora (futuro).
+   * Só entram meses já fechados. O mês corrente (calendário de São Paulo) fica a zero:
+   * o prémio só é pago depois do fecho, mesmo que a meta deste mês já esteja atingida.
+   * Meses ainda não chegados e meses depois de ateMesIdx ficam de fora.
+   * opts.ano + opts.agora definem qual é o mês aberto. Sem opts.ano, nenhum mês é zerado
+   * (útil para um ano já encerrado quando o chamador não passa a data).
    */
-  function premiosCalcularAcumulado(pessoasCfg, seriesPorId, ateMesIdx) {
+  function premiosCalcularAcumulado(pessoasCfg, seriesPorId, ateMesIdx, opts) {
+    var o = opts || {};
     var lista = Array.isArray(pessoasCfg) ? pessoasCfg : PREMIOS_EQUIPA_PESSOAS;
     var ate = ateMesIdx == null ? 11 : (ateMesIdx | 0);
     if (ate < 0) ate = 0;
     if (ate > 11) ate = 11;
+    var ano = o.ano == null || o.ano === '' ? null : (o.ano | 0);
+    var hoje = premiosHojeAnoMes(o.agora || new Date());
+    var mesmoAno = ano != null && hoje.ano === ano;
+    var abertoIdx = mesmoAno ? hoje.mesIdx : null;
+    var mesAbertoIdx = (abertoIdx != null && abertoIdx >= 0 && abertoIdx <= ate) ? abertoIdx : null;
+    var anoFuturo = ano != null && ano > hoje.ano;
     var linhas = [];
     for (var i = 0; i < lista.length; i++) {
       var cfg = lista[i];
@@ -679,14 +710,18 @@
         meses: [],
       };
       for (var m = 0; m < 12; m++) {
-        if (m > ate) {
-          acc.meses.push({ pagar: 0, tem: false, futuro: true });
+        if (m > ate || anoFuturo || (mesmoAno && abertoIdx != null && m > abertoIdx)) {
+          acc.meses.push({ pagar: 0, tem: false, futuro: true, aberto: false });
+          continue;
+        }
+        if (mesAbertoIdx != null && m === mesAbertoIdx) {
+          acc.meses.push({ pagar: 0, tem: true, futuro: false, aberto: true });
           continue;
         }
         var row = premiosCalcularPessoaMes(cfg, serie, m);
         var pagar = premiosTotalAPagarLinha(row);
         var tem = !!(row.temVendas || (row.obj != null && Number.isFinite(+row.obj)) || pagar > 0);
-        acc.meses.push({ pagar: pagar, tem: tem, futuro: false });
+        acc.meses.push({ pagar: pagar, tem: tem, futuro: false, aberto: false });
         acc.premio += Number(row.premio) || 0;
         acc.comissao += Number(row.comissao) || 0;
         if (row.ehFechoTrim) {
@@ -700,7 +735,12 @@
       acc.recuperacao = acc.recuperacaoTrim + acc.recuperacaoSem + acc.recuperacaoAnual;
       linhas.push(acc);
     }
-    return { ateMesIdx: ate, linhas: linhas, totais: peAcumSomar(linhas) };
+    return {
+      ateMesIdx: ate,
+      mesAbertoIdx: mesAbertoIdx,
+      linhas: linhas,
+      totais: peAcumSomar(linhas),
+    };
   }
 
   // ── UI ────────────────────────────────────────────────────────
@@ -783,7 +823,7 @@
     var valorStyle = ok
       ? 'font-size:16px;font-weight:600;text-decoration:underline;'
       : 'font-size:16px;font-weight:600;';
-    var title = nav ? ' title="Abrir o acumulado do ano"' : '';
+    var title = nav ? ' title="Só meses já fechados. O mês corrente fica a zero até ao pagamento."' : '';
     return '<div class="pe-sum-cell"' + estilo + onclick + title + '>'
       + '<div style="font-size:11px;color:var(--muted,#6b7280);">' + peEsc(label) + '</div>'
       + '<div style="' + valorStyle + '">' + texto + '</div></div>';
@@ -806,7 +846,7 @@
       + peSumCell('comissao', 'Comissões 2,3%', peRs(t.comissao), t.comissao, 'filtro')
       + peSumCell('total', 'Total a pagar', peRs(t.totalMes), t.totalMes, 'texto');
     if (acum && acum.totais) {
-      html += peSumCell('acumulado', 'Acumulado no ano', peRs(acum.totais.total), acum.totais.total, 'nav');
+      html += peSumCell('acumulado', 'Acumulado (meses fechados)', peRs(acum.totais.total), acum.totais.total, 'nav');
     }
     if (modelo.linhas[0] && modelo.linhas[0].ehFechoTrim) {
       html += peSumCell('trim', 'Prémio trim.', peRs(t.premioTrim), t.premioTrim, 'filtro')
@@ -1092,8 +1132,10 @@
     var nCols = 14;
     var head = '<tr' + (email ? '' : ' style="background:var(--bg-secondary,#f3f4f6);"') + '>'
       + '<th style="' + st.th + 'text-align:left;' + (email ? '' : st.sticky + 'background:var(--bg-secondary,#f3f4f6);') + '">Vendedor</th>';
-    for (var m = 0; m < 12; m++) {
-      head += '<th style="' + st.th + 'text-align:right;">' + peEsc(PREMIOS_MESES[m].slice(0, 3)) + '</th>';
+    for (var hm = 0; hm < 12; hm++) {
+      var cabAberto = vis.length && vis[0].meses[hm] && vis[0].meses[hm].aberto;
+      var tit = cabAberto ? ' title="Mês aberto — fica a zero até fechar"' : '';
+      head += '<th style="' + st.th + 'text-align:right;"' + tit + '>' + peEsc(PREMIOS_MESES[hm].slice(0, 3)) + '</th>';
     }
     head += '<th style="' + st.th + 'text-align:right;font-weight:700;">Acumulado</th></tr>';
     var body = '';
@@ -1105,9 +1147,12 @@
         body += '<tr' + (st.tr ? ' style="' + st.tr + '"' : '') + '>'
           + '<td style="' + st.td + 'text-align:left;font-weight:600;' + (email ? '' : st.sticky) + '">' + peNomeHtml(r, email) + '</td>';
         for (var j = 0; j < 12; j++) {
-          var val = peMesCelulaTxt(r.meses[j]);
+          var celMes = r.meses[j] || {};
+          var val = peMesCelulaTxt(celMes);
           if (val == null) {
             body += '<td style="' + st.td + 'text-align:right;color:var(--muted,#6b7280);">—</td>';
+          } else if (celMes.aberto) {
+            body += '<td style="' + st.td + 'text-align:right;color:var(--muted,#6b7280);" title="Mês aberto — pago depois do fecho">' + peRs(0) + '</td>';
           } else {
             body += peDinheiroCelula(val, st);
           }
@@ -1118,8 +1163,14 @@
         + '<td style="' + st.td + 'text-align:left;' + (email ? '' : st.sticky + 'background:var(--bg-secondary,#f3f4f6);') + '">Total</td>';
       for (var k = 0; k < 12; k++) {
         var tm = tot.meses[k];
-        if (!tm || !tm.tem) body += '<td style="' + st.td + 'text-align:right;color:var(--muted,#6b7280);">—</td>';
-        else body += peDinheiroCelula(tm.pagar, st);
+        var totAberto = vis[0] && vis[0].meses[k] && vis[0].meses[k].aberto;
+        if (totAberto) {
+          body += '<td style="' + st.td + 'text-align:right;color:var(--muted,#6b7280);" title="Mês aberto — pago depois do fecho">' + peRs(0) + '</td>';
+        } else if (!tm || !tm.tem) {
+          body += '<td style="' + st.td + 'text-align:right;color:var(--muted,#6b7280);">—</td>';
+        } else {
+          body += peDinheiroCelula(tm.pagar, st);
+        }
       }
       body += peDinheiroCelula(tot.total, st, 'font-weight:700;') + '</tr>';
     }
@@ -1131,13 +1182,25 @@
     var base = acum || { ateMesIdx: 11, linhas: [], totais: {} };
     var ate = base.ateMesIdx | 0;
     var mesAte = PREMIOS_MESES[ate] || '';
-    var extra = ate < 11
-      ? ' Meses depois de ' + mesAte + ' não entram neste acumulado.'
-      : '';
-    var lead = '<p style="font-size:12px;color:var(--muted,#6b7280);margin:0 0 12px;line-height:1.45;">'
-      + 'Janeiro a <strong>' + peEsc(mesAte) + '</strong> de ' + peEsc(ano)
-      + '. Cada mês é o Total a pagar desse apuramento (prémio + comissão + prémio trim. + recuperações).'
-      + peEsc(extra) + '</p>';
+    var aberto = base.mesAbertoIdx == null ? null : (base.mesAbertoIdx | 0);
+    var lead;
+    if (aberto != null) {
+      var nomeAberto = PREMIOS_MESES[aberto] || '';
+      var fechados = aberto > 0
+        ? ' O acumulado soma Janeiro a <strong>' + peEsc(PREMIOS_MESES[aberto - 1]) + '</strong> de ' + peEsc(ano) + '.'
+        : ' Ainda não há mês fechado em ' + peEsc(ano) + '.';
+      lead = '<p style="font-size:12px;color:var(--muted,#6b7280);margin:0 0 12px;line-height:1.45;">'
+        + '<strong>' + peEsc(nomeAberto) + '</strong> ainda está aberto e fica a zero: o pagamento é depois do fecho, mesmo que a meta deste mês já esteja atingida.'
+        + fechados + '</p>';
+    } else {
+      var extra = ate < 11
+        ? ' Meses depois de ' + mesAte + ' não entram neste acumulado.'
+        : '';
+      lead = '<p style="font-size:12px;color:var(--muted,#6b7280);margin:0 0 12px;line-height:1.45;">'
+        + 'Janeiro a <strong>' + peEsc(mesAte) + '</strong> de ' + peEsc(ano)
+        + '. Meses já fechados. Cada mês é o Total a pagar desse apuramento (prémio + comissão + prémio trim. + recuperações).'
+        + peEsc(extra) + '</p>';
+    }
     return lead
       + peAcumResumoHtml(base, f)
       + '<h3 style="font-size:14px;font-weight:600;margin:4px 0 8px;">Acumulado por rubrica</h3>'
@@ -1277,8 +1340,15 @@
     var mesNome = PREMIOS_MESES[ate] || '';
     var saudacao = peSaudacao(o.agora);
     var remetente = String(o.remetente || '').trim();
-    var frase = 'Segue abaixo o acumulado dos prémios de Janeiro a ' + mesNome + ' de ' + ano
-      + ' para a devida contabilização e pagamento.';
+    var abertoMail = acum.mesAbertoIdx == null ? null : (acum.mesAbertoIdx | 0);
+    var ultimoFechado = abertoMail == null ? ate : (abertoMail - 1);
+    if (abertoMail != null) mesNome = ultimoFechado >= 0 ? (PREMIOS_MESES[ultimoFechado] || '') : '';
+    var frase = abertoMail == null
+      ? ('Segue abaixo o acumulado dos prémios de Janeiro a ' + (PREMIOS_MESES[ate] || '') + ' de ' + ano
+        + ' para a devida contabilização e pagamento.')
+      : ('Segue abaixo o acumulado dos prémios já pagos'
+        + (ultimoFechado >= 0 ? (', de Janeiro a ' + mesNome + ' de ' + ano) : (' em ' + ano))
+        + '. ' + (PREMIOS_MESES[abertoMail] || '') + ' ainda está aberto e fica a zero, porque o pagamento é depois do fecho.');
     var rubricas = peAcumTabelaRubricas(acum, { email: true });
     var mesesTbl = peAcumTabelaMeses(acum, { email: true });
     var html = '<!DOCTYPE html><html><head><meta charset="UTF-8"></head>'
@@ -1339,14 +1409,17 @@
     function larguras(cols) {
       return cols.map(function (_, idx) { return { wch: idx === 0 ? 28 : 14 }; });
     }
-    var mm = String(ate + 1).padStart(2, '0');
+    var mm = ultimoFechado >= 0 ? String(ultimoFechado + 1).padStart(2, '0') : '';
+    var assuntoAte = abertoMail != null && ultimoFechado < 0
+      ? ('Acumulado ' + ano + ' — mês corrente em aberto')
+      : ('Acumulado até ' + mesNome + ' ' + ano);
     return {
       to: PREMIOS_EMAIL_TO,
       cc: PREMIOS_EMAIL_CC,
-      subject: 'Prémios Equipa de Vendas — Acumulado até ' + mesNome + ' ' + ano,
+      subject: 'Prémios Equipa de Vendas — ' + assuntoAte,
       html: html,
       texto: texto,
-      filename: 'Premios_Equipa_Acumulado_' + ano + '-' + mm + '.xlsx',
+      filename: 'Premios_Equipa_Acumulado_' + ano + (mm ? '-' + mm : '') + '.xlsx',
       folhas: [
         { name: 'Acumulado', tipos: tiposDe(colsR), cols: larguras(colsR), rows: rowsR },
         { name: 'Mes a mes', tipos: tiposDe(colsM), cols: larguras(colsM), rows: rowsM },
@@ -1494,7 +1567,7 @@
       if (_peVista === 'scorecard') {
         lead.textContent = '% de prémios ganhos face ao tecto possível (mensal + trim.). Comissões 2,3% não entram. Útil para ranking nas áreas comerciais.';
       } else if (_peVista === 'acumulado') {
-        lead.textContent = 'Soma do Total a pagar, de Janeiro até ao mês escolhido: prémio mensal, comissão 2,3%, prémio trim. e recuperações. O que já foi recuperado não volta a ser pago.';
+        lead.textContent = 'Soma do que já foi pago, só nos meses fechados. O mês corrente fica a zero até fechar, mesmo que a meta já esteja atingida. Inclui prémio, comissão 2,3%, prémio trim. e recuperações.';
       } else {
         lead.textContent = 'Apuramento automático (vendas ÷ objectivo). Meta ≥ 100%. Hélcio e Daniela: 2,3% acima de R$ 55.000. Recuperação: trim (3 meses), semestre (6) e anual (12).';
       }
@@ -1534,7 +1607,10 @@
     _peSeries = series;
     _peModelo = premiosCalcularQuadro(PREMIOS_EQUIPA_PESSOAS, series, _peMes);
     _peScore = premiosCalcularScorecard(PREMIOS_EQUIPA_PESSOAS, series, _peMes);
-    _peAcum = premiosCalcularAcumulado(PREMIOS_EQUIPA_PESSOAS, series, _peMes);
+    _peAcum = premiosCalcularAcumulado(PREMIOS_EQUIPA_PESSOAS, series, _peMes, {
+      ano: _peAno,
+      agora: new Date(),
+    });
 
     if (_peVista === 'scorecard') {
       host.innerHTML = peScorecardHtml(_peScore);
@@ -1602,6 +1678,7 @@
     premiosCalcularQuadro: premiosCalcularQuadro,
     premiosCalcularScorecard: premiosCalcularScorecard,
     premiosCalcularAcumulado: premiosCalcularAcumulado,
+    premiosHojeAnoMes: premiosHojeAnoMes,
     premiosTotalAPagarLinha: premiosTotalAPagarLinha,
     peAcumuladoHtml: peAcumuladoHtml,
     peResumoHtml: peResumoHtml,
