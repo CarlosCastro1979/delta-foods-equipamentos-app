@@ -51,7 +51,7 @@ assert.ok(html.includes('gravarCodigoAcessoDispositivo'));
 assert.ok(html.includes('lerCodigoAcessoDispositivo'));
 assert.ok(html.includes('renovarSessaoComCodigoDispositivo'));
 assert.ok(html.includes('para sempre') || html.includes('já não é preciso'));
-assert.ok(html.includes('auth-delta.js?v=2026-12-16-pin-qualquer-pc'));
+assert.ok(html.includes('auth-delta.js?v=2026-12-21-refresh-unico'));
 assert.ok(sw.includes('v2026-12-17-contrato-abre-cliente'));
 assert.equal(typeof auth.renovarSessaoComCodigoDispositivo, 'function');
 assert.equal(typeof auth.ligarAcessoAuthAoPin, 'function');

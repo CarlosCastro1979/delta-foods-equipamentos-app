@@ -726,7 +726,17 @@
     return { ok: false, erro: 'sem token na URL' };
   }
 
+  var _refreshSessaoInflight = null;
+
   async function refrescarSessaoAuth() {
+    if (_refreshSessaoInflight) return _refreshSessaoInflight;
+    _refreshSessaoInflight = refrescarSessaoAuthAgora().finally(function () {
+      _refreshSessaoInflight = null;
+    });
+    return _refreshSessaoInflight;
+  }
+
+  async function refrescarSessaoAuthAgora() {
     var s = lerSessaoAuth();
     if (!s || !s.refresh_token) return { ok: false, erro: 'Sem refresh token.', hard: false };
     var res = await fetch(authBaseUrl() + '/token?grant_type=refresh_token', {
