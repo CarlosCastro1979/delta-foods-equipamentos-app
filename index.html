@@ -2261,7 +2261,7 @@ var _unused_placeholder = 1;
 <script src="comissao-rc-mapa.js"></script>
 <script src="comissao-rc.js?v=2026-12-02-lista-sap-tel-cpgt"></script>
 <script src="portal-rc.js?v=2026-12-02-lista-sap-tel-cpgt"></script>
-<script src="auth-delta.js?v=2026-12-16-pin-qualquer-pc"></script>
+<script src="auth-delta.js?v=2026-12-21-refresh-unico"></script>
 <script src="premios-equipa.js?v=2026-12-18-premios-mes-aberto"></script>
 <script src="ferias.js?v=2026-12-18-ferias-historico"></script>
 <script src="vendas-volume-familias.js"></script>
@@ -5216,6 +5216,8 @@ try { window.ensureAuthAccessToken = ensureAuthAccessToken; } catch (_) {}
  */
 async function fetchComAuthRetry(url, opts) {
   const base = opts && typeof opts === 'object' ? Object.assign({}, opts) : {};
+  const timeoutMs = Number(base.timeoutMs) || 0;
+  delete base.timeoutMs;
   const method = String(base.method || 'GET').toUpperCase();
   const buildHeaders = () => {
     const extra = base.headers && typeof base.headers === 'object' ? base.headers : {};
@@ -5227,10 +5229,15 @@ async function fetchComAuthRetry(url, opts) {
       extra
     );
   };
+  const doFetch = () => {
+    const req = Object.assign({}, base, { headers: buildHeaders() });
+    if (timeoutMs > 0 && typeof fetchWithTimeout === 'function') return fetchWithTimeout(url, req, timeoutMs);
+    return fetch(url, req);
+  };
   try {
     if (typeof ensureAuthAccessToken === 'function') await ensureAuthAccessToken();
   } catch (_) {}
-  let res = await fetch(url, Object.assign({}, base, { headers: buildHeaders() }));
+  let res = await doFetch();
   if (res.status === 401 || res.status === 403) {
     try {
       let ok = false;
@@ -5245,13 +5252,30 @@ async function fetchComAuthRetry(url, opts) {
         ok = !!(r2 && r2.ok);
       }
       if (ok) {
-        res = await fetch(url, Object.assign({}, base, { headers: buildHeaders() }));
+        res = await doFetch();
+      } else if (typeof avisarSessaoAuthCaiu === 'function') {
+        avisarSessaoAuthCaiu();
       }
     } catch (_) {}
   }
   return res;
 }
 try { window.fetchComAuthRetry = fetchComAuthRetry; } catch (_) {}
+
+let _avisoSessaoCaiu = false;
+/** Sessão cloud caiu com o utilizador ainda dentro da app: pede login em vez de lista vazia. */
+function avisarSessaoAuthCaiu() {
+  if (_avisoSessaoCaiu) return;
+  if (typeof sessaoAuthValida === 'function' && sessaoAuthValida()) return;
+  const nome = (typeof getUtilizadorAtual === 'function') ? getUtilizadorAtual() : '';
+  if (!nome) return;
+  _avisoSessaoCaiu = true;
+  try { localStorage.removeItem('dfb_utilizador'); } catch (_) {}
+  try { if (typeof limparUserPinSessao === 'function') limparUserPinSessao(); } catch (_) {}
+  try { if (typeof mostrarLoginModal === 'function') mostrarLoginModal(); } catch (_) {}
+  try { if (typeof toast === 'function') toast('Sessão expirada. Entra outra vez para carregar os clientes.', 'error'); } catch (_) {}
+}
+try { window.avisarSessaoAuthCaiu = avisarSessaoAuthCaiu; } catch (_) {}
 
 /** Headers API/Storage com JWT quando disponível. */
 function dataApiHeaders(extra) {
@@ -6126,10 +6150,11 @@ async function fetchRegistosPaginado(select = '*', order = 'criado_em.desc') {
   let all = [], offset = 0;
   // Ordem estável: desempate por id evita saltar/duplicar linhas entre páginas
   const orderStable = /(?:^|,)id(?:\.|$)/i.test(order) ? order : `${order},id.asc`;
-  const headers = registosReadHeaders();
   while (true) {
     const url = `${SUPA_URL}?select=${encodeURIComponent(select)}&order=${encodeURIComponent(orderStable)}&limit=${pageSize}&offset=${offset}`;
-    const res = await fetch(url, { headers });
+    const res = (typeof fetchComAuthRetry === 'function')
+      ? await fetchComAuthRetry(url, { cache: 'no-store' })
+      : await fetch(url, { headers: registosReadHeaders() });
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const batch = await res.json();
     if (!Array.isArray(batch) || !batch.length) break;
@@ -11196,6 +11221,7 @@ function distFindRegistoForCliente(cliente, index) {
 }
 
 async function loadPendentes() {
+  _pendentesErroCarga = '';
   await sincronizarListaClientes();
   // Canal activo. Horeca: universo = cloud completa (não o cache cortado).
   // O login corta depois: Hélcio só os seus; Filipe e admin vêem o canal.
@@ -11247,8 +11273,20 @@ async function loadPendentes() {
     }
   } catch(e) {
     console.error('loadPendentes error:', e);
-    toast('Erro ao carregar pendentes — tenta novamente.', 'error');
+    const semLista = !Array.isArray(listaAtiva) || !listaAtiva.length;
+    const syncFalhou = !!_listaClientesSyncErro;
+    _pendentesErroCarga = (syncFalhou || semLista || /HTTP 401|HTTP 403/.test(String(e && e.message || e)))
+      ? 'Não consegui ler os clientes. A sessão pode ter expirado — entra outra vez.'
+      : 'Erro ao carregar pendentes — tenta novamente.';
+    toast(_pendentesErroCarga, 'error');
     pendentesData = [];
+    if (typeof avisarSessaoAuthCaiu === 'function') avisarSessaoAuthCaiu();
+  }
+
+  if (!_pendentesErroCarga && _listaClientesSyncErro && (!Array.isArray(listaAtiva) || !listaAtiva.length)) {
+    _pendentesErroCarga = 'Não consegui ler os clientes. A sessão pode ter expirado — entra outra vez.';
+    toast(_pendentesErroCarga, 'error');
+    if (typeof avisarSessaoAuthCaiu === 'function') avisarSessaoAuthCaiu();
   }
 
   fillVendedorSelectCanal('pending-filter-vendedor', {
@@ -11817,10 +11855,14 @@ function renderPendentes() {
   const comCarga = isDist ? normais.filter(c => hasCargaFn(c)).length : 0;
   const countEl = document.getElementById('pending-count-badge');
   if (countEl) {
-    let txt = `${normais.length} por registar`;
-    if (comCarga) txt += ` · ${comCarga} com carga`;
-    if (revisao.length) txt += ` · ⚠ ${revisao.length} precisam revisão`;
-    countEl.textContent = txt;
+    if (_pendentesErroCarga) {
+      countEl.textContent = 'Não carregou';
+    } else {
+      let txt = `${normais.length} por registar`;
+      if (comCarga) txt += ` · ${comCarga} com carga`;
+      if (revisao.length) txt += ` · ⚠ ${revisao.length} precisam revisão`;
+      countEl.textContent = txt;
+    }
   }
   const hint = document.getElementById('pending-dist-hint');
   if (hint) {
@@ -11891,7 +11933,11 @@ function renderPendentes() {
     pendingBody,
     filtered,
     renderRow,
-    '<tr><td colspan="5" style="text-align:center;padding:32px;color:var(--muted)">Nenhum cliente por registar!</td></tr>'
+    '<tr><td colspan="5" style="text-align:center;padding:32px;color:var(--muted)">'
+      + (_pendentesErroCarga
+        ? String(_pendentesErroCarga).replace(/</g, '&lt;')
+        : 'Nenhum cliente por registar!')
+      + '</td></tr>'
   );
 
   // Event delegation for Registar buttons
@@ -12955,11 +13001,14 @@ function isListaClientesChunkedMeta(data) {
  * @returns {{ lista: Array, ts: number, chunked: boolean } | null}
  */
 async function fetchListaClientesRemota() {
-  const res = await fetchWithTimeout(
-    `${LISTA_CLIENTES_SUPA_URL}?id=eq.${LISTA_CLIENTES_META_ID}&select=data,atualizado_em`,
-    { headers: { 'apikey': SUPA_KEY, 'Authorization': 'Bearer ' + authBearerToken() } },
-    20000
-  );
+  const metaUrl = `${LISTA_CLIENTES_SUPA_URL}?id=eq.${LISTA_CLIENTES_META_ID}&select=data,atualizado_em`;
+  const res = (typeof fetchComAuthRetry === 'function')
+    ? await fetchComAuthRetry(metaUrl, { cache: 'no-store', timeoutMs: 20000 })
+    : await fetchWithTimeout(
+      metaUrl,
+      { headers: { 'apikey': SUPA_KEY, 'Authorization': 'Bearer ' + authBearerToken() } },
+      20000
+    );
   if (!res.ok) throw new Error('HTTP ' + res.status);
   const rows = await res.json();
   if (!rows.length || rows[0].data == null) return null;
@@ -12984,11 +13033,14 @@ async function fetchListaClientesRemota() {
   // PostgREST: id=in.(v1__0,v1__1,…)
   const inList = ids.map(id => `"${id}"`).join(',');
   // ~8MB / 29k clientes — timeout generoso, mas nunca infinito
-  const cres = await fetchWithTimeout(
-    `${LISTA_CLIENTES_SUPA_URL}?id=in.(${inList})&select=id,data,atualizado_em`,
-    { headers: { 'apikey': SUPA_KEY, 'Authorization': 'Bearer ' + authBearerToken() } },
-    60000
-  );
+  const chunkUrl = `${LISTA_CLIENTES_SUPA_URL}?id=in.(${inList})&select=id,data,atualizado_em`;
+  const cres = (typeof fetchComAuthRetry === 'function')
+    ? await fetchComAuthRetry(chunkUrl, { cache: 'no-store', timeoutMs: 60000 })
+    : await fetchWithTimeout(
+      chunkUrl,
+      { headers: { 'apikey': SUPA_KEY, 'Authorization': 'Bearer ' + authBearerToken() } },
+      60000
+    );
   if (!cres.ok) throw new Error('Chunks HTTP ' + cres.status);
   const chunkRows = await cres.json();
   const byId = new Map((chunkRows || []).map(r => [r.id, r]));
@@ -13031,9 +13083,12 @@ async function limparChunksListaClientesAntigos(keepCount) {
 /** Última lista cloud lida nesta sessão — «Por Registar» usa-a mesmo que o cache local seja mais antigo. */
 let _ultimaListaClientesRemota = null;
 let _ultimaListaClientesRemotaTs = 0;
+let _listaClientesSyncErro = '';
+let _pendentesErroCarga = '';
 
 // Sincronizar lista de clientes do Supabase para armazenamento local
 async function sincronizarListaClientes() {
+  _listaClientesSyncErro = '';
   try {
     await carregarListaClientesLocalAsync();
     const remotePack = await fetchListaClientesRemota();
@@ -13076,7 +13131,11 @@ async function sincronizarListaClientes() {
     // Antes, um browser com lista parcial (ex. só Horeca) podia sobrescrever o remoto completo.
     // A publicação só ocorre em confirmarCargaSAP (e toast se falhar).
     return false;
-  } catch(e) { console.warn('sincronizarListaClientes:', e); return false; }
+  } catch(e) {
+    _listaClientesSyncErro = (e && e.message) ? e.message : String(e);
+    console.warn('sincronizarListaClientes:', e);
+    return false;
+  }
 }
 
 /**
@@ -43963,6 +44022,7 @@ function confirmarLoginComNome(nome, opts) {
     return;
   }
   localStorage.setItem('dfb_utilizador', n);
+  _avisoSessaoCaiu = false;
   limparUserPinSessao();
   if (o.pinOk && typeof marcarUserPinSessaoOk === 'function') {
     try { marcarUserPinSessaoOk(n); } catch (_) {}
