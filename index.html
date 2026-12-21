@@ -6547,6 +6547,52 @@ function codClienteAindaActivo(cod) {
 }
 
 let scEncerramentosPendentes = new Map();
+/** Pedidos acabados de gravar nesta sessão — o reload não os pode apagar. */
+const _encerramentosLocais = new Map();
+let _encerramentosLoadGen = 0;
+
+function encerramentoTemRegisto(cod) {
+  const k = normCod(cod);
+  if (!k || k === '0') return false;
+  return (allData || []).some(r => normCod(r && r.cod) === k);
+}
+
+function encerramentoGuardarLocal(row) {
+  const k = normCod(row && row.cod);
+  if (!k || k === '0') return;
+  _encerramentosLocais.set(k, row);
+  scEncerramentosPendentes.set(k, row);
+}
+
+function encerramentoEsquecerLocal(cod) {
+  const k = normCod(cod);
+  if (!k) return;
+  _encerramentosLocais.delete(k);
+  scEncerramentosPendentes.delete(k);
+}
+
+function encerramentoJuntarLocais() {
+  for (const [k, row] of _encerramentosLocais) {
+    if (!scEncerramentosPendentes.has(k)) scEncerramentosPendentes.set(k, row);
+  }
+}
+
+/** Escrita autenticada: o JWT fresco vem do fetchComAuthRetry, sem congelar o token no spread. */
+async function encerramentoFetch(url, opts) {
+  const extra = (opts && opts.headers && typeof opts.headers === 'object') ? opts.headers : {};
+  const headers = Object.assign({ 'Content-Type': 'application/json', Prefer: 'return=minimal' }, extra);
+  const req = Object.assign({}, opts || {}, { headers });
+  if (typeof fetchComAuthRetry === 'function') return fetchComAuthRetry(url, req);
+  return fetch(url, Object.assign({}, req, { headers: Object.assign({}, HEADERS, headers) }));
+}
+
+async function encerramentoExigirOk(res, label) {
+  if (res && res.ok) return res;
+  let detail = '';
+  try { detail = await res.text(); } catch (_) {}
+  const status = res && res.status ? res.status : '?';
+  throw new Error((label || 'Pedido') + ' falhou (HTTP ' + status + ')' + (detail ? ': ' + String(detail).slice(0, 160) : ''));
+}
 
 async function apagarEncerradosPorIds(ids) {
   if (!ids.length) return;
@@ -6584,20 +6630,38 @@ async function limparDadosExtrasAnulados(cods) {
 
 async function loadSCEncerramentosPendentes(forceRefresh = false) {
   if (!forceRefresh && sessionCacheFresh('encerramentos') && _sessionCacheTs.encerramentos) {
-    return;
+    encerramentoJuntarLocais();
+    return true;
   }
   return sessionCacheRun('encerramentos', async () => {
+    const gen = ++_encerramentosLoadGen;
     try {
-      const res = await fetch(`${ENCERRADOS_URL}?select=*&order=criado_em.desc`, { headers: HEADERS });
+      const url = `${ENCERRADOS_URL}?select=*&order=criado_em.desc`;
+      const res = (typeof fetchComAuthRetry === 'function')
+        ? await fetchComAuthRetry(url, { cache: 'no-store' })
+        : await fetch(url, { headers: registosReadHeaders(), cache: 'no-store' });
+      if (!res.ok) {
+        console.warn('loadSCEncerramentosPendentes: HTTP', res.status);
+        encerramentoJuntarLocais();
+        return false;
+      }
       const dados = await res.json();
-      if (!Array.isArray(dados)) return;
-      scEncerramentosPendentes = new Map();
+      if (!Array.isArray(dados)) {
+        encerramentoJuntarLocais();
+        return false;
+      }
+      if (gen !== _encerramentosLoadGen) {
+        encerramentoJuntarLocais();
+        return true;
+      }
+      const next = new Map();
       const idsApagar = [];
       const seen = new Set();
       for (const d of dados) {
         const k = normCod(d.cod);
         if (!k) continue;
-        if (!codClienteAindaActivo(k)) {
+        // Cliente ainda com registo na app: não apagar o pedido só porque a lista SAP falhou o código.
+        if (!codClienteAindaActivo(k) && !encerramentoTemRegisto(k) && !_encerramentosLocais.has(k)) {
           if (d.id) idsApagar.push(d.id);
           continue;
         }
@@ -6606,12 +6670,22 @@ async function loadSCEncerramentosPendentes(forceRefresh = false) {
           continue;
         }
         seen.add(k);
-        scEncerramentosPendentes.set(k, d);
+        next.set(k, d);
+        if (_encerramentosLocais.has(k)) _encerramentosLocais.delete(k);
       }
+      if (gen !== _encerramentosLoadGen) {
+        encerramentoJuntarLocais();
+        return true;
+      }
+      scEncerramentosPendentes = next;
+      encerramentoJuntarLocais();
       sessionCacheTouch('encerramentos');
       if (idsApagar.length) await apagarEncerradosPorIds(idsApagar);
+      return true;
     } catch(e) {
       console.warn('loadSCEncerramentosPendentes:', e.message);
+      encerramentoJuntarLocais();
+      return false;
     }
   });
 }
@@ -6623,7 +6697,7 @@ let _encPendIdxBuilt = -1;
 
 function clienteTemEncerramentoPendente(cod) {
   const k = normCod(cod);
-  if (scEncerramentosPendentes.has(k)) return true;
+  if (scEncerramentosPendentes.has(k) || _encerramentosLocais.has(k)) return true;
   if (_encPendIdxSrc !== allData || _encPendIdxBuilt !== _encPendIdxGen) {
     const set = new Set();
     const seen = new Set();
@@ -6643,7 +6717,31 @@ function clienteTemEncerramentoPendente(cod) {
 function getSCEncerramentosPendentesLista(vendFilt) {
   const scope = typeof getVendedorScope === 'function' ? getVendedorScope() : null;
   const vend = scope || vendFilt || '';
-  let lista = [...scEncerramentosPendentes.values()];
+  const byCod = new Map();
+  for (const d of scEncerramentosPendentes.values()) {
+    const k = normCod(d && d.cod);
+    if (k) byCod.set(k, d);
+  }
+  for (const d of _encerramentosLocais.values()) {
+    const k = normCod(d && d.cod);
+    if (k && !byCod.has(k)) byCod.set(k, d);
+  }
+  // O painel lê clientes_encerrados; se o POST falhou e o registo ficou marcado, o cliente continua visível.
+  for (const r of (allData || [])) {
+    if (!r || r.encerramento_pendente !== true) continue;
+    const k = normCod(r.cod);
+    if (!k || byCod.has(k)) continue;
+    byCod.set(k, {
+      cod: r.cod,
+      nome: r.nome,
+      cep: r.cep,
+      vendedor: r.vendedor,
+      motivo: r.encerramento_motivo || '—',
+      solicitado_por: '',
+      criado_em: r.atualizado_em || r.criado_em || null,
+    });
+  }
+  let lista = [...byCod.values()];
   if (typeof filterByUtilizadorActivo === 'function') {
     lista = filterByUtilizadorActivo(lista, d => d && d.vendedor);
   }
@@ -6704,29 +6802,29 @@ async function cancelarPedidoEncerramento(cod, id) {
   const k = normCod(cod);
   try {
     if (id) {
-      await fetch(`${ENCERRADOS_URL}?id=eq.${id}`, {
-        method: 'DELETE', headers: { ...HEADERS, 'Prefer': 'return=minimal' }
-      });
+      await encerramentoExigirOk(await encerramentoFetch(`${ENCERRADOS_URL}?id=eq.${encodeURIComponent(id)}`, {
+        method: 'DELETE'
+      }), 'Cancelar o pedido');
     } else if (k) {
-      await fetch(`${ENCERRADOS_URL}?cod=eq.${encodeURIComponent(k)}`, {
-        method: 'DELETE', headers: { ...HEADERS, 'Prefer': 'return=minimal' }
-      });
+      await encerramentoExigirOk(await encerramentoFetch(`${ENCERRADOS_URL}?cod=eq.${encodeURIComponent(k)}`, {
+        method: 'DELETE'
+      }), 'Cancelar o pedido');
     }
     const regs = (allData || []).filter(r => normCod(r.cod) === k && r.id);
     for (const r of regs) {
-      await fetch(`${SUPA_URL}?id=eq.${r.id}`, {
+      await encerramentoExigirOk(await encerramentoFetch(`${SUPA_URL}?id=eq.${encodeURIComponent(r.id)}`, {
         method: 'PATCH',
-        headers: { ...HEADERS, 'Prefer': 'return=minimal' },
         body: JSON.stringify({ encerramento_pendente: false, encerramento_motivo: null })
-      });
-      const idx = allData.findIndex(x => x.id === r.id);
+      }), 'Repor o registo');
+      const idx = allData.findIndex(x => String(x.id) === String(r.id));
       if (idx >= 0) {
         allData[idx].encerramento_pendente = false;
         allData[idx].encerramento_motivo = null;
         _encPendIdxGen++;
       }
     }
-    scEncerramentosPendentes.delete(k);
+    encerramentoEsquecerLocal(k);
+    try { sessionCacheInvalidate('encerramentos'); } catch (_) {}
     toast('Pedido de encerramento cancelado.');
     renderTable();
     renderSemCompras();
@@ -44261,11 +44359,16 @@ async function renderEncerramentoPendente() {
   if (!el) return;
   el.innerHTML = '<div style="color:var(--muted);font-size:13px;">A carregar...</div>';
   try {
-    await loadSCEncerramentosPendentes();
+    const carregou = await loadSCEncerramentosPendentes();
     const vendFilt = typeof resolveVendFilt === 'function'
       ? resolveVendFilt('ep-vendedor')
       : (document.getElementById('ep-vendedor')?.value || '');
     const lista = getSCEncerramentosPendentesLista(vendFilt);
+    if (!lista.length && carregou === false) {
+      if (info) info.textContent = 'Não consegui ler os pedidos de encerramento.';
+      el.innerHTML = '<div style="color:var(--danger);font-size:13px;padding:40px 0;text-align:center;">Não consegui ler os pedidos de encerramento. Entra outra vez e recarrega.</div>';
+      return;
+    }
     if (info) {
       info.innerHTML = lista.length
         ? `<span style="color:#f59e0b;font-weight:600;">${lista.length} cliente${lista.length > 1 ? 's' : ''}</span> com pedido de encerramento aguardando aprovação no SAP`
@@ -44303,7 +44406,7 @@ function scAbrirEncerramentoDirecto(id, nome, cod, cep, vendedor) {
 }
 
 function abrirEncerramentoCliente() {
-  const r = allData.find(x => x.id === editingId);
+  const r = allData.find(x => String(x && x.id) === String(editingId));
   if (!r) return;
   if (bloquearEncerramentoSeDivida(r.cod)) return;
   _encerramentoRegisto = r;
@@ -44380,7 +44483,7 @@ ${remetente}${remetenteEmail ? '\n' + remetenteEmail : ''}`;
   if (remetenteEmail && !cc.some(e => String(e || '').toLowerCase() === remetenteEmail.toLowerCase())) {
     cc.push(remetenteEmail);
   }
-  await outlookAbrirEmailTexto({
+  const aberto = await outlookAbrirEmailTexto({
     to: EMAIL_DADOS_MESTRE,
     cc,
     subject: `Cancelamento de Cliente - ${r.nome}`,
@@ -44388,47 +44491,65 @@ ${remetente}${remetenteEmail ? '\n' + remetenteEmail : ''}`;
     draftName: `Encerramento_${r.cod || 'cliente'}.eml`,
     toastMsg: '✅ Pedido de encerramento — Outlook aberto com o email completo.',
   });
+  if (aberto === 'dialog') {
+    st.innerHTML = '<span style="color:var(--danger)">Fecha a caixa de diálogo do Outlook e volta a enviar.</span>';
+    return;
+  }
 
-  // Marcar registo como encerramento pendente no Supabase (se tiver id)
+  // Marcar registo e gravar o pedido. Um 401 não pode passar por sucesso.
+  st.innerHTML = '<span style="color:var(--muted)">A guardar o pedido…</span>';
   try {
     if (r.id) {
-      await fetch(`${SUPA_URL}?id=eq.${r.id}`, {
+      await encerramentoExigirOk(await encerramentoFetch(`${SUPA_URL}?id=eq.${encodeURIComponent(r.id)}`, {
         method: 'PATCH',
-        headers: { ...HEADERS, 'Prefer': 'return=minimal' },
         body: JSON.stringify({ encerramento_pendente: true, encerramento_motivo: motivoFinal })
-      });
-      const idx = allData.findIndex(x => x.id === r.id);
+      }), 'Marcar o registo');
+      const idx = allData.findIndex(x => String(x && x.id) === String(r.id));
       if (idx >= 0) {
         allData[idx].encerramento_pendente = true;
         allData[idx].encerramento_motivo = motivoFinal;
         _encPendIdxGen++;
       }
     }
-    // Guardar na tabela de encerrados
-    await fetch('https://qnscwppgljobelplgbkp.supabase.co/rest/v1/clientes_encerrados', {
-      method: 'POST',
-      headers: { ...HEADERS, 'Prefer': 'return=minimal' },
-      body: JSON.stringify({
-        cod: r.cod, nome: r.nome, cep: r.cep,
-        vendedor: r.vendedor, motivo: motivoFinal,
-        solicitado_por: getUtilizadorAtual()
-      })
-    });
-    scEncerramentosPendentes.set(normCod(r.cod), {
+    const pedido = {
       cod: r.cod, nome: r.nome, cep: r.cep,
       vendedor: r.vendedor, motivo: motivoFinal,
-      solicitado_por: getUtilizadorAtual(),
-      criado_em: new Date().toISOString()
+      solicitado_por: getUtilizadorAtual()
+    };
+    const postRes = await encerramentoFetch(ENCERRADOS_URL, {
+      method: 'POST',
+      headers: { Prefer: 'return=representation' },
+      body: JSON.stringify(pedido)
     });
+    if (!(postRes && (postRes.ok || postRes.status === 409))) {
+      await encerramentoExigirOk(postRes, 'Guardar o pedido de encerramento');
+    }
+    let gravado = null;
+    try {
+      const rows = await postRes.json();
+      if (Array.isArray(rows) && rows[0]) gravado = rows[0];
+      else if (rows && rows.cod) gravado = rows;
+    } catch (_) {}
+    encerramentoGuardarLocal(Object.assign({
+      criado_em: new Date().toISOString()
+    }, pedido, gravado || {}));
+    _encerramentosLoadGen++;
+    try { sessionCacheInvalidate('encerramentos'); } catch (_) {}
+    await loadSCEncerramentosPendentes(true);
+    encerramentoJuntarLocais();
     renderTable();
     renderSemCompras();
-    renderEncerramentoPendente();
+    fecharEncerramento();
+    const modal = document.getElementById('modal-overlay');
+    if (modal && modal.classList.contains('open') && typeof closeModal === 'function') closeModal();
+    if (typeof showAnalise === 'function') showAnalise('encerramento-pendente');
+    else await renderEncerramentoPendente();
     toast('✅ Pedido de encerramento enviado.');
   } catch(e) {
     console.warn('Erro ao marcar encerramento:', e.message);
+    st.innerHTML = '<span style="color:var(--danger)">O email abriu, mas o pedido não ficou na lista. Tenta outra vez.</span>';
+    toast('O email abriu, mas o cliente não entrou em Encerramento pendente.', 'error');
   }
-
-  fecharEncerramento();
 }
 
 // ─── PASSAR A CONTENCIOSO ────────────────────────────
