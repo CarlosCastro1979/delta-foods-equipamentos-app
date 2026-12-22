@@ -563,6 +563,44 @@ check('Ricardo: 8677,09 da Cencosud lança-se em Dez/2026 e o comentário fica n
   assert.equal(fev.saldo, -6677.09);
 });
 
+check('Emanuel Dez/2026: 1425,46 da devolução de máquinas da Rubi', () => {
+  assert.equal(Math.round(35636.38 * 0.04 * 100) / 100, 1425.46);
+  const aj = ajusteComissaoRc('Emanuel Valle', '2026-12');
+  assert.equal(aj.valor, -1425.46);
+  assert.equal(aj.motivo, 'Devolução de máquinas da Rubi (R$ 35.636,38). Comissão já paga');
+  assert.equal(ajusteComissaoRc('Emanuel Valle', '2026-11').valor, 0);
+  const mapa = mapaDeLinhasComissaoRc([
+    { pessoa: 'EMANUEL VALLE', cod: '410730', nome: 'Rubi Distribuidora' },
+  ]);
+  const store = { meses: { '2026-11': mesFatur('410730', 10000) } };
+  const nov = estadoMensalComissaoRc(mapa, store, '2026-11').linhas[0];
+  assert.equal(nov.comissao, 400);
+  assert.equal(nov.ajuste, 0);
+  assert.equal(nov.aPagar, 400);
+  assert.equal(nov.saldo, 0);
+  const dez = estadoMensalComissaoRc(mapa, store, '2026-12').linhas[0];
+  assert.equal(dez.comissao, 0);
+  assert.equal(dez.ajuste, -1425.46);
+  assert.equal(dez.abatimento, 1425.46);
+  assert.equal(dez.aPagar, 0);
+  assert.equal(dez.saldo, -1425.46);
+  assert.ok(dez.comentario.includes('Rubi'));
+  assert.ok(dez.comentario.includes('35.636,38'));
+  const depois = {
+    meses: {
+      '2026-12': mesFatur('410730', 0),
+      '2027-01': mesFatur('410730', 50000),
+    },
+  };
+  const jan = estadoMensalComissaoRc(mapa, depois, '2027-01').linhas[0];
+  assert.equal(jan.comissao, 2000);
+  assert.equal(jan.ajuste, 0);
+  assert.equal(jan.abatimento, 1425.46);
+  assert.equal(jan.aPagar, 574.54);
+  assert.equal(jan.saldo, 0);
+  assert.ok(jan.comentario.includes('Rubi'));
+});
+
 check('Álvaro Dez/2026: 748,32 das máquinas bonificadas do Grupo Opção', () => {
   const aj = ajusteComissaoRc('Álvaro Mesquita', '2026-12');
   assert.equal(aj.valor, -748.32);

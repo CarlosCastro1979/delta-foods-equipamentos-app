@@ -45,6 +45,12 @@
       valor: -748.32,
       motivo: 'Máquinas bonificadas do Grupo Opção',
     },
+    {
+      nome: 'EMANUEL VALLE',
+      ym: '2026-12',
+      valor: -1425.46,
+      motivo: 'Devolução de máquinas da Rubi (R$ 35.636,38). Comissão já paga',
+    },
   ];
   /** NPess do vendedor Diogo Oliveira. Qualquer um destes, ou um nome com «Diogo», fica de fora. */
   var COMISSAO_RC_NPESS_DIOGO = {
