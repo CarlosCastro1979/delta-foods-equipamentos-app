@@ -1358,7 +1358,7 @@ function testCargaLeve() {
   const on = html.slice(onIni, onFim > onIni ? onFim : onIni + 8000);
   assert(on.includes('await nfeHidrateMeta()') && !on.includes('await nfeHidrate()'), 'a carga do ZIP não descarrega os PDF já gravados');
   assert(on.includes('nfePdfsPorTratar') && on.includes('nfePersistirAcrescimo'), 'a carga só junta e grava as notas novas');
-  assert(on.includes('nfePdfsPorTratar(notasParaPdf, pdfs, { naNuvem: naNuvem })') && on.includes('nfeChavesComPdfNaNuvem'), 'a carga vê na nuvem o que falta, não no índice antigo');
+  assert(on.includes('nfePdfsPorTratar(notasParaPdf, pdfs, { naNuvem: naNuvem })') && on.includes('nfeChavesComPdfComPrazo('), 'a carga vê na nuvem o que falta, não no índice antigo');
   assert(on.includes('nfeAplicarIndicePdfNasNotas'), 'antes do ZIP sincroniza marcas a partir do índice (só acrescenta)');
   assert(!on.includes('await nfePersistir(') && !on.includes('nfeLerPdfsNuvem'), 'a carga do ZIP não reenvia nem relê o arquivo de PDF');
   assert(on.includes('nfeArquivoNotas()') && on.includes('nfeAplicarHotPath(reap.notas)'), 'o ZIP junta ao arquivo completo e volta ao hot path');
@@ -2719,6 +2719,10 @@ async function testPdfArquivo(notaLeve, chave, item, junto, blobs) {
   assert(/motivo do storage/.test(u.api.getStatus()), 'o motivo da recusa fica visível em Dados, veio ' + u.api.getStatus());
   await u.api.nfeAbrirPdf(chave);
   assert(await abriu(u.api) && nega.puts.length === 5, 'com a cópia parada o PDF abre pelo arquivo');
+  const semPermissao = nuvemPdf(arquivo(40, 3, 0), { recusaPut: 'new row violates row-level security policy' });
+  u = usar(semPermissao, true);
+  await u.api.nfeMigrarPdfsParaStorage();
+  assert(semPermissao.puts.length > 0 && semPermissao.puts.length <= 2, 'sem permissão pára à primeira nota, veio ' + semPermissao.puts.length);
   global.isAdmin = () => false;
 }
 
