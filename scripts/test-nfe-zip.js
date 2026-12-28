@@ -1375,10 +1375,12 @@ function testCargaLeve() {
   const carregar = html.slice(carregarIni, carregarFim > carregarIni ? carregarFim : carregarIni + 4000);
   assert(carregar.includes('nfeStorageGetPdf'), 'o clique pede o ficheiro individual');
   assert(carregar.includes('nfePdfPorSondaDeTodosOsBlocos'), 'se o ficheiro e o índice falham, o clique sonda o bloco da chave');
-  assert(!carregar.includes('nfeLerBytesBlocosRecentes'), 'o clique não varre os blocos');
-  assert(!carregar.includes('maxBlocos: idsRec.length'), 'o clique não percorre o arquivo inteiro');
+  assert(carregar.includes('nfePdfLendoBlocosAteAchar'), 'se a sonda falha, o clique lê os blocos até achar a nota');
+  assert(html.includes('async function nfePdfLendoBlocosAteAchar('), 'leitura sequencial dos blocos existe');
+  assert(!carregar.includes('nfeLerPdfsNuvem'), 'o clique não descarrega o arquivo inteiro de uma vez');
   assert(html.includes('async function nfeListarIdsChunksPdf(') && html.includes('nfeListarIdsChunksPdf'), 'procura usa IDs reais dos blocos');
   assert(html.includes('nfeChunksPdfRecentes') && html.includes('nfeFetchJsonPdfSoft'), 'fallback recente + soft 400');
+  assert(html.includes('nfeRenovarSessaoPdf') && html.includes('nfeStorageSessaoRecusada'), 'PDF no storage renova a sessão quando o POST volta 400');
   assert(html.includes('nfeFiltrosCsPdfChave'), 'cs com variantes data/pdfs');
   assert(!html.includes('data%3A%3Atext=like') && !html.includes('nfeProcurarChunkPorTexto'), 'sem data::text (404 no PostgREST)');
   assert(html.includes('nfeFiltrosCsPdfChave') && html.includes("JSON.stringify({ chave: s })"), 'cs tenta também contenção em objecto');
@@ -2422,15 +2424,17 @@ async function testPdfTabletNuvem() {
   const indBlob = blobs.find(b => b && b.size > 0);
   assert(indBlob && Buffer.from(await indBlob.arrayBuffer()).equals(junto), 'o índice abre o PDF junto');
 
-  // Sem chave no índice: 300 blocos não se descarregam no clique.
+  // Sem chave no índice e cs vazio: lê do bloco mais novo e pára quando acha o PDF.
   const fetchesMuitos = [];
   blobs.length = 0;
   global._nfePdfChunks = 300;
   global._nfeIndicePdfMem = null;
+  global._nfePdfIdsCache = null;
   global.isAdmin = function () { return false; };
   global.fetch = async (url) => {
     fetchesMuitos.push(String(url));
     const u = String(url);
+    if (u.indexOf('/nfe-pdf/') >= 0) return { ok: false, status: 400, clone() { return this; }, text: async () => '{"statusCode":"404","error":"not_found","code":"NoSuchKey"}' };
     if (u.indexOf('nfe_pdfs_indice') >= 0) {
       return { ok: true, status: 200, json: async () => [{ data: { __format: 'nfe_pdfs_indice', ate: 299, cobre: 300, chunks: {} } }] };
     }
@@ -2439,7 +2443,13 @@ async function testPdfTabletNuvem() {
       for (let i = 0; i < 300; i++) ids.push({ id: 'nfe_pdfs_' + i });
       return { ok: true, status: 200, json: async () => ids };
     }
-    if (u.indexOf('select=data') >= 0) return { ok: true, status: 200, json: async () => chunk };
+    if (u.indexOf('cs.') >= 0) return { ok: true, status: 200, json: async () => [] };
+    if (u.indexOf('id=eq.nfe_pdfs_299') >= 0 && u.indexOf('select=data') >= 0) {
+      return { ok: true, status: 200, json: async () => chunk };
+    }
+    if (u.indexOf('select=data') >= 0) {
+      return { ok: true, status: 200, json: async () => [{ data: { __format: 'nfe_pdfs', pdfs: [] } }] };
+    }
     return { ok: true, status: 200, json: async () => [] };
   };
   const toastsMuitos = [];
@@ -2447,9 +2457,47 @@ async function testPdfTabletNuvem() {
   const apiMuitos = loadNfeUi([notaLeve()], '', 'nfe');
   await apiMuitos.nfeAbrirPdf(chave);
   const dadosMuitos = fetchesMuitos.filter(u => /nfe_pdfs_\d+/.test(u) && u.indexOf('select=data') >= 0);
-  assert(dadosMuitos.length === 0, '300 blocos não se descarregam no clique, veio ' + dadosMuitos.length + ' ' + fetchesMuitos.slice(0, 8).join('|'));
-  assert(toastsMuitos.some(t => /ficheiro individual/i.test(t)), 'sem ficheiro não varre os 300 blocos, veio ' + toastsMuitos.join('|'));
-  assert(!blobs.some(b => b && b.size > 0), 'sem ficheiro não finge um PDF');
+  assert(dadosMuitos.length === 1 && dadosMuitos[0].indexOf('nfe_pdfs_299') >= 0, 'cs vazio lê só o bloco mais novo até achar, veio ' + dadosMuitos.join('|'));
+  assert(!toastsMuitos.some(t => /ficheiro individual|não tem PDF|A preparar/i.test(t)), 'bloco lido abre o PDF mesmo com cs vazio, veio ' + toastsMuitos.join('|'));
+  assert(String(apiMuitos.el('nfe-pdf-overlay-body').innerHTML).indexOf('blob:nfe-teste') >= 0, 'o PDF do bloco lido aparece no overlay');
+  const muitosBlob = blobs.find(b => b && b.size > 0);
+  assert(muitosBlob && Buffer.from(await muitosBlob.arrayBuffer()).equals(junto), 'abre o PDF junto quando o filtro cs não encontra a chave');
+
+  // cs vazio e a nota não está no bloco mais novo: continua até o bloco certo.
+  const fetchesVelho = [];
+  blobs.length = 0;
+  global._nfePdfChunks = 3;
+  global._nfeIndicePdfMem = null;
+  global._nfePdfIdsCache = null;
+  global.fetch = async (url) => {
+    fetchesVelho.push(String(url));
+    const u = String(url);
+    if (u.indexOf('/nfe-pdf/') >= 0) return { ok: false, status: 400, clone() { return this; }, text: async () => '{"statusCode":"404","error":"not_found","code":"NoSuchKey"}' };
+    if (u.indexOf('nfe_pdfs_indice') >= 0) {
+      return { ok: true, status: 200, json: async () => [{ data: { __format: 'nfe_pdfs_indice', ate: 2, cobre: 3, chunks: {} } }] };
+    }
+    if (u.indexOf('id=like.') >= 0 && u.indexOf('select=id') >= 0) {
+      return { ok: true, status: 200, json: async () => [{ id: 'nfe_pdfs_0' }, { id: 'nfe_pdfs_1' }, { id: 'nfe_pdfs_2' }] };
+    }
+    if (u.indexOf('cs.') >= 0) return { ok: true, status: 200, json: async () => [] };
+    if (u.indexOf('id=eq.nfe_pdfs_0') >= 0 && u.indexOf('select=data') >= 0) {
+      return { ok: true, status: 200, json: async () => chunk };
+    }
+    if (u.indexOf('select=data') >= 0) {
+      return { ok: true, status: 200, json: async () => [{ data: { __format: 'nfe_pdfs', pdfs: [] } }] };
+    }
+    return { ok: true, status: 200, json: async () => [] };
+  };
+  const toastsVelho = [];
+  global.toast = (m) => { toastsVelho.push(String(m)); };
+  const apiVelho = loadNfeUi([notaLeve()], '', 'nfe');
+  await apiVelho.nfeAbrirPdf(chave);
+  const dadosVelho = fetchesVelho.filter(u => /nfe_pdfs_\d+/.test(u) && u.indexOf('select=data') >= 0);
+  assert(dadosVelho.length === 3, 'lê os blocos até achar a nota antiga, veio ' + dadosVelho.join('|'));
+  assert(dadosVelho[0].indexOf('nfe_pdfs_2') >= 0 && dadosVelho[2].indexOf('nfe_pdfs_0') >= 0, 'começa no bloco mais novo, veio ' + dadosVelho.join('|'));
+  assert(!toastsVelho.some(t => /ficheiro individual|não tem PDF|A preparar/i.test(t)), 'nota no bloco antigo abre, veio ' + toastsVelho.join('|'));
+  const velhoBlob = blobs.find(b => b && b.size > 0);
+  assert(velhoBlob && Buffer.from(await velhoBlob.arrayBuffer()).equals(junto), 'abre o PDF junto da nota que o cs não achou');
 
   // Índice stale: o bloco indicado não tem a chave. A sonda acha o bloco certo e abre o PDF.
   const fetchesStaleAchado = [];
@@ -2460,7 +2508,7 @@ async function testPdfTabletNuvem() {
   global.fetch = async (url) => {
     fetchesStaleAchado.push(String(url));
     const u = String(url);
-    if (u.indexOf('/nfe-pdf/') >= 0) return { ok: false, status: 404 };
+    if (u.indexOf('/nfe-pdf/') >= 0) return { ok: false, status: 400, clone() { return this; }, text: async () => '{"statusCode":"404","error":"not_found","code":"NoSuchKey"}' };
     if (u.indexOf('nfe_pdfs_indice') >= 0) {
       return { ok: true, status: 200, json: async () => [{ data: { __format: 'nfe_pdfs_indice', ate: 7, cobre: 8, chunks: { [chave]: 0 } } }] };
     }
@@ -2501,7 +2549,7 @@ async function testPdfTabletNuvem() {
   global.fetch = async (url) => {
     fetchesStale.push(String(url));
     const u = String(url);
-    if (u.indexOf('/nfe-pdf/') >= 0) return { ok: false, status: 404 };
+    if (u.indexOf('/nfe-pdf/') >= 0) return { ok: false, status: 400, clone() { return this; }, text: async () => '{"statusCode":"404","error":"not_found","code":"NoSuchKey"}' };
     if (u.indexOf('nfe_pdfs_indice') >= 0) {
       return { ok: true, status: 200, json: async () => [{ data: { __format: 'nfe_pdfs_indice', ate: 0, cobre: 0, chunks: { [chave]: 0 } } }] };
     }
@@ -2536,7 +2584,7 @@ async function testPdfTabletNuvem() {
     const u = String(url);
     const method = opts && opts.method ? String(opts.method).toUpperCase() : 'GET';
     if (method === 'POST') return { ok: true, status: 200, json: async () => [] };
-    if (u.indexOf('/nfe-pdf/') >= 0) return { ok: false, status: 404 };
+    if (u.indexOf('/nfe-pdf/') >= 0) return { ok: false, status: 400, clone() { return this; }, text: async () => '{"statusCode":"404","error":"not_found","code":"NoSuchKey"}' };
     if (u.indexOf('nfe_pdf_storage_mig') >= 0) {
       return { ok: true, status: 200, json: async () => [{ data: { __format: 'nfe_pdf_storage_mig', ok: ['nfe_pdfs_0', 'nfe_pdfs_2'], falha: [] } }] };
     }
@@ -2575,7 +2623,7 @@ async function testPdfTabletNuvem() {
     const u = String(url);
     const method = opts && opts.method ? String(opts.method).toUpperCase() : 'GET';
     if (method === 'POST') return { ok: true, status: 200, json: async () => [] };
-    if (u.indexOf('/nfe-pdf/') >= 0) return { ok: false, status: 404 };
+    if (u.indexOf('/nfe-pdf/') >= 0) return { ok: false, status: 400, clone() { return this; }, text: async () => '{"statusCode":"404","error":"not_found","code":"NoSuchKey"}' };
     if (u.indexOf('nfe_pdf_storage_mig') >= 0) {
       return { ok: true, status: 200, json: async () => [{ data: { __format: 'nfe_pdf_storage_mig', ok: ['nfe_pdfs_0', 'nfe_pdfs_1', 'nfe_pdfs_2'], falha: [] } }] };
     }
@@ -2615,7 +2663,7 @@ async function testPdfTabletNuvem() {
       puts.push(u);
       return { ok: true, status: 200 };
     }
-    if (u.indexOf('/nfe-pdf/') >= 0) return { ok: false, status: 404 };
+    if (u.indexOf('/nfe-pdf/') >= 0) return { ok: false, status: 400, clone() { return this; }, text: async () => '{"statusCode":"404","error":"not_found","code":"NoSuchKey"}' };
     if (method === 'POST') return { ok: true, status: 200, json: async () => [] };
     if (u.indexOf('id=like.') >= 0 && u.indexOf('select=id') >= 0) {
       return { ok: true, status: 200, json: async () => [{ id: 'nfe_pdfs_0' }, { id: 'nfe_pdfs_1' }, { id: 'nfe_pdfs_2' }] };
