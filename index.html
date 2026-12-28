@@ -19559,12 +19559,12 @@ function nfeCatalogoCompletar(blocos) {
 }
 
 /** `completo` só é true quando todos os blocos foram mesmo vistos: aí «não achei» quer dizer que não está. */
-async function nfeLocalizarBlocosPdf(ch) {
+async function nfeLocalizarBlocosPdf(ch, soConhecidos) {
   await nfeCatalogoLer();
   const blocos = await nfeCatalogoBlocos();
   const achar = () => blocos.filter(b => nfeCatalogoConhece(b) && _nfeCat[b.id].c.indexOf(ch) >= 0).map(b => b.id);
   let ids = achar();
-  if (!ids.length && !blocos.every(nfeCatalogoConhece)) {
+  if (!ids.length && !soConhecidos && !blocos.every(nfeCatalogoConhece)) {
     const obra = nfeCatalogoCompletar(blocos);
     await Promise.race([
       new Promise(pronto => { obra.espera.push({ ch: ch, pronto: pronto }); }),
@@ -19591,6 +19591,20 @@ async function nfeLerPdfDoBloco(ch, id) {
   }
   const map = nfeMapaDeRowsPdf([{ data: { __format: 'nfe_pdfs', pdfs: [item] } }]);
   return nfeMapaTemBytes(map, ch) ? map : null;
+}
+
+async function nfeAbrirDosBlocos(ch, ids) {
+  for (let i = 0; i < ids.length; i++) {
+    const map = await nfeLerPdfDoBloco(ch, ids[i]);
+    if (!map) continue;
+    const hit = nfeMapaHitPdf(map, ch);
+    if (typeof _nfePdfsNuvem === 'object' && _nfePdfsNuvem) _nfePdfsNuvem[ch] = hit;
+    nfeGuardarHitNoIdb(ch, hit);
+    const b64 = hit.juntoB64 || hit.pdfJuntoBase64 || hit.b64 || hit.pdfBase64 || hit.boletoB64 || hit.boletoBase64;
+    if (b64) nfeStoragePutPdf(ch, b64).then(() => {}, () => {});
+    return map;
+  }
+  return null;
 }
 
 /** O índice antigo dizia que o PDF existia e não existe: sem isto, voltar a carregar o ZIP saltava a nota. */
@@ -20025,8 +20039,9 @@ async function nfeMigrarPdfsParaStorage() {
 /**
  * O tablet não tem o IndexedDB do PC.
  * 1) Ficheiro próprio (um GET).
- * 2) Se o índice já sabe o bloco, um GET desse bloco.
- * 3) Senão, o catálogo diz o bloco e a posição, e vem só o PDF desta nota.
+ * 2) Se o catálogo já conhece a nota, vem só o PDF dela.
+ * 3) Se é o índice antigo que sabe o bloco, um GET desse bloco.
+ * 4) Senão, completa-se o catálogo e volta-se a 2.
  */
 async function nfeCarregarPdfDaNuvem(ch) {
   const base = nfeListaUrlPdf();
@@ -20054,6 +20069,12 @@ async function nfeCarregarPdfDaNuvem(ch) {
       if (e && (e.status === 401 || e.status === 403)) return { map: {}, erro: true };
       if (e && e.rede) rede = true;
     }
+
+    try {
+      const sabido = await nfeLocalizarBlocosPdf(ch, true);
+      const mapC = await nfeAbrirDosBlocos(ch, sabido.ids);
+      if (mapC) return { map: mapC, erro: false, indiceCompleto: true };
+    } catch (_) {}
 
     let indice = null;
     let indiceFalhou = false;
@@ -20098,17 +20119,8 @@ async function nfeCarregarPdfDaNuvem(ch) {
     let loc = null;
     try {
       loc = await nfeLocalizarBlocosPdf(ch);
-      for (let i = 0; i < loc.ids.length; i++) {
-        const mapB = await nfeLerPdfDoBloco(ch, loc.ids[i]);
-        if (!mapB) continue;
-        const hitB = nfeMapaHitPdf(mapB, ch);
-        if (typeof _nfePdfsNuvem === 'object' && _nfePdfsNuvem) _nfePdfsNuvem[ch] = hitB;
-        nfeGuardarHitNoIdb(ch, hitB);
-        nfeMarcarIndicePdfChave(ch, loc.ids[i]);
-        const b64B = hitB.juntoB64 || hitB.pdfJuntoBase64 || hitB.b64 || hitB.pdfBase64 || hitB.boletoB64 || hitB.boletoBase64;
-        if (b64B) nfeStoragePutPdf(ch, b64B).then(() => {}, () => {});
-        return { map: mapB, erro: false, indiceCompleto: true };
-      }
+      const mapB = await nfeAbrirDosBlocos(ch, loc.ids);
+      if (mapB) return { map: mapB, erro: false, indiceCompleto: true };
     } catch (e) {
       console.warn('nfe pdf arquivo', e);
       return { map: {}, erro: true };

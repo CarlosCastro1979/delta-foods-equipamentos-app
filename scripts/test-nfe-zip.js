@@ -1378,7 +1378,7 @@ function testCargaLeve() {
   const carregarFim = html.indexOf('\nasync function nfePdfResolvido(', carregarIni);
   const carregar = html.slice(carregarIni, carregarFim > carregarIni ? carregarFim : carregarIni + 4000);
   assert(carregar.includes('nfeStorageGetPdf'), 'o clique pede o ficheiro individual');
-  assert(carregar.includes('nfeLocalizarBlocosPdf') && carregar.includes('nfeLerPdfDoBloco'), 'sem ficheiro nem índice, o catálogo diz o bloco e vem só o PDF da nota');
+  assert(carregar.includes('nfeLocalizarBlocosPdf') && carregar.includes('nfeAbrirDosBlocos'), 'sem ficheiro nem índice, o catálogo diz o bloco e vem só o PDF da nota');
   assert(!html.includes('nfePdfLendoBlocosAteAchar') && !html.includes('nfePdfOverlayProgresso'), 'o clique não descarrega os blocos um a um');
   assert(!carregar.includes('nfeLerPdfsNuvem'), 'o clique não descarrega o arquivo inteiro de uma vez');
   assert(html.includes('async function nfeListarIdsChunksPdf(') && html.includes('nfeListarIdsChunksPdf'), 'procura usa IDs reais dos blocos');
