@@ -438,7 +438,8 @@ function loadNfeUi(notas, canalId, pvView) {
   const api = new Function(...names, src + `
     return {
       nfePaintCanal, nfePaint, nfeHtml, nfeSetFiltro, nfeFlushPaintTexto, nfeFiltrarCanal, nfeLimparFiltroCanal,
-      nfeFiltrar, nfeLimparFiltro, nfeGravarFiltros, nfeCountHtml, nfeTabelaResumo, nfeAbrirPdf, nfePartilharWhatsapp, nfeMigrarPdfsParaStorage,
+      nfeFiltrar, nfeLimparFiltro, nfeGravarFiltros, nfeCountHtml, nfeTabelaResumo, nfeAbrirPdf, nfePartilharWhatsapp, nfeMigrarPdfsParaStorage, nfeFecharPdfOverlay,
+      getStatus: () => String(typeof _nfeStatusMsg === 'string' ? _nfeStatusMsg : ''),
       nfeIniciarPacoteWhatsapp, nfePrefetchWhatsappChaves, nfeAgendarPrefetchWhatsapp, nfeEntregarWhatsapp, nfeEhPwaStandalone,
       nfeFiltrosGeral, nfeFiltrosCanalActivos, nfeMostrarMais, nfeConteudoGeralHtml, nfeNotasDoMesEcra,
       nfeAplicarHotPath, nfeGarantirMes, nfeMesesQuentes, nfeMesAnterior, nfeMesCorrente, nfeAbrirMes, nfeMesJaCarregado,
@@ -1377,24 +1378,17 @@ function testCargaLeve() {
   const carregarFim = html.indexOf('\nasync function nfePdfResolvido(', carregarIni);
   const carregar = html.slice(carregarIni, carregarFim > carregarIni ? carregarFim : carregarIni + 4000);
   assert(carregar.includes('nfeStorageGetPdf'), 'o clique pede o ficheiro individual');
-  assert(carregar.includes('nfePdfPorSondaDeTodosOsBlocos'), 'se o ficheiro e o índice falham, o clique sonda o bloco da chave');
-  assert(carregar.includes('nfePdfLendoBlocosAteAchar'), 'se a sonda falha, o clique lê os blocos até achar a nota');
-  assert(html.includes('async function nfePdfLendoBlocosAteAchar('), 'leitura sequencial dos blocos existe');
+  assert(carregar.includes('nfeLocalizarBlocosPdf') && carregar.includes('nfeLerPdfDoBloco'), 'sem ficheiro nem índice, o catálogo diz o bloco e vem só o PDF da nota');
+  assert(!html.includes('nfePdfLendoBlocosAteAchar') && !html.includes('nfePdfOverlayProgresso'), 'o clique não descarrega os blocos um a um');
   assert(!carregar.includes('nfeLerPdfsNuvem'), 'o clique não descarrega o arquivo inteiro de uma vez');
   assert(html.includes('async function nfeListarIdsChunksPdf(') && html.includes('nfeListarIdsChunksPdf'), 'procura usa IDs reais dos blocos');
-  assert(html.includes('nfeChunksPdfRecentes') && html.includes('nfeFetchJsonPdfSoft'), 'fallback recente + soft 400');
   assert(html.includes('nfeRenovarSessaoPdf') && html.includes('nfeStorageSessaoRecusada'), 'PDF no storage renova a sessão quando o POST volta 400');
-  assert(html.includes('nfeFiltrosCsPdfChave'), 'cs com variantes data/pdfs');
   assert(!html.includes('data%3A%3Atext=like') && !html.includes('nfeProcurarChunkPorTexto'), 'sem data::text (404 no PostgREST)');
-  assert(html.includes('nfeFiltrosCsPdfChave') && html.includes("JSON.stringify({ chave: s })"), 'cs tenta também contenção em objecto');
-  assert(html.includes('nfeChunksPdfRecentes(ch, 48)'), 'fallback sonda nos recentes');
-  assert(html.includes('nfeSondarIdChunkPdf'), 'sonda select=id sem base64');
   assert(html.includes('timeoutMs: 15000') || html.includes('timeoutMs: 8000'), 'download do bloco com timeout');
   assert(html.includes('nfeMarcarIndicePdfChave'), 'grava chave no índice após achar');
   assert(html.includes('cobre') && html.includes('indiceIncompleto'), 'índice com cobre + toast honesto');
   assert(html.includes('nfeColherChavesPdf') && html.includes('scannedFrom'), 'colheita de chaves + varredura honesta');
   assert(html.includes('falhas > 0 ? cobreNovo : total') || html.includes('cobreGravar'), 'falha de lote não marca cobre=total');
-  assert(html.includes('nfeLerBytesBlocosRecentes'), 'fallback lê bytes dos blocos recentes');
   assert(html.includes('nfeMapaHitPdf'), 'lookup de chave string/número');
   assert(html.includes('nfe-pdf-overlay') && html.includes('nfePdfOverlayMostrar'), 'PDF abre no overlay da app');
   assert(html.includes('nfeEscreverPdfNaJanela') && !html.includes('popup.location.replace'), 'fallback do WhatsApp recebe iframe, não location=blob');
@@ -2399,7 +2393,7 @@ async function testPdfTabletNuvem() {
   global.toast = (m) => { toastsVazio.push(String(m)); };
   const apiVazio = loadNfeUi([notaLeve()], '', 'nfe');
   await apiVazio.nfeAbrirPdf(chave);
-  assert(toastsVazio.some(t => /ficheiro individual|não tem o PDF na nuvem|Não consegui ler o PDF/i.test(t)), 'sem ficheiro avisa, veio ' + toastsVazio.join('|'));
+  assert(toastsVazio.some(t => /Tenta outra vez/.test(t)), 'blocos por ver: avisa sem afirmar que falta, veio ' + toastsVazio.join('|'));
   assert(!toastsVazio.some(t => t.indexOf('Esta NF não tem PDF.') >= 0), 'não usa a mensagem genérica');
   assert(String(apiVazio.el('nfe-pdf-overlay').style.display) === 'flex', 'falha deixa o overlay aberto');
   assert(String(apiVazio.el('nfe-pdf-overlay-body').innerHTML).length > 0, 'falha escreve a mensagem no overlay');
@@ -2427,234 +2421,7 @@ async function testPdfTabletNuvem() {
   const indBlob = blobs.find(b => b && b.size > 0);
   assert(indBlob && Buffer.from(await indBlob.arrayBuffer()).equals(junto), 'o índice abre o PDF junto');
 
-  // Sem chave no índice e cs vazio: lê do bloco mais novo e pára quando acha o PDF.
-  const fetchesMuitos = [];
-  blobs.length = 0;
-  global._nfePdfChunks = 300;
-  global._nfeIndicePdfMem = null;
-  global._nfePdfIdsCache = null;
-  global.isAdmin = function () { return false; };
-  global.fetch = async (url) => {
-    fetchesMuitos.push(String(url));
-    const u = String(url);
-    if (u.indexOf('/nfe-pdf/') >= 0) return { ok: false, status: 400, clone() { return this; }, text: async () => '{"statusCode":"404","error":"not_found","code":"NoSuchKey"}' };
-    if (u.indexOf('nfe_pdfs_indice') >= 0) {
-      return { ok: true, status: 200, json: async () => [{ data: { __format: 'nfe_pdfs_indice', ate: 299, cobre: 300, chunks: {} } }] };
-    }
-    if (u.indexOf('id=like.') >= 0 && u.indexOf('select=id') >= 0) {
-      const ids = [];
-      for (let i = 0; i < 300; i++) ids.push({ id: 'nfe_pdfs_' + i });
-      return { ok: true, status: 200, json: async () => ids };
-    }
-    if (u.indexOf('cs.') >= 0) return { ok: true, status: 200, json: async () => [] };
-    if (u.indexOf('id=eq.nfe_pdfs_299') >= 0 && u.indexOf('select=data') >= 0) {
-      return { ok: true, status: 200, json: async () => chunk };
-    }
-    if (u.indexOf('select=data') >= 0) {
-      return { ok: true, status: 200, json: async () => [{ data: { __format: 'nfe_pdfs', pdfs: [] } }] };
-    }
-    return { ok: true, status: 200, json: async () => [] };
-  };
-  const toastsMuitos = [];
-  global.toast = (m) => { toastsMuitos.push(String(m)); };
-  const apiMuitos = loadNfeUi([notaLeve()], '', 'nfe');
-  await apiMuitos.nfeAbrirPdf(chave);
-  const dadosMuitos = fetchesMuitos.filter(u => /nfe_pdfs_\d+/.test(u) && u.indexOf('select=data') >= 0);
-  assert(dadosMuitos.length === 1 && dadosMuitos[0].indexOf('nfe_pdfs_299') >= 0, 'cs vazio lê só o bloco mais novo até achar, veio ' + dadosMuitos.join('|'));
-  assert(!toastsMuitos.some(t => /ficheiro individual|não tem PDF|A preparar/i.test(t)), 'bloco lido abre o PDF mesmo com cs vazio, veio ' + toastsMuitos.join('|'));
-  assert(String(apiMuitos.el('nfe-pdf-overlay-body').innerHTML).indexOf('blob:nfe-teste') >= 0, 'o PDF do bloco lido aparece no overlay');
-  const muitosBlob = blobs.find(b => b && b.size > 0);
-  assert(muitosBlob && Buffer.from(await muitosBlob.arrayBuffer()).equals(junto), 'abre o PDF junto quando o filtro cs não encontra a chave');
-
-  // cs vazio e a nota não está no bloco mais novo: continua até o bloco certo.
-  const fetchesVelho = [];
-  blobs.length = 0;
-  global._nfePdfChunks = 3;
-  global._nfeIndicePdfMem = null;
-  global._nfePdfIdsCache = null;
-  global.fetch = async (url) => {
-    fetchesVelho.push(String(url));
-    const u = String(url);
-    if (u.indexOf('/nfe-pdf/') >= 0) return { ok: false, status: 400, clone() { return this; }, text: async () => '{"statusCode":"404","error":"not_found","code":"NoSuchKey"}' };
-    if (u.indexOf('nfe_pdfs_indice') >= 0) {
-      return { ok: true, status: 200, json: async () => [{ data: { __format: 'nfe_pdfs_indice', ate: 2, cobre: 3, chunks: {} } }] };
-    }
-    if (u.indexOf('id=like.') >= 0 && u.indexOf('select=id') >= 0) {
-      return { ok: true, status: 200, json: async () => [{ id: 'nfe_pdfs_0' }, { id: 'nfe_pdfs_1' }, { id: 'nfe_pdfs_2' }] };
-    }
-    if (u.indexOf('cs.') >= 0) return { ok: true, status: 200, json: async () => [] };
-    if (u.indexOf('id=eq.nfe_pdfs_0') >= 0 && u.indexOf('select=data') >= 0) {
-      return { ok: true, status: 200, json: async () => chunk };
-    }
-    if (u.indexOf('select=data') >= 0) {
-      return { ok: true, status: 200, json: async () => [{ data: { __format: 'nfe_pdfs', pdfs: [] } }] };
-    }
-    return { ok: true, status: 200, json: async () => [] };
-  };
-  const toastsVelho = [];
-  global.toast = (m) => { toastsVelho.push(String(m)); };
-  const apiVelho = loadNfeUi([notaLeve()], '', 'nfe');
-  await apiVelho.nfeAbrirPdf(chave);
-  const dadosVelho = fetchesVelho.filter(u => /nfe_pdfs_\d+/.test(u) && u.indexOf('select=data') >= 0);
-  assert(dadosVelho.length === 3, 'lê os blocos até achar a nota antiga, veio ' + dadosVelho.join('|'));
-  assert(dadosVelho[0].indexOf('nfe_pdfs_2') >= 0 && dadosVelho[2].indexOf('nfe_pdfs_0') >= 0, 'começa no bloco mais novo, veio ' + dadosVelho.join('|'));
-  assert(!toastsVelho.some(t => /ficheiro individual|não tem PDF|A preparar/i.test(t)), 'nota no bloco antigo abre, veio ' + toastsVelho.join('|'));
-  const velhoBlob = blobs.find(b => b && b.size > 0);
-  assert(velhoBlob && Buffer.from(await velhoBlob.arrayBuffer()).equals(junto), 'abre o PDF junto da nota que o cs não achou');
-
-  // Índice stale: o bloco indicado não tem a chave. A sonda acha o bloco certo e abre o PDF.
-  const fetchesStaleAchado = [];
-  blobs.length = 0;
-  global._nfePdfChunks = 8;
-  global._nfeIndicePdfMem = null;
-  global._nfePdfIdsCache = null;
-  global.fetch = async (url) => {
-    fetchesStaleAchado.push(String(url));
-    const u = String(url);
-    if (u.indexOf('/nfe-pdf/') >= 0) return { ok: false, status: 400, clone() { return this; }, text: async () => '{"statusCode":"404","error":"not_found","code":"NoSuchKey"}' };
-    if (u.indexOf('nfe_pdfs_indice') >= 0) {
-      return { ok: true, status: 200, json: async () => [{ data: { __format: 'nfe_pdfs_indice', ate: 7, cobre: 8, chunks: { [chave]: 0 } } }] };
-    }
-    if (u.indexOf('id=like.') >= 0 && u.indexOf('select=id') >= 0) {
-      const ids = [];
-      for (let i = 0; i < 8; i++) ids.push({ id: 'nfe_pdfs_' + i });
-      return { ok: true, status: 200, json: async () => ids };
-    }
-    if (u.indexOf('cs.') >= 0 && u.indexOf('id=eq.nfe_pdfs_7') >= 0) {
-      return { ok: true, status: 200, json: async () => [{ id: 'nfe_pdfs_7' }] };
-    }
-    if (u.indexOf('cs.') >= 0) return { ok: true, status: 200, json: async () => [] };
-    if (u.indexOf('id=eq.nfe_pdfs_0') >= 0 && u.indexOf('select=data') >= 0) {
-      return { ok: true, status: 200, json: async () => [{ data: { __format: 'nfe_pdfs', pdfs: [{ chave: 'OUTRA', b64: 'eA==' }] } }] };
-    }
-    if (u.indexOf('id=eq.nfe_pdfs_7') >= 0 && u.indexOf('select=data') >= 0) {
-      return { ok: true, status: 200, json: async () => chunk };
-    }
-    return { ok: true, status: 200, json: async () => [] };
-  };
-  const toastsStaleAchado = [];
-  global.toast = (m) => { toastsStaleAchado.push(String(m)); };
-  const apiStaleAchado = loadNfeUi([notaLeve()], '', 'nfe');
-  await apiStaleAchado.nfeAbrirPdf(chave);
-  assert(!toastsStaleAchado.some(t => /ficheiro individual|não tem PDF|nuvem recusou/i.test(t)), 'índice stale ainda abre o PDF do bloco certo, veio ' + toastsStaleAchado.join('|'));
-  assert(String(apiStaleAchado.el('nfe-pdf-overlay-body').innerHTML).indexOf('blob:nfe-teste') >= 0, 'o PDF do bloco encontrado pela sonda aparece no overlay');
-  const staleBlob = blobs.find(b => b && b.size > 0);
-  assert(staleBlob && Buffer.from(await staleBlob.arrayBuffer()).equals(junto), 'abre o PDF junto que o índice apontava para o bloco errado');
-  const dadosStaleAchado = fetchesStaleAchado.filter(u => /nfe_pdfs_\d+/.test(u) && u.indexOf('select=data') >= 0);
-  assert(dadosStaleAchado.length === 2, 'índice stale descarrega só o bloco indicado e o bloco da sonda, veio ' + dadosStaleAchado.join('|'));
-
-  // Índice stale e a chave não está em lado nenhum: não descarrega os outros blocos.
-  const fetchesStale = [];
-  blobs.length = 0;
-  global._nfePdfChunks = 1;
-  global._nfeIndicePdfMem = null;
-  global._nfePdfIdsCache = null;
-  global.fetch = async (url) => {
-    fetchesStale.push(String(url));
-    const u = String(url);
-    if (u.indexOf('/nfe-pdf/') >= 0) return { ok: false, status: 400, clone() { return this; }, text: async () => '{"statusCode":"404","error":"not_found","code":"NoSuchKey"}' };
-    if (u.indexOf('nfe_pdfs_indice') >= 0) {
-      return { ok: true, status: 200, json: async () => [{ data: { __format: 'nfe_pdfs_indice', ate: 0, cobre: 0, chunks: { [chave]: 0 } } }] };
-    }
-    if (u.indexOf('id=like.') >= 0 && u.indexOf('select=id') >= 0) {
-      return { ok: true, status: 200, json: async () => [{ id: 'nfe_pdfs_0' }] };
-    }
-    if (u.indexOf('cs.') >= 0) return { ok: true, status: 200, json: async () => [] };
-    if (u.indexOf('id=eq.nfe_pdfs_0') >= 0 && u.indexOf('select=data') >= 0) {
-      return { ok: true, status: 200, json: async () => [{ data: { __format: 'nfe_pdfs', pdfs: [{ chave: 'OUTRA', b64: 'eA==' }] } }] };
-    }
-    if (u.indexOf('select=data') >= 0) return { ok: true, status: 200, json: async () => chunk };
-    return { ok: true, status: 200, json: async () => [] };
-  };
-  const toastsStale = [];
-  global.toast = (m) => { toastsStale.push(String(m)); };
-  const apiStale = loadNfeUi([notaLeve()], '', 'nfe');
-  await apiStale.nfeAbrirPdf(chave);
-  assert(toastsStale.some(t => /ficheiro individual/i.test(t)), 'índice stale sem a chave avisa, veio ' + toastsStale.join('|'));
-  assert(fetchesStale.some(u => u.indexOf('id=eq.nfe_pdfs_0') >= 0 && u.indexOf('select=data') >= 0), 'tenta o bloco do índice');
-  const dadosStale = fetchesStale.filter(u => /nfe_pdfs_\d+/.test(u) && u.indexOf('select=data') >= 0);
-  assert(dadosStale.length === 1, 'índice stale sem a chave faz um único download de bloco, veio ' + dadosStale.join('|'));
-
-  // Migração a 2/3: o clique lê só o bloco que ainda falta e abre o PDF.
-  const fetchesPend = [];
-  blobs.length = 0;
-  global._nfePdfChunks = 3;
-  global._nfeIndicePdfMem = null;
-  global._nfePdfIdsCache = null;
-  global.isAdmin = function () { return true; };
-  global.fetch = async (url, opts) => {
-    fetchesPend.push(String(url));
-    const u = String(url);
-    const method = opts && opts.method ? String(opts.method).toUpperCase() : 'GET';
-    if (method === 'POST') return { ok: true, status: 200, json: async () => [] };
-    if (u.indexOf('/nfe-pdf/') >= 0) return { ok: false, status: 400, clone() { return this; }, text: async () => '{"statusCode":"404","error":"not_found","code":"NoSuchKey"}' };
-    if (u.indexOf('nfe_pdf_storage_mig') >= 0) {
-      return { ok: true, status: 200, json: async () => [{ data: { __format: 'nfe_pdf_storage_mig', ok: ['nfe_pdfs_0', 'nfe_pdfs_2'], falha: [] } }] };
-    }
-    if (u.indexOf('nfe_pdfs_indice') >= 0) {
-      return { ok: true, status: 200, json: async () => [{ data: { __format: 'nfe_pdfs_indice', ate: 2, cobre: 3, chunks: {} } }] };
-    }
-    if (u.indexOf('id=like.') >= 0 && u.indexOf('select=id') >= 0) {
-      return { ok: true, status: 200, json: async () => [{ id: 'nfe_pdfs_0' }, { id: 'nfe_pdfs_1' }, { id: 'nfe_pdfs_2' }] };
-    }
-    if (u.indexOf('id=eq.nfe_pdfs_1') >= 0 && u.indexOf('select=data') >= 0) return { ok: true, status: 200, json: async () => chunk };
-    if (u.indexOf('select=data') >= 0) return { ok: true, status: 200, json: async () => [{ data: { __format: 'nfe_pdfs', pdfs: [] } }] };
-    return { ok: true, status: 200, json: async () => [] };
-  };
-  const toastsPend = [];
-  global.toast = (m) => { toastsPend.push(String(m)); };
-  const apiPend = loadNfeUi([notaLeve()], '', 'nfe');
-  await apiPend.nfeAbrirPdf(chave);
-  const dadosPend = fetchesPend.filter(u => /nfe_pdfs_\d+/.test(u) && u.indexOf('select=data') >= 0);
-  assert(dadosPend.length === 1 && dadosPend[0].indexOf('nfe_pdfs_1') >= 0, 'com a migração a meio só lê o bloco em falta, veio ' + dadosPend.join('|'));
-  assert(!toastsPend.some(t => /ficheiro individual|não tem PDF|nuvem recusou/i.test(t)), 'o bloco em falta abre o PDF, veio ' + toastsPend.join('|'));
-  assert(String(apiPend.el('nfe-pdf-overlay-body').innerHTML).indexOf('blob:nfe-teste') >= 0, 'o PDF do bloco em falta aparece no overlay');
-  const pendBlob = blobs.find(b => b && b.size > 0);
-  assert(pendBlob && Buffer.from(await pendBlob.arrayBuffer()).equals(junto), 'abre o PDF junto do bloco que ainda faltava');
-  global.isAdmin = function () { return false; };
-
-  // Bloco já marcado como migrado, ficheiro individual em falta, índice sem a chave.
-  // A sonda acha o bloco e o clique abre o PDF junto com o boleto.
-  const fetchesMigOk = [];
-  blobs.length = 0;
-  global._nfePdfChunks = 3;
-  global._nfeIndicePdfMem = null;
-  global._nfePdfIdsCache = null;
-  global.isAdmin = function () { return true; };
-  global.fetch = async (url, opts) => {
-    fetchesMigOk.push(String(url));
-    const u = String(url);
-    const method = opts && opts.method ? String(opts.method).toUpperCase() : 'GET';
-    if (method === 'POST') return { ok: true, status: 200, json: async () => [] };
-    if (u.indexOf('/nfe-pdf/') >= 0) return { ok: false, status: 400, clone() { return this; }, text: async () => '{"statusCode":"404","error":"not_found","code":"NoSuchKey"}' };
-    if (u.indexOf('nfe_pdf_storage_mig') >= 0) {
-      return { ok: true, status: 200, json: async () => [{ data: { __format: 'nfe_pdf_storage_mig', ok: ['nfe_pdfs_0', 'nfe_pdfs_1', 'nfe_pdfs_2'], falha: [] } }] };
-    }
-    if (u.indexOf('nfe_pdfs_indice') >= 0) {
-      return { ok: true, status: 200, json: async () => [{ data: { __format: 'nfe_pdfs_indice', ate: 2, cobre: 3, chunks: {} } }] };
-    }
-    if (u.indexOf('id=like.') >= 0 && u.indexOf('select=id') >= 0) {
-      return { ok: true, status: 200, json: async () => [{ id: 'nfe_pdfs_0' }, { id: 'nfe_pdfs_1' }, { id: 'nfe_pdfs_2' }] };
-    }
-    if (u.indexOf('cs.') >= 0 && u.indexOf('id=eq.nfe_pdfs_1') >= 0) {
-      return { ok: true, status: 200, json: async () => [{ id: 'nfe_pdfs_1' }] };
-    }
-    if (u.indexOf('cs.') >= 0) return { ok: true, status: 200, json: async () => [] };
-    if (u.indexOf('id=eq.nfe_pdfs_1') >= 0 && u.indexOf('select=data') >= 0) return { ok: true, status: 200, json: async () => chunk };
-    if (u.indexOf('select=data') >= 0) return { ok: true, status: 200, json: async () => [{ data: { __format: 'nfe_pdfs', pdfs: [] } }] };
-    return { ok: true, status: 200, json: async () => [] };
-  };
-  const toastsMigOk = [];
-  global.toast = (m) => { toastsMigOk.push(String(m)); };
-  const apiMigOk = loadNfeUi([notaLeve()], '', 'nfe');
-  await apiMigOk.nfeAbrirPdf(chave);
-  assert(!toastsMigOk.some(t => /ficheiro individual|não tem PDF|nuvem recusou|A preparar/i.test(t)), 'bloco migrado sem ficheiro ainda abre o PDF, veio ' + toastsMigOk.join('|'));
-  assert(String(apiMigOk.el('nfe-pdf-overlay-body').innerHTML).indexOf('blob:nfe-teste') >= 0, 'o PDF do bloco migrado aparece no overlay');
-  const migOkBlob = blobs.find(b => b && b.size > 0);
-  assert(migOkBlob && Buffer.from(await migOkBlob.arrayBuffer()).equals(junto), 'abre o PDF junto com o boleto mesmo com a migração marcada como pronta');
-  const dadosMigOk = fetchesMigOk.filter(u => /nfe_pdfs_\d+/.test(u) && u.indexOf('select=data') >= 0);
-  assert(dadosMigOk.length === 1 && dadosMigOk[0].indexOf('nfe_pdfs_1') >= 0, 'só descarrega o bloco que a sonda encontrou, veio ' + dadosMigOk.join('|'));
-  global.isAdmin = function () { return false; };
+  await testPdfArquivo(notaLeve, chave, chunk[0].data.pdfs[0], junto, blobs);
 
   // Admin: passa os blocos antigos a ficheiros, um de cada vez. O clique não espera por isto.
   global.isAdmin = function () { return true; };
@@ -2709,6 +2476,184 @@ async function testPdfTabletNuvem() {
   await apiVelha.nfeAbrirPdf(chave);
   assert(toastsVelha.some(t => t.indexOf('foi arquivada') >= 0), 'NF com mais de 6 meses não tenta ler o PDF, veio ' + toastsVelha.join('|'));
   assert(fetchesVelha.length === 0, 'nota arquivada não pede a nuvem');
+}
+
+/** Nuvem simulada: responde às mesmas perguntas que o PostgREST e conta o que saiu. */
+function nuvemPdf(blocos, opts) {
+  const o = opts || {};
+  const linhas = {};
+  Object.keys(blocos).forEach(id => { linhas[id] = { t: 't0', pdfs: blocos[id] }; });
+  const n = { linhas, pedidos: [], puts: [], blocosInteiros: 0, items: 0, chaves: 0, catalogo: o.catalogo || null, indice: o.indice || {} };
+  const json = (v) => ({ ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(v)) });
+  n.fetch = async (url, op) => {
+    const u = decodeURIComponent(String(url));
+    const metodo = op && op.method ? String(op.method).toUpperCase() : 'GET';
+    n.pedidos.push(metodo + ' ' + u);
+    if (u.indexOf('/nfe-pdf/') >= 0) {
+      if (metodo === 'POST') {
+        n.puts.push(u);
+        return o.recusaPut
+          ? { ok: false, status: 400, clone() { return this; }, text: async () => JSON.stringify({ statusCode: '413', error: 'Payload too large', message: o.recusaPut }) }
+          : { ok: true, status: 200 };
+      }
+      return { ok: false, status: 400, clone() { return this; }, text: async () => '{"statusCode":"404","error":"not_found","code":"NoSuchKey"}' };
+    }
+    if (metodo === 'POST') {
+      const b = JSON.parse(op.body);
+      if (b.id === 'nfe_pdf_catalogo') n.catalogo = b.data;
+      if (b.id === 'nfe_pdfs_indice') n.indice = b.data.chunks;
+      return json([]);
+    }
+    if (u.indexOf('id=eq.nfe_pdf_catalogo') >= 0) return json(n.catalogo ? [{ data: n.catalogo }] : []);
+    if (u.indexOf('id=eq.nfe_pdfs_indice') >= 0) return json([{ data: { __format: 'nfe_pdfs_indice', ate: 0, cobre: 0, chunks: n.indice } }]);
+    if (u.indexOf('id=like.') >= 0) return json(Object.keys(linhas).map(id => ({ id, atualizado_em: linhas[id].t })));
+    const lote = u.match(/id=in\.\(([^)]*)\)/);
+    if (lote) {
+      n.chaves++;
+      const ids = lote[1].split(',');
+      if (o.antesDasChaves) await o.antesDasChaves(ids);
+      if (o.falhaChaves && o.falhaChaves(ids)) return { ok: false, status: 500, json: async () => ({}) };
+      const cols = Array.from(u.matchAll(/k(\d+):data->pdfs->\d+->>chave/g)).map(m => Number(m[1]));
+      return json(ids.filter(id => linhas[id]).map(id => {
+        const r = { id, atualizado_em: linhas[id].t };
+        cols.forEach(k => { r['k' + k] = linhas[id].pdfs[k] ? linhas[id].pdfs[k].chave : null; });
+        return r;
+      }));
+    }
+    const item = u.match(/id=eq\.(nfe_pdfs_\d+)&select=item:data->pdfs->(\d+)/);
+    if (item) { n.items++; return json([{ item: linhas[item[1]].pdfs[Number(item[2])] || null }]); }
+    const bloco = u.match(/id=eq\.(nfe_pdfs_\d+)&select=data/);
+    if (bloco) { n.blocosInteiros++; return json(linhas[bloco[1]] ? [{ data: { __format: 'nfe_pdfs', pdfs: linhas[bloco[1]].pdfs } }] : []); }
+    return json([]);
+  };
+  return n;
+}
+
+async function testPdfArquivo(notaLeve, chave, item, junto, blobs) {
+  global.authBearerToken = () => 'teste';
+  const outro = (i) => ({ chave: 'OUTRA' + i, b64: 'eA==' });
+  const arquivo = (total, onde, pos) => {
+    const b = {};
+    for (let i = 0; i < total; i++) b['nfe_pdfs_' + i] = [outro(i + 'a'), outro(i + 'b')];
+    if (onde != null) {
+      const l = b['nfe_pdfs_' + onde];
+      while (l.length < pos) l.push(outro(onde + '_' + l.length));
+      l.splice(pos, 0, item);
+    }
+    return b;
+  };
+  const usar = (n, admin) => {
+    blobs.length = 0;
+    global._nfeIndicePdfMem = null;
+    global._nfePdfIdsCache = null;
+    global.isAdmin = () => !!admin;
+    global.fetch = n.fetch;
+    const toasts = [];
+    global.toast = (m) => { toasts.push(String(m)); };
+    return { api: loadNfeUi([notaLeve()], '', 'nfe'), toasts };
+  };
+  const corpo = (api) => String(api.el('nfe-pdf-overlay-body').innerHTML);
+  const abriu = async (api) => {
+    const b = blobs.find(x => x && x.size > 0);
+    return corpo(api).indexOf('blob:nfe-teste') >= 0 && !!b && Buffer.from(await b.arrayBuffer()).equals(junto);
+  };
+
+  // 232 blocos e nenhum índice, como em produção.
+  const n = nuvemPdf(arquivo(232, 3, 1));
+  let u = usar(n);
+  await u.api.nfeAbrirPdf(chave);
+  assert(await abriu(u.api), 'NF num bloco antigo sem índice abre com o boleto, veio ' + u.toasts.join('|'));
+  assert(n.blocosInteiros === 0 && n.items === 1, 'descarrega só o PDF da nota, veio ' + n.blocosInteiros + ' blocos e ' + n.items + ' itens');
+  assert(n.chaves <= 29, '232 blocos vistos em lotes, veio ' + n.chaves);
+  await new Promise(r => setTimeout(r, 20));
+  assert(n.catalogo && Object.keys(n.catalogo.blocos).length === 232, 'o catálogo fica gravado na nuvem');
+
+  // Outro aparelho: já não volta a ver os blocos.
+  n.indice = {};
+  n.chaves = 0;
+  u = usar(n);
+  await u.api.nfeAbrirPdf(chave);
+  assert(await abriu(u.api) && n.chaves === 0, 'com o catálogo gravado abre sem ver blocos, veio ' + n.chaves);
+
+  // Bloco regravado: só esse volta a ser visto.
+  n.indice = {};
+  n.linhas.nfe_pdfs_3.t = 't1';
+  n.linhas.nfe_pdfs_3.pdfs.reverse();
+  u = usar(n);
+  await u.api.nfeAbrirPdf(chave);
+  assert(await abriu(u.api) && n.chaves === 1, 'bloco alterado é visto outra vez e só ele, veio ' + n.chaves);
+
+  // Mais PDF num bloco do que os pedidos de uma vez.
+  const cheio = nuvemPdf(arquivo(2, 1, 30));
+  u = usar(cheio);
+  await u.api.nfeAbrirPdf(chave);
+  assert(await abriu(u.api), 'acha a chave na posição 30 do bloco, veio ' + u.toasts.join('|'));
+
+  // Pré-carregamento de várias linhas ao mesmo tempo: uma só passagem pelos blocos.
+  const junta = nuvemPdf(arquivo(232, 3, 1));
+  u = usar(junta);
+  await Promise.all([chave, 'OUTRA5a', 'OUTRA200b'].map(c => u.api.nfeIniciarPacoteWhatsapp(c)));
+  assert(junta.chaves <= 29 && junta.blocosInteiros === 0, 'três procuras partilham a mesma passagem, veio ' + junta.chaves);
+
+  // Lotes grandes que a base recusa são partidos.
+  const lenta = nuvemPdf(arquivo(16, 3, 0), { falhaChaves: ids => ids.length > 2 });
+  u = usar(lenta);
+  await u.api.nfeAbrirPdf(chave);
+  assert(await abriu(u.api), 'lote recusado parte-se e a NF abre, veio ' + u.toasts.join('|'));
+
+  // Não está em lado nenhum e o índice antigo mentia: diz a verdade e o ZIP deixa de saltar a nota.
+  const falta = nuvemPdf(arquivo(8), { indice: { [chave]: 0, X: 1 } });
+  u = usar(falta);
+  await u.api.nfeAbrirPdf(chave);
+  assert(u.toasts.some(t => /não tem o PDF na nuvem/.test(t)), 'arquivo todo visto: diz que falta, veio ' + u.toasts.join('|'));
+  await new Promise(r => setTimeout(r, 20));
+  assert(!(chave in falta.indice) && falta.indice.X === 1, 'tira só esta chave do índice antigo, veio ' + JSON.stringify(falta.indice));
+
+  // Um bloco ilegível: não pode afirmar que falta.
+  const buraco = nuvemPdf(arquivo(8), { falhaChaves: ids => ids.indexOf('nfe_pdfs_5') >= 0 });
+  u = usar(buraco);
+  await u.api.nfeAbrirPdf(chave);
+  assert(u.toasts.some(t => /Tenta outra vez/.test(t)) && !u.toasts.some(t => /não tem o PDF/.test(t)), 'com um bloco por ver não diz que falta, veio ' + u.toasts.join('|'));
+
+  // Fechar a meio: o resultado atrasado não reabre nem reescreve o ecrã.
+  let soltar;
+  const porta = new Promise(r => { soltar = r; });
+  const presa = nuvemPdf(arquivo(8, 3, 0), { antesDasChaves: () => porta });
+  u = usar(presa);
+  const clique = u.api.nfeAbrirPdf(chave);
+  await new Promise(r => setTimeout(r, 20));
+  u.api.nfeFecharPdfOverlay();
+  soltar();
+  await clique;
+  assert(u.api.el('nfe-pdf-overlay').style.display === 'none' && corpo(u.api) === '', 'fechado fica fechado');
+  await u.api.nfeAbrirPdf(chave);
+  assert(await abriu(u.api), 'o clique seguinte aproveita o que já foi encontrado');
+
+  // Limite de tempo: a mensagem fica no ecrã e nada a apaga depois.
+  let soltar2;
+  const porta2 = new Promise(r => { soltar2 = r; });
+  const eterna = nuvemPdf(arquivo(8, 3, 0), { antesDasChaves: () => porta2 });
+  u = usar(eterna);
+  const relogio = global.setTimeout;
+  global.setTimeout = (fn, ms) => relogio(fn, ms === 60000 ? 30 : ms);
+  try { await u.api.nfeAbrirPdf(chave); } finally { global.setTimeout = relogio; }
+  const aviso = corpo(u.api);
+  assert(/Ainda não encontrei este PDF/.test(aviso), 'passado o limite avisa, veio ' + aviso);
+  soltar2();
+  await new Promise(r => setTimeout(r, 30));
+  assert(corpo(u.api) === aviso, 'a procura em fundo não escreve por cima do aviso');
+  await u.api.nfeAbrirPdf(chave);
+  assert(await abriu(u.api), 'e o clique seguinte abre o PDF');
+
+  // Cópia recusada: pára ao fim de poucas e mostra o motivo; o PDF continua a abrir.
+  const nega = nuvemPdf(arquivo(40, 3, 0), { recusaPut: 'motivo do storage' });
+  u = usar(nega, true);
+  await u.api.nfeMigrarPdfsParaStorage();
+  assert(nega.puts.length === 5, 'cinco recusas seguidas param a cópia, veio ' + nega.puts.length);
+  assert(/motivo do storage/.test(u.api.getStatus()), 'o motivo da recusa fica visível em Dados, veio ' + u.api.getStatus());
+  await u.api.nfeAbrirPdf(chave);
+  assert(await abriu(u.api) && nega.puts.length === 5, 'com a cópia parada o PDF abre pelo arquivo');
+  global.isAdmin = () => false;
 }
 
 testMesesQuentesHotPath()
