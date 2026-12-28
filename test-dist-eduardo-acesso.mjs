@@ -119,9 +119,8 @@ check('dívidas Dist: equipa vê o canal todo (scope null)', () => {
   assert.equal(context.scopeVendedorDividasCanal(), null);
 });
 
-check('filtro vendas: Eduardo expande para Massimo+Eduardo', () => {
-  const eq = context.equipaVendedorVendas('Eduardo Madeira');
-  assert.ok(eq.includes('MASSIMO BOTTELLO') && eq.includes('EDUARDO MADEIRA'));
+check('filtro vendas: Eduardo é só ele; Massimo soma a equipa', () => {
+  assert.deepEqual([...context.equipaVendedorVendas('Eduardo Madeira')], ['Eduardo Madeira']);
   const eqM = context.equipaVendedorVendas('Massimo Bottello');
   assert.ok(eqM.includes('MASSIMO BOTTELLO') && eqM.includes('EDUARDO MADEIRA'));
 });
