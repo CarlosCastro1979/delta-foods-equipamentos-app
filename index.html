@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- dfb-build: v2026-12-17-contrato-abre-cliente Rascunho de contrato por código + nº, neste PC e na cloud -->
+<!-- dfb-build: v2026-12-28-nfe-pdf-ler-bloco PDF: se o filtro falhar, lê o bloco até achar a nota -->
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
@@ -19316,7 +19316,15 @@ async function nfeListarIdsChunksPdf() {
   const base = nfeListaUrlPdf();
   const prefix = nfePrefixPdfNuvem();
   if (!base) return [];
-  const idRes = await nfeFetchJsonPdfSoft(base + '?id=like.' + prefix + '*&select=id');
+  let idRes = [];
+  try {
+    idRes = await nfeFetchJsonPdf(
+      base + '?id=like.' + prefix + '*&select=id&limit=1000',
+      { timeoutMs: 15000, retry: true }
+    );
+  } catch (_) {
+    idRes = await nfeFetchJsonPdfSoft(base + '?id=like.' + prefix + '*&select=id&limit=1000', { timeoutMs: 8000 });
+  }
   const ids = (idRes || []).map(r => r && r.id).filter(id => new RegExp('^' + prefix + '\\d+$').test(String(id || ''))).sort((a, b) => {
     return parseInt(String(a).slice(prefix.length), 10) - parseInt(String(b).slice(prefix.length), 10);
   });
@@ -19513,7 +19521,7 @@ async function nfePdfPorSondaDeTodosOsBlocos(ch) {
   if (!ids.length) return null;
   const foundId = await nfeSondarIdChunkPdf(ch, ids, {
     maxIds: ids.length,
-    deadline: Date.now() + 16000,
+    deadline: Date.now() + 8000,
     conc: 8,
   });
   if (!foundId) return null;
@@ -19537,6 +19545,52 @@ async function nfePdfPorSondaDeTodosOsBlocos(ch) {
   const b64 = hit && (hit.juntoB64 || hit.pdfJuntoBase64 || hit.b64 || hit.pdfBase64 || hit.boletoB64 || hit.boletoBase64);
   if (b64) nfeStoragePutPdf(ch, b64).then(function () {}, function () {});
   return { map: map, chunkId: foundId };
+}
+
+/**
+ * O filtro cs já falhou neste arquivo mesmo com a chave dentro do bloco.
+ * Lê select=data um bloco de cada vez, do mais novo para o mais antigo, e pára
+ * quando a chave aparece. Não dispara os 200 blocos em paralelo.
+ */
+async function nfePdfLendoBlocosAteAchar(ch, jaTentado) {
+  const base = nfeListaUrlPdf();
+  if (!base || !ch) return null;
+  let ids = [];
+  try { ids = await nfeListarIdsChunksPdf(); } catch (_) { ids = []; }
+  if (!ids.length) return null;
+  const pulado = String(jaTentado || '');
+  const ordem = ids.slice().reverse().filter(id => String(id) !== pulado);
+  const deadline = Date.now() + 150000;
+  for (let i = 0; i < ordem.length; i++) {
+    if (Date.now() > deadline) break;
+    const id = String(ordem[i]);
+    try {
+      if (typeof nfePdfOverlayProgresso === 'function') nfePdfOverlayProgresso(i + 1, ordem.length);
+    } catch (_) {}
+    let rows = null;
+    try {
+      rows = await nfeFetchJsonPdf(
+        base + '?id=eq.' + encodeURIComponent(id) + '&select=data',
+        { timeoutMs: 25000, retry: true, skipAuthEnsure: true }
+      );
+    } catch (e) {
+      if (e && (e.status === 401 || e.status === 403)) throw e;
+      rows = null;
+    }
+    if (rows) nfeColherChavesPdf(id, rows);
+    const map = nfeMapaDeRowsPdf(rows || []);
+    if (!nfeMapaTemBytes(map, ch)) continue;
+    const hit = nfeMapaHitPdf(map, ch);
+    if (typeof _nfePdfsNuvem === 'object' && _nfePdfsNuvem && hit) _nfePdfsNuvem[ch] = hit;
+    nfeGuardarHitNoIdb(ch, hit);
+    nfeMarcarIndicePdfChave(ch, id);
+    const b64 = hit && (hit.juntoB64 || hit.pdfJuntoBase64 || hit.b64 || hit.pdfBase64 || hit.boletoB64 || hit.boletoBase64);
+    if (b64) nfeStoragePutPdf(ch, b64).then(function () {}, function () {});
+    try { await nfePersistirIndiceColhido(); } catch (_) {}
+    return { map: map, chunkId: id };
+  }
+  try { await nfePersistirIndiceColhido(); } catch (_) {}
+  return null;
 }
 
 async function nfePdfInlineDaCelula(ch) {
@@ -19620,6 +19674,25 @@ function nfePdfStorageUrl(ch) {
     : 'https://qnscwppgljobelplgbkp.supabase.co/storage/v1/object';
   const bucket = (typeof STORAGE_BUCKET === 'string' && STORAGE_BUCKET) ? STORAGE_BUCKET : 'contratos';
   return base.replace(/\/$/, '') + '/' + bucket + '/' + nfePdfStoragePath(ch);
+}
+
+async function nfeRenovarSessaoPdf() {
+  try {
+    if (typeof ensureAuthAccessToken === 'function') await ensureAuthAccessToken();
+  } catch (_) {}
+}
+
+/** Storage devolve 400 tanto para ficheiro em falta como para sessão recusada. */
+async function nfeStorageSessaoRecusada(res) {
+  if (!res) return false;
+  if (res.status === 401 || res.status === 403) return true;
+  if (res.status !== 400) return false;
+  let txt = '';
+  try {
+    if (typeof res.clone === 'function') txt = await res.clone().text();
+    else if (typeof res.text === 'function') txt = await res.text();
+  } catch (_) { txt = ''; }
+  return /jwt|unauthorized|row-level security|accessdenied|invalid claim|not authenticated/i.test(txt);
 }
 
 function nfeHeadersStorage(extra) {
@@ -19713,12 +19786,21 @@ async function nfeStoragePutPdf(ch, b64) {
   try { bytes = nfeBytesDeBase64(b64); } catch (_) { return false; }
   if (!bytes || !bytes.length) return false;
   try {
-    const res = await nfeFetchBinario(nfePdfStorageUrl(id), {
+    await nfeRenovarSessaoPdf();
+    const enviar = () => nfeFetchBinario(nfePdfStorageUrl(id), {
       method: 'POST',
       timeoutMs: 60000,
       headers: nfeHeadersStorage({ 'Content-Type': 'application/pdf', 'x-upsert': 'true' }),
       body: bytes,
     });
+    let res = await enviar();
+    if (await nfeStorageSessaoRecusada(res)) {
+      try {
+        if (typeof refrescarSessaoAuth === 'function') await refrescarSessaoAuth();
+      } catch (_) {}
+      await nfeRenovarSessaoPdf();
+      res = await enviar();
+    }
     return !!(res && res.ok);
   } catch (_) { return false; }
 }
@@ -19729,10 +19811,19 @@ async function nfeStorageGetPdf(ch) {
   if (!id || typeof fetch !== 'function') return null;
   let res;
   try {
-    res = await nfeFetchBinario(nfePdfStorageUrl(id), {
+    await nfeRenovarSessaoPdf();
+    const pedir = () => nfeFetchBinario(nfePdfStorageUrl(id), {
       timeoutMs: 15000,
       headers: nfeHeadersStorage({ Accept: 'application/pdf, application/octet-stream, */*' }),
     });
+    res = await pedir();
+    if (await nfeStorageSessaoRecusada(res)) {
+      try {
+        if (typeof refrescarSessaoAuth === 'function') await refrescarSessaoAuth();
+      } catch (_) {}
+      await nfeRenovarSessaoPdf();
+      res = await pedir();
+    }
   } catch (e) {
     const err = new Error('storage');
     err.status = e && e.status;
@@ -19980,8 +20071,8 @@ async function nfePdfNosBlocosPorMigrar(ch, jaTentado) {
  * 1) Ficheiro próprio (um GET).
  * 2) Se o índice já sabe o bloco, um GET desse bloco — e copia para o ficheiro.
  * 3) Se a migração ainda tem blocos por passar, lê só esses até achar a nota.
- * 4) Se ainda não achou, sonda select=id em todos os blocos e descarrega só o bloco da chave.
- *    Um bloco marcado como migrado sem ficheiro individual continua a abrir.
+ * 4) Se ainda não achou, sonda select=id. O filtro cs já omitiu chaves que estavam no bloco.
+ * 5) Se a sonda falhar, lê os blocos um a um até achar a nota e abre o PDF com o boleto.
  */
 async function nfeCarregarPdfDaNuvem(ch) {
   const base = nfeListaUrlPdf();
@@ -20071,6 +20162,15 @@ async function nfeCarregarPdfDaNuvem(ch) {
     }
     if (sondado && nfeMapaTemBytes(sondado.map, ch)) {
       return { map: sondado.map, erro: false, indiceCompleto: true };
+    }
+
+    let lido = null;
+    try { lido = await nfePdfLendoBlocosAteAchar(ch, tentadoId); } catch (e) {
+      if (e && (e.status === 401 || e.status === 403)) return { map: {}, erro: true };
+      lido = null;
+    }
+    if (lido && nfeMapaTemBytes(lido.map, ch)) {
+      return { map: lido.map, erro: false, indiceCompleto: true };
     }
 
     if (rede || indiceFalhou) return { map: {}, erro: true };
@@ -20531,22 +20631,26 @@ async function nfeAbrirPdf(chave) {
       }
       let pendente = _nfeWaPronto.get(ch);
       if (!pendente) pendente = nfeIniciarPacoteWhatsapp(ch);
+      let timeoutPdf = null;
       const comTempo = (typeof Promise !== 'undefined' && Promise.race)
         ? Promise.race([
           pendente,
           new Promise((_, rej) => {
-            const t = setTimeout(() => {
+            timeoutPdf = setTimeout(() => {
               const err = new Error('timeout PDF');
               err.status = 408;
               rej(err);
-            }, 30000);
-            if (pendente && typeof pendente.finally === 'function') {
-              pendente.finally(() => { try { clearTimeout(t); } catch (_) {} });
-            }
+            }, 180000);
           }),
         ])
         : pendente;
-      pack = await comTempo;
+      try {
+        pack = await comTempo;
+      } finally {
+        if (timeoutPdf != null) {
+          try { clearTimeout(timeoutPdf); } catch (_) {}
+        }
+      }
       limparLoading();
       _nfeWaPronto.delete(ch);
     }
