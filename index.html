@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- dfb-build: v2026-12-28-nfe-zip-grava-pdf A carga do ZIP grava mesmo os PDF na nuvem -->
+<!-- dfb-build: v2026-12-28-nfe-carga-prazo A carga do ZIP nao fica presa e nao insiste em copias recusadas -->
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
@@ -17564,7 +17564,7 @@ async function nfeOnFiles(ev) {
     if (pdfs.length) {
       _nfeStatusMsg = 'A preparar: a ver que PDF já estão na nuvem…';
       nfeSyncVistas();
-      try { naNuvem = (await nfeChavesComPdfNaNuvem()).map; } catch (e) { console.warn('nfe pdf na nuvem', e); }
+      naNuvem = await nfeChavesComPdfComPrazo(NFE_VER_NUVEM_MAX_MS);
     }
     const filtro = typeof nfePdfsPorTratar === 'function'
       ? nfePdfsPorTratar(notasParaPdf, pdfs, { naNuvem: naNuvem })
@@ -19524,7 +19524,8 @@ async function nfeCatalogoLer() {
 async function nfeCatalogoGravar() {
   if (!_nfeCat || typeof fetch !== 'function') return;
   try {
-    await fetch(nfeListaUrlPdf(), {
+    await nfeFetchBinario(nfeListaUrlPdf(), {
+      timeoutMs: 15000,
       method: 'POST',
       headers: nfeHeadersStorage({
         Accept: 'application/json',
@@ -19720,6 +19721,29 @@ async function nfeChavesComPdfNaNuvem() {
   return { map: map, completo: !!ficheiros && blocos.every(nfeCatalogoConhece) };
 }
 
+const NFE_VER_NUVEM_MAX_MS = 60000;
+
+/**
+ * Para a carga do ZIP: se a nuvem não responder a tempo, segue com o que já se viu.
+ * PDF que não se viu volta a ser gravado; repetir um PDF é melhor do que perdê-lo.
+ */
+async function nfeChavesComPdfComPrazo(maxMs) {
+  let relogio = null;
+  try {
+    return await Promise.race([
+      nfeChavesComPdfNaNuvem().then(r => r.map),
+      new Promise((_, falha) => { relogio = setTimeout(() => falha(new Error('sem resposta a tempo')), maxMs); }),
+    ]);
+  } catch (e) {
+    console.warn('nfe pdf na nuvem', e);
+    const map = {};
+    (_nfeCatLista || []).filter(nfeCatalogoConhece).forEach(b => { _nfeCat[b.id].c.forEach(ch => { if (ch) map[ch] = b.id; }); });
+    return map;
+  } finally {
+    clearTimeout(relogio);
+  }
+}
+
 async function nfeAbrirDosBlocos(ch, ids) {
   for (let i = 0; i < ids.length; i++) {
     const map = await nfeLerPdfDoBloco(ch, ids[i]);
@@ -19900,7 +19924,8 @@ async function nfeStorageAnotarRecusa(res) {
     const j = JSON.parse(txt);
     motivo = String((j && (j.message || j.error)) || '');
   } catch (_) { motivo = txt; }
-  _nfeStorageRecusas++;
+  // Falta de permissão não passa com mais tentativas (a sessão já foi renovada antes de chegar aqui).
+  _nfeStorageRecusas = /row-level security/i.test(motivo) ? NFE_STORAGE_MAX_RECUSAS : _nfeStorageRecusas + 1;
   _nfeStorageMotivo = (motivo || ('HTTP ' + res.status)).slice(0, 160);
   try { console.warn('nfe storage recusou', res.status, _nfeStorageMotivo); } catch (_) {}
 }
