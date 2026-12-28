@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<!-- dfb-build: v2026-12-28-nfe-pdf-ficheiros Os PDF das NF passam da base de dados para ficheiros -->
+<!-- dfb-build: v2026-12-28-nfe-3-meses NF e PDF de 3 meses, sem consumidor final do site, em ficheiros -->
 <html lang="pt-BR">
 <head>
 <meta charset="UTF-8">
@@ -2268,7 +2268,7 @@ var _unused_placeholder = 1;
 </script>
 <script src="simulador-template.js"></script>
 <script src="pdf-lib.min.js"></script>
-<script src="nfe-emitidas.js?v=2026-12-28-grava-pdf-2"></script>
+<script src="nfe-emitidas.js?v=2026-12-28-grava-pdf-3"></script>
 <script src="comissao-rc-mapa.js"></script>
 <script src="comissao-rc.js?v=2026-12-22-rubi-emanuel"></script>
 <script src="portal-rc.js?v=2026-12-02-lista-sap-tel-cpgt"></script>
@@ -4783,6 +4783,7 @@ var _unused_placeholder = 1;
               O PDF que não cabe na mesma célula da lista fica gravado à parte e abre na mesma.<br>
               Cada PDF fica num ficheiro próprio. O clique pede só esse ficheiro — não percorre o arquivo, mesmo com milhares de notas.<br>
               Cruza o CNPJ/CPF do destinatário com a lista de clientes. CPF sem vendedor fica no Marcio Gorga (Ecommerce, 99520001). CNPJ que já têm vendedor não mudam.<br>
+              Ficam guardados 3 meses: o mês corrente e os dois anteriores. NF de consumidor final (CPF) do site e das lojas online do Marcio, sem boleto, não se guardam.<br>
               A mesma chave de NF não duplica. A gravação (nota e PDF) é só no fim da carga.<br>
               Consulta na Previsão de vendas e no menu Vendas de cada canal: clique no número da NF para abrir o PDF. Acesso: os mesmos admins deste ecrã.
             </div>
@@ -16755,6 +16756,7 @@ async function nfeLoadRemote(opts) {
   const data = rows && rows[0] && rows[0].data;
   if (rows && rows[0] && rows[0].atualizado_em) nfeGuardarAtualizadoEm(rows[0].atualizado_em);
   let notas = [];
+  if (data && Array.isArray(data.__sitePdf)) data.__sitePdf.forEach(ch => _nfeSitePdf.add(String(ch)));
   if (data && Array.isArray(data.notas)) notas = data.notas;
   else if (Array.isArray(data)) notas = data;
   const pdfs = {};
@@ -16828,8 +16830,21 @@ function nfeSoNaJanela(notas) {
   return lista.filter(n => !n || nfeDentroDaJanela(n.data, hoje));
 }
 
+/** NF do site do Marcio que saíram da lista e cujo PDF ainda pode estar na nuvem. */
+let _nfeSitePdf = new Set();
+
+/** O que esta app guarda: os últimos meses, sem as NF de consumidor final do site do Marcio. */
+function nfeAGuardar(notas) {
+  return nfeSoNaJanela(notas).filter(n => !n || !nfeConsumidorDoSite(n));
+}
+
+function nfeAnotarSitePdf(todas, ficam) {
+  (todas || []).forEach(n => { if (n && n.chave && nfeConsumidorDoSite(n)) _nfeSitePdf.add(String(n.chave)); });
+  (ficam || []).forEach(n => { if (n && n.chave) _nfeSitePdf.delete(String(n.chave)); });
+}
+
 async function nfePersistir(notas) {
-  const arr = nfeSoNaJanela(notas);
+  const arr = nfeAGuardar(notas);
   const ts = new Date().toISOString();
   nfeGuardarAtualizadoEm(ts);
   let pdfsPrev = {};
@@ -16918,13 +16933,14 @@ async function nfePersistirAcrescimo(todas, comBinario) {
   if (!_nfeChunksConhecidos) {
     throw new Error('Não consegui ler as NF já gravadas. Actualiza a página e tenta outra vez.');
   }
-  const arr = nfeSoNaJanela(todas);
-  const novas = nfeSoNaJanela(comBinario).filter(n => n && n.chave && nfeTemAlgumBinario(n));
+  const arr = nfeAGuardar(todas);
+  nfeAnotarSitePdf([], arr);
+  const novas = nfeAGuardar(comBinario).filter(n => n && n.chave && nfeTemAlgumBinario(n));
   const skip = new Set(novas.map(n => String(n.chave)));
   const inline = [];
   if (typeof nfeNotaDeHitPdf === 'function') {
     Object.keys(_nfePdfsInlinePendentes || {}).forEach(ch => {
-      if (skip.has(String(ch))) return;
+      if (skip.has(String(ch)) || _nfeSitePdf.has(String(ch))) return;
       const n = nfeNotaDeHitPdf(ch, _nfePdfsInlinePendentes[ch]);
       if (n) inline.push(n);
     });
@@ -17005,6 +17021,7 @@ async function nfePersistirAcrescimo(todas, comBinario) {
         __total: leves.length,
         __pdfChunks: totalChunks,
         __pdfPrefix: NFE_PDF_CHUNK_PREFIX,
+        __sitePdf: Array.from(_nfeSitePdf).filter(ch => nfeDentroDaJanela(nfeYmDaChave(ch), nfeMesCorrente())),
         notas: leves,
       },
       atualizado_em: ts,
@@ -17341,9 +17358,10 @@ async function nfeHidrateMeta(opts) {
     faltaLocal = base.some(n => n && n.chave && !localSet.has(n.chave));
   }
   let leves = base.map(n => (typeof nfeNotaSemPdfBinario === 'function' ? nfeNotaSemPdfBinario(n) : n));
-  /* Seis meses nesta app. O resto arquiva-se; não fica só o mês corrente. */
   const antesJanela = leves.length;
-  leves = nfeSoNaJanela(leves);
+  const guardar = nfeAGuardar(leves);
+  nfeAnotarSitePdf(leves, guardar);
+  leves = guardar;
   if (faltaLocal || alteradas > 0 || leves.length !== antesJanela) {
     try {
       await idbSet(NFE_IDB_KEY, { notas: leves, ts: new Date().toISOString() });
@@ -17353,7 +17371,6 @@ async function nfeHidrateMeta(opts) {
   try { await nfeLerIndicePdfNuvem(); } catch (_) {}
   /* Não descarregar os blocos para reconstruir o índice — com centenas de NF a app morre.
      O admin passa cada PDF a um ficheiro próprio, um bloco de cada vez, fora do clique. */
-  try { nfeAgendarMigracaoPdfStorage(); } catch (_) {}
   if (typeof nfeAplicarIndicePdfNasNotas === 'function' && typeof _nfeIndicePdfMem !== 'undefined' && _nfeIndicePdfMem && _nfeIndicePdfMem.map) {
     const marcasAntes = leves.filter(n => n && n.temPdf).length;
     const sync = nfeAplicarIndicePdfNasNotas(leves, _nfeIndicePdfMem.map);
@@ -17368,7 +17385,8 @@ async function nfeHidrateMeta(opts) {
     }
   }
   nfeAplicarHotPath(leves);
-  try { await nfeArquivarPdfsForaDaJanela(); } catch (_) {}
+  /* Primeiro sai o que já não se guarda; só o resto se passa para ficheiros. */
+  nfeArquivarPdfsForaDaJanela().catch(e => { console.warn('nfe arquivo pdf', e); }).then(nfeAgendarMigracaoPdfStorage).catch(() => {});
 }
 
 async function nfeGarantirClientes() {
@@ -17549,6 +17567,7 @@ async function nfeOnFiles(ev) {
       }
     }
     /* Junta ao arquivo completo — `_nfeNotas` pode ser só os meses quentes. */
+    const jaGuardadas = new Set(nfeArquivoNotas().map(n => n && n.chave));
     const primeiro = nfeMergeNotas(nfeArquivoNotas(), atrib);
     if (!(typeof _nfeIndicePdfMem !== 'undefined' && _nfeIndicePdfMem && _nfeIndicePdfMem.map)) {
       try { await nfeLerIndicePdfNuvem(); } catch (_) {}
@@ -17589,14 +17608,28 @@ async function nfeOnFiles(ev) {
     }
     const merged = nfeMergeNotas(notasParaPdf, junto.notas);
     const reap = await nfeAplicarRegraGuardada(merged.notas, catalogoNomes, { index: indexCarga });
+    /* Só aqui se sabe se a NF trouxe boleto. */
+    const guardar = nfeAGuardar(reap.notas);
+    const ficam = new Set(guardar.map(n => n && n.chave));
+    const fora = reap.notas.filter(n => n && n.chave && !ficam.has(n.chave));
+    const doSite = fora.filter(nfeConsumidorDoSite).length;
+    const antigas = fora.length - doSite;
+    const novas = primeiro.novas - fora.filter(n => !jaGuardadas.has(n.chave)).length;
+    if (fora.length) {
+      const trataram = junto.notas.filter(n => n && ficam.has(n.chave));
+      associado.ligados = trataram.filter(nfeTemPdfBinario).length;
+      comBoleto.ligados = trataram.reduce((t, n) => t + nfeContaBoletosBinario(n), 0);
+      junto.juntos = trataram.filter(nfeTemJuntoBinario).length;
+    }
     let storageFalhas = 0;
-    if (primeiro.novas > 0 || reap.alteradas > 0 || chavesNovas.size) {
+    if (novas > 0 || reap.alteradas > 0 || Array.from(chavesNovas).some(ch => ficam.has(ch))) {
       _nfeStatusMsg = 'A gravar as notas novas…';
       nfeSyncVistas();
       const gravacaoPdf = await nfePersistirAcrescimo(reap.notas, junto.notas);
       storageFalhas = (gravacaoPdf && gravacaoPdf.storageFalhas) || 0;
     }
-    nfeAplicarHotPath(reap.notas);
+    nfeAplicarHotPath(guardar);
+    atrib = atrib.filter(n => ficam.has(n.chave));
     const com = atrib.filter(n => n.status === 'unico').length;
     const sem = atrib.filter(n => n.status === 'sem_cliente').length;
     const multi = atrib.filter(n => n.status === 'cnpj_multiplos').length;
@@ -17622,7 +17655,9 @@ async function nfeOnFiles(ev) {
       + (storageFalhas ? ` · ${storageFalhas} PDF guardados no arquivo` : '');
     const semNota = !!(soltosPdf || soltosBol);
     _nfeStatusMsg = parsed.length
-      ? `${parsed.length} NF · ${primeiro.novas} novas · ${primeiro.repetidas} já guardadas · ${com} com cliente · ${sem} sem cliente · ${multi} com CNPJ em mais do que um código`
+      ? `${parsed.length} NF · ${novas} novas · ${primeiro.repetidas} já guardadas · ${com} com cliente · ${sem} sem cliente · ${multi} com CNPJ em mais do que um código`
+        + (doSite ? ` · ${doSite} do site do Marcio, não se guardam` : '')
+        + (antigas ? ` · ${antigas} com mais de 3 meses, não se guardam` : '')
         + (ignorados ? ` · ${ignorados} XML ignorados` : '')
         + pdfTxt
       : (associado.ligados
@@ -17632,9 +17667,11 @@ async function nfeOnFiles(ev) {
           : 'Nenhuma nota nova — estas chaves já estavam guardadas.'));
     if (typeof toast === 'function') {
       let msgToast = 'Nenhuma nota nova — estas chaves já estavam guardadas.';
-      if (primeiro.novas > 0) {
-        msgToast = 'NF guardadas. ' + primeiro.novas + ' novas'
+      if (novas > 0) {
+        msgToast = 'NF guardadas. ' + novas + ' novas'
           + (junto.juntos ? (', ' + junto.juntos + ' com NF e boleto.') : (comBoleto.ligados ? (', ' + comBoleto.ligados + ' com boleto.') : (associado.ligados ? (', ' + associado.ligados + ' com PDF.') : '.')));
+      } else if (fora.length && !atrib.length) {
+        msgToast = 'Nada para guardar: só vieram NF do site do Marcio ou com mais de 3 meses.';
       } else if (junto.juntos > 0) {
         msgToast = 'NF e boleto num só PDF em ' + junto.juntos + (junto.juntos === 1 ? ' nota.' : ' notas.');
       } else if (comBoleto.ligados > 0) {
@@ -18060,7 +18097,7 @@ function nfeMesAnterior(ym) {
   return y + '-' + String(mo).padStart(2, '0');
 }
 
-/** A NF e o PDF ficam nesta app durante 6 meses. Sem data, fica. */
+/** A NF e o PDF ficam nesta app durante NFE_JANELA_MESES. Sem data, fica. */
 function nfeYmNaJanela(ym) {
   if (typeof nfeDentroDaJanela !== 'function') return true;
   return nfeDentroDaJanela(ym, nfeMesCorrente());
@@ -18242,7 +18279,7 @@ function nfeNotasDoMesDoCanal(canalId, f) {
 }
 
 function nfeEstadoMes(notasMes, mes) {
-  if (mes && !nfeYmNaJanela(mes)) return 'Notas com mais de 6 meses estão arquivadas. Procura noutro lado.';
+  if (mes && !nfeYmNaJanela(mes)) return 'Esta app guarda as notas dos últimos 3 meses. As mais antigas estão no cockpit da TTI.';
   const rot = nfeRotuloMes(mes);
   const n = (notasMes || []).length;
   if (!n) return 'Nenhuma nota em ' + rot + '.';
@@ -18592,7 +18629,7 @@ function nfeHtml() {
     : 'Ainda sem data de actualização das NF.';
   return `<div style="font-size:13px;color:var(--muted);margin:0 0 12px;line-height:1.45;">
       <div>${atualizado}</div>
-      <div style="margin-top:4px;">PDFs ficam disponíveis durante 6 meses. Depois ficam arquivados.</div>
+      <div style="margin-top:4px;">NF e PDF ficam disponíveis durante 3 meses. As de consumidor final do site não ficam guardadas.</div>
       <div style="margin-top:4px;">${estado}</div>
     </div>
     ${nfeFiltrosHtml('geral', doMes)}
@@ -18651,7 +18688,7 @@ function nfePaint() {
 function nfeSyncVistas() {
   const st = document.getElementById('dados-nfe-status');
   const nMenu = nfeNotasDesteMenu(nfeArquivoNotas()).length;
-  const busyMsg = (_nfeBusy || (_nfeStatusMsg && /a ler|a gravar|a juntar|a preparar|erro|recusou|prontos/i.test(_nfeStatusMsg)))
+  const busyMsg = (_nfeBusy || (_nfeStatusMsg && /a ler|a gravar|a juntar|a preparar|a passar|passados|não se guardam|erro|recusou|prontos/i.test(_nfeStatusMsg)))
     ? _nfeStatusMsg
     : '';
   if (st) st.textContent = busyMsg || '';
@@ -19339,18 +19376,37 @@ async function nfeRepararIndicePdfSeIncompleto(opts) {
   return _nfeRepararIndicePromise;
 }
 
+/** AAAA-MM que vem na própria chave da NF. '' se não é uma chave de 44 dígitos. */
+function nfeYmDaChave(ch) {
+  return /^\d{44}$/.test(String(ch)) ? '20' + ch.slice(2, 4) + '-' + ch.slice(4, 6) : '';
+}
+
 /**
- * Tira da nuvem os PDF com mais de 6 meses. Só apaga um bloco depois de ver todas as chaves
- * que ele tem agora, e só se todas forem velhas (o mês vem na própria chave). O índice antigo
- * não serve para isto: tem buracos, e um bloco com NF recentes fora do índice era apagado.
+ * Diz que PDF já não se guardam: meses fora da janela e NF do site do Marcio.
+ * O mês de referência é o da NF mais recente guardada, nunca à frente dela: um relógio errado,
+ * ou o dia 1 antes da primeira carga, não apaga um mês que ainda faz falta.
+ */
+function nfeRegraPdfASair() {
+  let ref = '';
+  nfeArquivoNotas().forEach(n => { const ym = nfeYmNota(n); if (ym > ref) ref = ym; });
+  if (ref > nfeMesCorrente()) ref = nfeMesCorrente();
+  return (ch) => {
+    const ym = nfeYmDaChave(ch);
+    return _nfeSitePdf.has(String(ch)) || !!(ref && ym && !nfeDentroDaJanela(ym, ref));
+  };
+}
+
+/**
+ * Tira da nuvem os PDF que já não se guardam. Só no PC do admin. Um bloco só sai aqui depois de se verem
+ * todas as chaves que tem agora, e só se nenhuma for para ficar. O índice antigo não serve para isto:
+ * tem buracos, e um bloco com NF recentes fora do índice era apagado.
  */
 async function nfeArquivarPdfsForaDaJanela() {
-  if (typeof nfeDentroDaJanela !== 'function') return;
+  if (typeof nfeDentroDaJanela !== 'function' || !nfePodeMigrarPdfStorage()) return;
+  const sai = nfeRegraPdfASair();
   await nfeCatalogoLer();
   const blocos = await nfeCatalogoBlocos();
-  const hoje = nfeMesCorrente();
-  const velha = (ch) => /^\d{44}$/.test(ch) && !nfeDentroDaJanela('20' + ch.slice(2, 4) + '-' + ch.slice(4, 6), hoje);
-  const apagar = blocos.filter(b => nfeCatalogoConhece(b) && b.t && _nfeCat[b.id].c.length && _nfeCat[b.id].c.every(velha));
+  const apagar = blocos.filter(b => nfeCatalogoConhece(b) && b.t && _nfeCat[b.id].c.length && _nfeCat[b.id].c.every(sai));
   for (const b of apagar) {
     await fetch(nfeListaUrlPdf() + '?id=eq.' + encodeURIComponent(b.id) + '&atualizado_em=eq.' + encodeURIComponent(b.t), {
       method: 'DELETE',
@@ -19358,6 +19414,24 @@ async function nfeArquivarPdfsForaDaJanela() {
     });
   }
   if (apagar.length) _nfeCatLista = null;
+  await nfeApagarFicheirosPdf(sai);
+}
+
+async function nfeApagarFicheirosPdf(sai) {
+  const ficheiros = await nfeFicheirosNaNuvem();
+  const fora = Array.from(ficheiros || []).filter(sai);
+  for (let i = 0; i < fora.length; i += 100) {
+    const res = await nfeFetchBinario(nfePdfStorageUrl('x').replace(/\/nfe-pdf\/x\.pdf$/, ''), {
+      method: 'DELETE',
+      timeoutMs: 30000,
+      headers: nfeHeadersStorage({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ prefixes: fora.slice(i, i + 100).map(ch => 'nfe-pdf/' + ch + '.pdf') }),
+    });
+    // Sem permissão para apagar, a resposta é OK com a lista vazia.
+    const sairam = res && res.ok ? await res.json() : [];
+    if (!Array.isArray(sairam) || !sairam.length) return;
+    sairam.forEach(f => { ficheiros.delete(String((f && f.name) || '').replace(/^.*\//, '').replace(/\.pdf$/i, '')); });
+  }
 }
 
 /** Cache curto dos IDs — evitar 3× like na mesma abertura. */
@@ -20111,11 +20185,12 @@ function nfePodeMigrarPdfStorage() {
   try { return typeof isAdmin === 'function' && !!isAdmin(); } catch (_) { return false; }
 }
 
-/** Passa um bloco para ficheiros. true = todos os PDF dele foram confirmados e o bloco já pode sair. */
+/** Passa um bloco para ficheiros. true = os PDF que se guardam foram todos confirmados e o bloco já pode sair. */
 async function nfePassarBlocoParaFicheiros(rows) {
   const map = nfeMapaDeRowsPdf(rows) || {};
-  const chaves = Object.keys(map);
-  let todos = chaves.length > 0;
+  const sai = nfeRegraPdfASair();
+  const chaves = Object.keys(map).filter(ch => !sai(ch));
+  let todos = Object.keys(map).length > 0;
   for (let i = 0; i < chaves.length; i++) {
     const nota = nfeNotaDeHitPdf(chaves[i], map[chaves[i]]);
     const ok = !!nota && await nfeGuardarFicheiroPdf(chaves[i], await nfePdfCompleto(nota));
@@ -20312,7 +20387,7 @@ async function nfePdfResolvido(chave) {
     || ((_nfeTodas || []).find(n => n && String(n.chave) === ch))
     || null;
   if (nota && !nfeYmNaJanela(nfeYmNota(nota))) {
-    return { nota, hit: { ok: false, msg: 'Esta NF tem mais de 6 meses e foi arquivada. Procura noutro lado.' } };
+    return { nota, hit: { ok: false, msg: 'Esta NF tem mais de 3 meses e já não está guardada aqui. Procura no cockpit da TTI.' } };
   }
   let map = null;
   if (!nfeNotaJaTemPdf(nota)) {

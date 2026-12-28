@@ -460,7 +460,7 @@
   }
 
   /** Meses em que a NF e o PDF ficam nesta app. Depois disto arquiva-se. */
-  var NFE_JANELA_MESES = 6;
+  var NFE_JANELA_MESES = 3;
 
   function nfeSomarYm(ym, delta) {
     var m = String(ym || '').match(/^(\d{4})-(\d{2})$/);
@@ -473,7 +473,7 @@
   }
 
   /**
-   * true se a data (ou YYYY-MM) ainda está nos últimos 6 meses, incluindo o mês corrente.
+   * true se a data (ou YYYY-MM) ainda está nos últimos 3 meses, incluindo o mês corrente.
    * Sem data fica: não se arquiva uma nota que não sabemos datar.
    */
   function nfeDentroDaJanela(dataOuYm, ymHoje, meses) {
@@ -1558,6 +1558,19 @@
     return false;
   }
 
+  /**
+   * NF de consumidor final das vendas online do Marcio, sem boleto. Não se guardam nesta app: são muitas
+   * e ninguém as consulta aqui. Com boleto, ou CPF que na lista é de outro vendedor, fica.
+   * O CPF do site e o das lojas online entram os dois no NPess 99520001; a NF não os distingue.
+   */
+  function nfeConsumidorDoSite(n) {
+    if (!n || nfeMarcaBoleto(n) !== 'N') return false;
+    if (nfeEhSiteProprio(n)) return true;
+    return nfeDocEhCpf(n.destDoc)
+      && String(n.canalId || '') === NFE_CPF_CANAL
+      && String(n.npess || '') === NFE_CPF_NPESS;
+  }
+
   function nfeNotasSemSiteMarcio(notas) {
     return (notas || []).filter(function (n) { return !nfeEhSiteProprio(n); });
   }
@@ -1786,6 +1799,7 @@
     NFE_SITE_MARCIO_NPESS: NFE_SITE_MARCIO_NPESS,
     nfeEhSiteProprio: nfeEhSiteProprio,
     nfeNotasSemSiteMarcio: nfeNotasSemSiteMarcio,
+    nfeConsumidorDoSite: nfeConsumidorDoSite,
     nfeNotasDoCanal: nfeNotasDoCanal,
     nfeTemPdfBinario: nfeTemPdfBinario,
     nfeTemAlgumBinario: nfeTemAlgumBinario,
