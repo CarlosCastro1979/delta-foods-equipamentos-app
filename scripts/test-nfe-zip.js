@@ -358,8 +358,11 @@ function testUiCarga() {
   assert(!sw.includes('v2026-10-02-vendedor-atual'), 'service worker actualizado');
   assert(!sw.includes('v2026-10-02-nfe-pdf'), 'service worker actualizado');
 
-  const homeDados = html.slice(html.indexOf('class="home-dados-card"'), html.indexOf('class="home-dados-card"') + 700);
-  assert(homeDados.includes('ZIP de XML e PDF da TTI'), 'o cartão Dados na home fala do ZIP de XML e PDF da TTI');
+  const homeMenus = html.slice(html.indexOf('<div class="home-menus">'), html.indexOf('<!-- MARCAÇÃO DE FÉRIAS -->'));
+  const homeDescs = [...homeMenus.matchAll(/class="hd-desc"[^>]*>([^<]*)</g)].map(m => m[1]);
+  assert(homeDescs.length === 6, 'os seis menus da home têm descrição');
+  assert(homeDescs.every(d => d.length > 0 && d.length <= 45), 'as descrições dos menus da home são curtas');
+  assert(!/Acesso:|admin|PIN/.test(homeDescs.join(' ')), 'a home não mostra regras de acesso');
 }
 
 function loadNfeUi(notas, canalId, pvView) {
