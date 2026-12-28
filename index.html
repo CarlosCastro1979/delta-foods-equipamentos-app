@@ -19500,6 +19500,45 @@ async function nfeChunksPdfPorIndice(ch) {
   return nfeChunksPdfRecentes(ch, 48);
 }
 
+/**
+ * O índice pode não ter a chave, e a migração pode ter marcado o bloco como
+ * pronto sem o ficheiro individual existir. Sonda select=id em todos os blocos
+ * e descarrega só aquele que contém a chave. Não descarrega o arquivo inteiro.
+ */
+async function nfePdfPorSondaDeTodosOsBlocos(ch) {
+  const base = nfeListaUrlPdf();
+  if (!base || !ch) return null;
+  let ids = [];
+  try { ids = await nfeListarIdsChunksPdf(); } catch (_) { ids = []; }
+  if (!ids.length) return null;
+  const foundId = await nfeSondarIdChunkPdf(ch, ids, {
+    maxIds: ids.length,
+    deadline: Date.now() + 16000,
+    conc: 8,
+  });
+  if (!foundId) return null;
+  let rows = null;
+  try {
+    rows = await nfeFetchJsonPdf(
+      base + '?id=eq.' + encodeURIComponent(foundId) + '&select=data',
+      { timeoutMs: 20000, retry: true, skipAuthEnsure: true }
+    );
+  } catch (e) {
+    if (e && (e.status === 401 || e.status === 403)) throw e;
+    return null;
+  }
+  if (rows) nfeColherChavesPdf(foundId, rows);
+  const map = nfeMapaDeRowsPdf(rows || []);
+  if (!nfeMapaTemBytes(map, ch)) return null;
+  const hit = nfeMapaHitPdf(map, ch);
+  if (typeof _nfePdfsNuvem === 'object' && _nfePdfsNuvem && hit) _nfePdfsNuvem[ch] = hit;
+  nfeGuardarHitNoIdb(ch, hit);
+  nfeMarcarIndicePdfChave(ch, foundId);
+  const b64 = hit && (hit.juntoB64 || hit.pdfJuntoBase64 || hit.b64 || hit.pdfBase64 || hit.boletoB64 || hit.boletoBase64);
+  if (b64) nfeStoragePutPdf(ch, b64).then(function () {}, function () {});
+  return { map: map, chunkId: foundId };
+}
+
 async function nfePdfInlineDaCelula(ch) {
   const rows = await nfeFetchJsonPdf(nfeListaUrlPdf() + '?id=eq.' + nfeIdNotasNuvem() + '&select=data');
   const data = Array.isArray(rows) && rows[0] && rows[0].data;
@@ -19941,7 +19980,8 @@ async function nfePdfNosBlocosPorMigrar(ch, jaTentado) {
  * 1) Ficheiro próprio (um GET).
  * 2) Se o índice já sabe o bloco, um GET desse bloco — e copia para o ficheiro.
  * 3) Se a migração ainda tem blocos por passar, lê só esses até achar a nota.
- * Nunca percorre os blocos já migrados neste clique.
+ * 4) Se ainda não achou, sonda select=id em todos os blocos e descarrega só o bloco da chave.
+ *    Um bloco marcado como migrado sem ficheiro individual continua a abrir.
  */
 async function nfeCarregarPdfDaNuvem(ch) {
   const base = nfeListaUrlPdf();
@@ -20022,6 +20062,15 @@ async function nfeCarregarPdfDaNuvem(ch) {
     try { achado = await nfePdfNosBlocosPorMigrar(ch, tentadoId); } catch (_) { achado = null; }
     if (achado && nfeMapaTemBytes(achado.map, ch)) {
       return { map: achado.map, erro: false, indiceCompleto: true };
+    }
+
+    let sondado = null;
+    try { sondado = await nfePdfPorSondaDeTodosOsBlocos(ch); } catch (e) {
+      if (e && (e.status === 401 || e.status === 403)) return { map: {}, erro: true };
+      sondado = null;
+    }
+    if (sondado && nfeMapaTemBytes(sondado.map, ch)) {
+      return { map: sondado.map, erro: false, indiceCompleto: true };
     }
 
     if (rede || indiceFalhou) return { map: {}, erro: true };
