@@ -516,44 +516,6 @@
   }
 
   /**
-   * Que blocos de PDF saem da nuvem. Só tira chave com data conhecida fora da janela.
-   * Bloco só com essas chaves apaga-se; bloco misto reescreve-se sem elas.
-   */
-  function nfePlanoArquivoPdf(map, notas, ymHoje) {
-    var dataDe = {};
-    (notas || []).forEach(function (n) {
-      if (n && n.chave) dataDe[String(n.chave)] = n.data || '';
-    });
-    var porChunk = {};
-    var tirar = [];
-    Object.keys(map || {}).forEach(function (ch) {
-      var id = String(map[ch]);
-      if (!porChunk[id]) porChunk[id] = [];
-      porChunk[id].push(ch);
-      var d = dataDe[ch];
-      if (!d) return;
-      if (!nfeDentroDaJanela(d, ymHoje)) tirar.push(ch);
-    });
-    var tirarSet = {};
-    tirar.forEach(function (ch) { tirarSet[ch] = true; });
-    var apagar = [];
-    var mistos = [];
-    Object.keys(porChunk).forEach(function (id) {
-      var chaves = porChunk[id];
-      var n = 0;
-      chaves.forEach(function (ch) { if (tirarSet[ch]) n++; });
-      if (!n) return;
-      if (n === chaves.length) apagar.push(id);
-      else mistos.push(id);
-    });
-    var manter = {};
-    Object.keys(map || {}).forEach(function (ch) {
-      if (!tirarSet[ch]) manter[ch] = map[ch];
-    });
-    return { apagar: apagar, mistos: mistos, tirar: tirar, manter: manter };
-  }
-
-  /**
    * NPess que conta, por código SAP. Códigos diferentes não se juntam.
    * É o das vendas mais recentes: o mês maior; se 2026 já tem vendas, 2025 não entra.
    * No mesmo mês, fica o NPess com mais Fatur.
@@ -1816,6 +1778,7 @@
     nfeNotasSemSiteMarcio: nfeNotasSemSiteMarcio,
     nfeNotasDoCanal: nfeNotasDoCanal,
     nfeTemPdfBinario: nfeTemPdfBinario,
+    nfeTemAlgumBinario: nfeTemAlgumBinario,
     nfeTemBoletoBinario: nfeTemBoletoBinario,
     nfeContaBoletosBinario: nfeContaBoletosBinario,
     nfePreencherHitBoleto: nfePreencherHitBoleto,
@@ -1847,7 +1810,6 @@
     NFE_JANELA_MESES: NFE_JANELA_MESES,
     nfeSomarYm: nfeSomarYm,
     nfeDentroDaJanela: nfeDentroDaJanela,
-    nfePlanoArquivoPdf: nfePlanoArquivoPdf,
     nfeAplicarIndicePdfNasNotas: nfeAplicarIndicePdfNasNotas,
     nfeReadZipEntries: nfeReadZipEntries,
     nfeReadZipXmls: nfeReadZipXmls,
