@@ -71,6 +71,7 @@ const sandbox = {
   JSON,
   encodeURIComponent,
   _nfeIndicePdfMem: null,
+  nfeMapaDoCatalogo: () => null,
   nfeMapaIndiceDeChunks: nfe.nfeMapaIndiceDeChunks || function (chunks, baseIdx) {
     const map = {};
     const baseN = Number(baseIdx) || 0;

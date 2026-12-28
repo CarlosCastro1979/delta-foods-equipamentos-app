@@ -438,7 +438,7 @@ function loadNfeUi(notas, canalId, pvView) {
   const api = new Function(...names, src + `
     return {
       nfePaintCanal, nfePaint, nfeHtml, nfeSetFiltro, nfeFlushPaintTexto, nfeFiltrarCanal, nfeLimparFiltroCanal,
-      nfeFiltrar, nfeLimparFiltro, nfeGravarFiltros, nfeCountHtml, nfeTabelaResumo, nfeAbrirPdf, nfePartilharWhatsapp, nfeMigrarPdfsParaStorage, nfeFecharPdfOverlay,
+      nfeFiltrar, nfeLimparFiltro, nfeGravarFiltros, nfeCountHtml, nfeTabelaResumo, nfeAbrirPdf, nfePartilharWhatsapp, nfeMigrarPdfsParaStorage, nfeFecharPdfOverlay, nfeArquivarPdfsForaDaJanela, nfeChavesComPdfNaNuvem, nfeActualizarSemPdf, nfeSemPdfMes,
       getStatus: () => String(typeof _nfeStatusMsg === 'string' ? _nfeStatusMsg : ''),
       nfeIniciarPacoteWhatsapp, nfePrefetchWhatsappChaves, nfeAgendarPrefetchWhatsapp, nfeEntregarWhatsapp, nfeEhPwaStandalone,
       nfeFiltrosGeral, nfeFiltrosCanalActivos, nfeMostrarMais, nfeConteudoGeralHtml, nfeNotasDoMesEcra,
@@ -1358,7 +1358,7 @@ function testCargaLeve() {
   const on = html.slice(onIni, onFim > onIni ? onFim : onIni + 8000);
   assert(on.includes('await nfeHidrateMeta()') && !on.includes('await nfeHidrate()'), 'a carga do ZIP não descarrega os PDF já gravados');
   assert(on.includes('nfePdfsPorTratar') && on.includes('nfePersistirAcrescimo'), 'a carga só junta e grava as notas novas');
-  assert(on.includes('nfePdfsPorTratar(notasParaPdf, pdfs, { naNuvem: indicePdf })'), 'a carga trata o PDF em falta mesmo quando o índice ainda não está na memória');
+  assert(on.includes('nfePdfsPorTratar(notasParaPdf, pdfs, { naNuvem: naNuvem })') && on.includes('nfeChavesComPdfNaNuvem'), 'a carga vê na nuvem o que falta, não no índice antigo');
   assert(on.includes('nfeAplicarIndicePdfNasNotas'), 'antes do ZIP sincroniza marcas a partir do índice (só acrescenta)');
   assert(!on.includes('await nfePersistir(') && !on.includes('nfeLerPdfsNuvem'), 'a carga do ZIP não reenvia nem relê o arquivo de PDF');
   assert(on.includes('nfeArquivoNotas()') && on.includes('nfeAplicarHotPath(reap.notas)'), 'o ZIP junta ao arquivo completo e volta ao hot path');
@@ -1465,6 +1465,15 @@ async function testMesesQuentesHotPath() {
   assert(!ui.getNotas().some(n => n.chave === 'V1'), 'Nov/2024 não vai para o hot path');
 }
 
+/** nfeTemAlgumBinario não estava exportada: a carga respondia «sem PDF» a tudo e não gravava nenhum. */
+function testHelpersLigadosAPagina() {
+  const html = fs.readFileSync(path.join(__dirname, '../index.html'), 'utf8');
+  const usadas = new Set(Array.from(html.matchAll(/(?<![\w.])(nfe[A-Z]\w*)\s*\(/g)).map(m => m[1]));
+  const naPagina = new Set(Array.from(html.matchAll(/function (nfe\w+)/g)).map(m => m[1]));
+  const falta = Array.from(usadas).filter(n => !naPagina.has(n) && typeof nfe[n] !== 'function' && n !== 'nfeYmDeData');
+  assert(!falta.length, 'funções chamadas na página que não existem: ' + falta.join(', '));
+}
+
 function testJanelaSeisMeses() {
   assert(nfe.NFE_JANELA_MESES === 6, 'a janela são 6 meses');
   assert(nfe.nfeSomarYm('2026-12', -5) === '2026-07', 'Dezembro menos 5 meses é Julho');
@@ -1473,16 +1482,9 @@ function testJanelaSeisMeses() {
   assert(nfe.nfeDentroDaJanela('2024-11-02', '2026-12') === false, 'Nov/2024 está fora');
   assert(nfe.nfeDentroDaJanela('2026-10-20', '2026-10') === true, 'o mês corrente fica');
   assert(nfe.nfeDentroDaJanela('', '2026-12') === true, 'sem data não se arquiva');
-  const plano = nfe.nfePlanoArquivoPdf(
-    { a: 0, b: 0, c: 1 },
-    [{ chave: 'a', data: '2024-11-02' }, { chave: 'b', data: '2026-10-01' }, { chave: 'c', data: '2026-01-15' }],
-    '2026-12'
-  );
-  assert(plano.apagar.join(',') === '1', 'bloco só com notas velhas apaga-se, veio ' + plano.apagar.join(','));
-  assert(plano.mistos.join(',') === '0', 'bloco misto reescreve-se');
-  assert(plano.manter.b === 0 && !plano.manter.a && !plano.manter.c, 'o índice fica só com a nota dos últimos 6 meses');
 }
 
+testHelpersLigadosAPagina();
 testAtribuicao();
 testCpfMarcio();
 testVendedorAtual();
@@ -2483,13 +2485,24 @@ function nuvemPdf(blocos, opts) {
   const o = opts || {};
   const linhas = {};
   Object.keys(blocos).forEach(id => { linhas[id] = { t: 't0', pdfs: blocos[id] }; });
-  const n = { linhas, pedidos: [], puts: [], blocosInteiros: 0, items: 0, chaves: 0, catalogo: o.catalogo || null, indice: o.indice || {} };
+  const n = { linhas, pedidos: [], puts: [], apagados: [], gets: 0, blocosInteiros: 0, items: 0, chaves: 0, catalogo: o.catalogo || null, indice: o.indice || {} };
   const json = (v) => ({ ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(v)) });
   n.fetch = async (url, op) => {
     const u = decodeURIComponent(String(url));
     const metodo = op && op.method ? String(op.method).toUpperCase() : 'GET';
     n.pedidos.push(metodo + ' ' + u);
+    if (u.indexOf('/object/list/') >= 0) {
+      const p = JSON.parse(op.body);
+      if (o.listaRecusada) return { ok: false, status: 400, json: async () => ({}) };
+      return json((o.ficheiros || []).slice(p.offset, p.offset + p.limit).map(c => ({ name: c + '.pdf' })));
+    }
+    if (metodo === 'DELETE') {
+      const d = u.match(/id=eq\.(nfe_pdfs_\d+)&atualizado_em=eq\.(.+)$/);
+      if (d && linhas[d[1]] && linhas[d[1]].t === d[2]) { n.apagados.push(d[1]); delete linhas[d[1]]; }
+      return json([]);
+    }
     if (u.indexOf('/nfe-pdf/') >= 0) {
+      if (metodo === 'GET') n.gets++;
       if (metodo === 'POST') {
         n.puts.push(u);
         return o.recusaPut
@@ -2531,6 +2544,8 @@ function nuvemPdf(blocos, opts) {
 
 async function testPdfArquivo(notaLeve, chave, item, junto, blobs) {
   global.authBearerToken = () => 'teste';
+  global.nfeSoNaJanela = (x) => x;
+  global.nfeArquivoNotas = () => [notaLeve()];
   const outro = (i) => ({ chave: 'OUTRA' + i, b64: 'eA==' });
   const arquivo = (total, onde, pos) => {
     const b = {};
@@ -2644,6 +2659,57 @@ async function testPdfArquivo(notaLeve, chave, item, junto, blobs) {
   assert(corpo(u.api) === aviso, 'a procura em fundo não escreve por cima do aviso');
   await u.api.nfeAbrirPdf(chave);
   assert(await abriu(u.api), 'e o clique seguinte abre o PDF');
+
+  // Limpeza dos 6 meses: o índice antigo só conhece a NF velha de um bloco que também tem recentes.
+  const K = (aamm, i) => '35' + aamm + String(i).padStart(38, '0');
+  const limpa = nuvemPdf({
+    nfe_pdfs_0: [{ chave: K('2401', 1), b64: 'eA==' }, { chave: K('2402', 2), b64: 'eA==' }],
+    nfe_pdfs_1: [{ chave: K('2401', 3), b64: 'eA==' }, { chave: K('2612', 4), b64: 'eA==' }],
+    nfe_pdfs_2: [{ chave: K('2401', 5), b64: 'eA==' }, { chave: 'SEMDATA', b64: 'eA==' }],
+    nfe_pdfs_3: [],
+  }, { indice: { [K('2401', 1)]: 0, [K('2401', 3)]: 1, [K('2401', 5)]: 2 } });
+  u = usar(limpa);
+  await u.api.nfeArquivarPdfsForaDaJanela();
+  assert(limpa.apagados.length === 0, 'sem ver os blocos não apaga nada, veio ' + limpa.apagados.join());
+  await u.api.nfeChavesComPdfNaNuvem();
+  limpa.linhas.nfe_pdfs_0.t = 'regravado';
+  await u.api.nfeArquivarPdfsForaDaJanela();
+  assert(limpa.apagados.length === 0, 'bloco regravado entretanto não é apagado');
+  await u.api.nfeChavesComPdfNaNuvem();
+  await u.api.nfeArquivarPdfsForaDaJanela();
+  assert(limpa.apagados.join() === 'nfe_pdfs_0', 'só sai o bloco em que todas as NF são velhas, veio ' + limpa.apagados.join());
+
+  // O que existe na nuvem vem dos blocos e dos ficheiros (mais de uma página), não do índice antigo.
+  const muitos = []; for (let i = 0; i < 1003; i++) muitos.push('F' + i);
+  const real = nuvemPdf(arquivo(4, 3, 0), { indice: { MENTIRA: 1 }, ficheiros: muitos });
+  u = usar(real);
+  const cv = await u.api.nfeChavesComPdfNaNuvem();
+  assert(cv.completo && cv.map[chave] && cv.map.F1002 && !cv.map.MENTIRA, 'chaves reais na nuvem');
+  await u.api.nfeAbrirPdf(chave);
+  assert(await abriu(u.api) && real.gets === 0, 'não pede um ficheiro que a lista diz não existir, veio ' + real.gets);
+  const semLista = nuvemPdf(arquivo(4, 3, 0), { listaRecusada: true });
+  u = usar(semLista);
+  assert(!(await u.api.nfeChavesComPdfNaNuvem()).completo, 'sem a lista de ficheiros não garante que está completo');
+  await u.api.nfeAbrirPdf(chave);
+  assert(await abriu(u.api) && semLista.gets === 1, 'sem lista tenta o ficheiro e abre pelo bloco');
+
+  // Dados diz o que falta por mês, e o número abre a lista.
+  const conta = nuvemPdf(arquivo(4));
+  u = usar(conta);
+  await u.api.nfeActualizarSemPdf();
+  const quadro = () => String(u.api.el('dados-nfe-sempdf').innerHTML);
+  assert(/10\/2026: 0 de 1/.test(quadro()) && /1 sem PDF/.test(quadro()) && !/NF 55/.test(quadro()), 'conta a NF sem PDF, veio ' + quadro());
+  u.api.nfeSemPdfMes('2026-10');
+  assert(/NF 55 · Cliente Nuvem/.test(quadro()) && /Limpar/.test(quadro()), 'o clique mostra as NF desse mês, veio ' + quadro());
+
+  // PDF carregado depois de a app ter dito que faltava: o clique seguinte volta a ver.
+  const depois = nuvemPdf(arquivo(4));
+  u = usar(depois);
+  await u.api.nfeIniciarPacoteWhatsapp(chave);
+  depois.linhas.nfe_pdfs_4 = { t: 't9', pdfs: [item] };
+  const agora = Date.now; Date.now = () => agora() + 10000;
+  try { await u.api.nfeAbrirPdf(chave); } finally { Date.now = agora; }
+  assert(await abriu(u.api), 'PDF que entrou entretanto abre, veio ' + u.toasts.join('|'));
 
   // Cópia recusada: pára ao fim de poucas e mostra o motivo; o PDF continua a abrir.
   const nega = nuvemPdf(arquivo(40, 3, 0), { recusaPut: 'motivo do storage' });
