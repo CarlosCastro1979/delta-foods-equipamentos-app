@@ -2425,35 +2425,6 @@ async function testPdfTabletNuvem() {
 
   await testPdfArquivo(notaLeve, chave, chunk[0].data.pdfs[0], junto, blobs);
 
-  // Admin: passa os blocos antigos a ficheiros, um de cada vez. O clique não espera por isto.
-  global.isAdmin = function () { return true; };
-  const puts = [];
-  global.fetch = async (url, opts) => {
-    const u = String(url);
-    const method = opts && opts.method ? String(opts.method).toUpperCase() : 'GET';
-    if (u.indexOf('/nfe-pdf/') >= 0 && method === 'POST') {
-      puts.push(u);
-      return { ok: true, status: 200 };
-    }
-    if (u.indexOf('/nfe-pdf/') >= 0) return { ok: false, status: 400, clone() { return this; }, text: async () => '{"statusCode":"404","error":"not_found","code":"NoSuchKey"}' };
-    if (method === 'POST') return { ok: true, status: 200, json: async () => [] };
-    if (u.indexOf('id=like.') >= 0 && u.indexOf('select=id') >= 0) {
-      return { ok: true, status: 200, json: async () => [{ id: 'nfe_pdfs_0' }, { id: 'nfe_pdfs_1' }, { id: 'nfe_pdfs_2' }] };
-    }
-    if (u.indexOf('id=eq.nfe_pdfs_1') >= 0 && u.indexOf('select=data') >= 0) {
-      return { ok: true, status: 200, json: async () => chunk };
-    }
-    if (u.indexOf('select=data') >= 0) {
-      return { ok: true, status: 200, json: async () => [{ data: { __format: 'nfe_pdfs', pdfs: [] } }] };
-    }
-    return { ok: true, status: 200, json: async () => [] };
-  };
-  const apiMig = loadNfeUi([notaLeve()], '', 'nfe');
-  const mig = await apiMig.nfeMigrarPdfsParaStorage();
-  assert(puts.length === 1 && puts[0].indexOf('/nfe-pdf/' + chave + '.pdf') >= 0, 'migra o PDF que existe, veio ' + puts.join('|'));
-  assert(mig && mig.falhas === 0 && mig.total === 3 && mig.feito === 3, 'três blocos preparados, veio ' + JSON.stringify(mig));
-  global.isAdmin = function () { return false; };
-
   fetches.length = 0;
   global.fetch = async () => { fetches.push('falha-sem-marca'); throw new Error('offline'); };
   const toastsAuth = [];
@@ -2485,7 +2456,7 @@ function nuvemPdf(blocos, opts) {
   const o = opts || {};
   const linhas = {};
   Object.keys(blocos).forEach(id => { linhas[id] = { t: 't0', pdfs: blocos[id] }; });
-  const n = { linhas, pedidos: [], puts: [], apagados: [], gets: 0, blocosInteiros: 0, items: 0, chaves: 0, catalogo: o.catalogo || null, indice: o.indice || {} };
+  const n = { linhas, pedidos: [], puts: [], apagados: [], gets: 0, blocosInteiros: 0, items: 0, chaves: 0, catalogo: o.catalogo || null, indice: o.indice || {}, arq: new Map(Object.entries(o.arq || {})) };
   const json = (v) => ({ ok: true, status: 200, json: async () => JSON.parse(JSON.stringify(v)) });
   n.fetch = async (url, op) => {
     const u = decodeURIComponent(String(url));
@@ -2494,20 +2465,32 @@ function nuvemPdf(blocos, opts) {
     if (u.indexOf('/object/list/') >= 0) {
       const p = JSON.parse(op.body);
       if (o.listaRecusada) return { ok: false, status: 400, json: async () => ({}) };
-      return json((o.ficheiros || []).slice(p.offset, p.offset + p.limit).map(c => ({ name: c + '.pdf' })));
+      return json((o.ficheiros || []).concat(Array.from(n.arq.keys())).slice(p.offset, p.offset + p.limit).map(c => ({ name: c + '.pdf' })));
     }
     if (metodo === 'DELETE') {
-      const d = u.match(/id=eq\.(nfe_pdfs_\d+)&atualizado_em=eq\.(.+)$/);
-      if (d && linhas[d[1]] && linhas[d[1]].t === d[2]) { n.apagados.push(d[1]); delete linhas[d[1]]; }
-      return json([]);
+      const d = u.match(/id=eq\.(nfe_pdfs_\d+)&atualizado_em=eq\.([^&]+)(&select=id)?$/);
+      if (!d || !linhas[d[1]] || linhas[d[1]].t !== d[2]) return json([]);
+      n.apagados.push(d[1]);
+      delete linhas[d[1]];
+      return json(d[3] ? [{ id: d[1] }] : []);
     }
     if (u.indexOf('/nfe-pdf/') >= 0) {
+      const nf = u.match(/nfe-pdf\/(\w+)\.pdf/)[1];
+      const nao = (codigo, message) => ({ ok: false, status: 400, clone() { return this; }, text: async () => JSON.stringify({ statusCode: codigo, message }) });
       if (metodo === 'GET') n.gets++;
       if (metodo === 'POST') {
+        const troca = op.headers['x-upsert'] === 'true';
         n.puts.push(u);
-        return o.recusaPut
-          ? { ok: false, status: 400, clone() { return this; }, text: async () => JSON.stringify({ statusCode: '413', error: 'Payload too large', message: o.recusaPut }) }
-          : { ok: true, status: 200 };
+        if (o.recusaPut) return nao('413', o.recusaPut);
+        if (n.arq.has(nf) && !troca) return nao('409', 'The resource already exists');
+        if (n.arq.has(nf) && o.recusaTroca) return nao('403', 'new row violates row-level security policy');
+        const b = Buffer.from(op.body);
+        n.arq.set(nf, o.aoGravar ? o.aoGravar(nf, b) : b);
+        return { ok: true, status: 200 };
+      }
+      if (n.arq.has(nf)) {
+        const b = n.arq.get(nf);
+        return { ok: true, status: 200, headers: { get: () => 'application/pdf' }, clone() { return this; }, arrayBuffer: async () => b.buffer.slice(b.byteOffset, b.byteOffset + b.length), blob: async () => new Blob([b], { type: 'application/pdf' }) };
       }
       return { ok: false, status: 400, clone() { return this; }, text: async () => '{"statusCode":"404","error":"not_found","code":"NoSuchKey"}' };
     }
@@ -2536,7 +2519,7 @@ function nuvemPdf(blocos, opts) {
     const item = u.match(/id=eq\.(nfe_pdfs_\d+)&select=item:data->pdfs->(\d+)/);
     if (item) { n.items++; return json([{ item: linhas[item[1]].pdfs[Number(item[2])] || null }]); }
     const bloco = u.match(/id=eq\.(nfe_pdfs_\d+)&select=data/);
-    if (bloco) { n.blocosInteiros++; return json(linhas[bloco[1]] ? [{ data: { __format: 'nfe_pdfs', pdfs: linhas[bloco[1]].pdfs } }] : []); }
+    if (bloco) { n.blocosInteiros++; return json(linhas[bloco[1]] ? [{ atualizado_em: linhas[bloco[1]].t, data: { __format: 'nfe_pdfs', pdfs: linhas[bloco[1]].pdfs } }] : []); }
     return json([]);
   };
   return n;
@@ -2716,13 +2699,58 @@ async function testPdfArquivo(notaLeve, chave, item, junto, blobs) {
   u = usar(nega, true);
   await u.api.nfeMigrarPdfsParaStorage();
   assert(nega.puts.length === 5, 'cinco recusas seguidas param a cópia, veio ' + nega.puts.length);
-  assert(/motivo do storage/.test(u.api.getStatus()), 'o motivo da recusa fica visível em Dados, veio ' + u.api.getStatus());
+  assert(nega.apagados.length === 0, 'com a cópia recusada nenhum bloco sai');
+  await u.api.nfeActualizarSemPdf();
+  assert(/motivo do storage/.test(u.api.el('dados-nfe-sempdf').innerHTML), 'o motivo da recusa fica visível em Dados');
   await u.api.nfeAbrirPdf(chave);
   assert(await abriu(u.api) && nega.puts.length === 5, 'com a cópia parada o PDF abre pelo arquivo');
   const semPermissao = nuvemPdf(arquivo(40, 3, 0), { recusaPut: 'new row violates row-level security policy' });
   u = usar(semPermissao, true);
   await u.api.nfeMigrarPdfsParaStorage();
   assert(semPermissao.puts.length > 0 && semPermissao.puts.length <= 2, 'sem permissão pára à primeira nota, veio ' + semPermissao.puts.length);
+
+  // Blocos para ficheiros: o bloco só sai quando todos os PDF dele foram lidos de volta.
+  const A = [100, 200], B = [110, 210], C = [120, 220];
+  const pdf = async (...t) => (await pdfComTamanhos(t)).toString('base64');
+  const nfA = await pdf(A), bolB = await pdf(B), bolC = await pdf(C), nfBol = await pdf(A, B);
+  const par = (b, i) => ({ nome: 'Boleto_1-1_' + i + '_2.pdf', b64: b, parcela: i, total: 2 });
+  let q0 = null;
+  const passa = async (pdfs, opts) => {
+    const q = q0 = nuvemPdf({ nfe_pdfs_0: pdfs }, opts);
+    const v = usar(q, true);
+    q.res = await v.api.nfeMigrarPdfsParaStorage();
+    q.v = v;
+    return q;
+  };
+  const tam = async (q, ch) => JSON.stringify(await tamanhosPdf(q.arq.get(ch)));
+  const bom = { chave: 'BOM', b64: nfA };
+
+  let q = await passa([bom, { chave: 'P2', b64: nfA, boletoB64: bolB, boletos: [par(bolB, 1), par(bolC, 2)], juntoB64: nfBol }]);
+  assert(q.apagados.length === 1 && q.res.feito === 1 && q.res.falhas === 0, 'bloco confirmado sai, veio ' + JSON.stringify(q.res));
+  assert(await tam(q, 'P2') === JSON.stringify([A, B, C]), 'junto a que falta um boleto é refeito, veio ' + await tam(q, 'P2'));
+
+  q = await passa([bom, { chave: 'SOBOL', boletoB64: bolB, boletos: [par(bolB, 1)] }]);
+  assert(!q.apagados.length && !q.arq.has('SOBOL') && q.arq.has('BOM'), 'um boleto sozinho não ocupa o lugar da NF e o bloco fica');
+
+  q = await passa([bom], { aoGravar: (_, b) => b.subarray(0, 40) });
+  assert(!q.apagados.length && q.res.falhas === 1, 'ficheiro que não volta igual não deixa apagar o bloco');
+
+  q = await passa([bom], { aoGravar: (_, b) => { q0.linhas.nfe_pdfs_0.t = 't1'; return b; } });
+  assert(!q.apagados.length && q.res.feito === 0 && q.res.falhas === 1, 'bloco alterado a meio fica e conta como não passado, veio ' + JSON.stringify(q.res));
+
+  const maior = Buffer.from(nfBol, 'base64');
+  q = await passa([bom], { arq: { BOM: maior } });
+  assert(q.apagados.length === 1 && q.arq.get('BOM') === maior, 'ficheiro com NF e boleto não é trocado por um só com a NF');
+
+  const completo = { chave: 'BOM', b64: nfA, boletoB64: bolB, boletos: [par(bolB, 1)], juntoB64: nfBol };
+  q = await passa([completo], { arq: { BOM: Buffer.from(nfA, 'base64') } });
+  assert(q.apagados.length === 1 && await tam(q, 'BOM') === JSON.stringify([A, B]), 'ficheiro só com a NF é completado com o boleto');
+  q = await passa([completo, { chave: 'NOVO', b64: nfA }], { arq: { BOM: Buffer.from(nfA, 'base64') }, recusaTroca: true });
+  assert(!q.apagados.length && q.arq.has('NOVO'), 'recusar a troca não impede ficheiros novos, e o bloco fica');
+
+  const semAdmin = nuvemPdf({ nfe_pdfs_0: [bom] });
+  await usar(semAdmin, false).api.nfeMigrarPdfsParaStorage();
+  assert(!semAdmin.pedidos.length, 'só o admin passa blocos para ficheiros');
   global.isAdmin = () => false;
 }
 

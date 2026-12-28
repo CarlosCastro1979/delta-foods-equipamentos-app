@@ -1257,6 +1257,16 @@
     return null;
   }
 
+  /** Quantas páginas tem. 0 se não é um PDF que se consiga ler. */
+  async function nfePaginasPdf(b64) {
+    var lib = nfePdfLib();
+    if (!lib || !b64) return 0;
+    try {
+      var doc = await lib.PDFDocument.load(nfeB64ParaBytes(b64), { ignoreEncryption: true });
+      return doc.getPageCount();
+    } catch (_) { return 0; }
+  }
+
   /** Junta os PDF por esta ordem: páginas da NF e depois cada boleto, pela parcela. */
   async function nfeFundirPdfs(partesB64) {
     var lib = nfePdfLib();
@@ -1793,6 +1803,8 @@
     nfeAssociarPdfs: nfeAssociarPdfs,
     nfeAssociarBoletos: nfeAssociarBoletos,
     nfeFundirPdfs: nfeFundirPdfs,
+    nfePaginasPdf: nfePaginasPdf,
+    nfeBoletosDaNota: nfeBoletosDaNota,
     nfeAnexarDocsJuntos: nfeAnexarDocsJuntos,
     nfeTemMarcaDanfe: nfeTemMarcaDanfe,
     nfeTemMarcaJunto: nfeTemMarcaJunto,
