@@ -460,7 +460,7 @@
   }
 
   /** Meses em que a NF e o PDF ficam nesta app. Depois disto arquiva-se. */
-  var NFE_JANELA_MESES = 6;
+  var NFE_JANELA_MESES = 3;
 
   function nfeSomarYm(ym, delta) {
     var m = String(ym || '').match(/^(\d{4})-(\d{2})$/);
@@ -473,7 +473,7 @@
   }
 
   /**
-   * true se a data (ou YYYY-MM) ainda está nos últimos 6 meses, incluindo o mês corrente.
+   * true se a data (ou YYYY-MM) ainda está nos últimos 3 meses, incluindo o mês corrente.
    * Sem data fica: não se arquiva uma nota que não sabemos datar.
    */
   function nfeDentroDaJanela(dataOuYm, ymHoje, meses) {
@@ -1257,6 +1257,16 @@
     return null;
   }
 
+  /** Quantas páginas tem. 0 se não é um PDF que se consiga ler. */
+  async function nfePaginasPdf(b64) {
+    var lib = nfePdfLib();
+    if (!lib || !b64) return 0;
+    try {
+      var doc = await lib.PDFDocument.load(nfeB64ParaBytes(b64), { ignoreEncryption: true });
+      return doc.getPageCount();
+    } catch (_) { return 0; }
+  }
+
   /** Junta os PDF por esta ordem: páginas da NF e depois cada boleto, pela parcela. */
   async function nfeFundirPdfs(partesB64) {
     var lib = nfePdfLib();
@@ -1548,6 +1558,19 @@
     return false;
   }
 
+  /**
+   * NF de consumidor final das vendas online do Marcio, sem boleto. Não se guardam nesta app: são muitas
+   * e ninguém as consulta aqui. Com boleto, ou CPF que na lista é de outro vendedor, fica.
+   * O CPF do site e o das lojas online entram os dois no NPess 99520001; a NF não os distingue.
+   */
+  function nfeConsumidorDoSite(n) {
+    if (!n || nfeMarcaBoleto(n) !== 'N') return false;
+    if (nfeEhSiteProprio(n)) return true;
+    return nfeDocEhCpf(n.destDoc)
+      && String(n.canalId || '') === NFE_CPF_CANAL
+      && String(n.npess || '') === NFE_CPF_NPESS;
+  }
+
   function nfeNotasSemSiteMarcio(notas) {
     return (notas || []).filter(function (n) { return !nfeEhSiteProprio(n); });
   }
@@ -1776,6 +1799,7 @@
     NFE_SITE_MARCIO_NPESS: NFE_SITE_MARCIO_NPESS,
     nfeEhSiteProprio: nfeEhSiteProprio,
     nfeNotasSemSiteMarcio: nfeNotasSemSiteMarcio,
+    nfeConsumidorDoSite: nfeConsumidorDoSite,
     nfeNotasDoCanal: nfeNotasDoCanal,
     nfeTemPdfBinario: nfeTemPdfBinario,
     nfeTemAlgumBinario: nfeTemAlgumBinario,
@@ -1793,6 +1817,8 @@
     nfeAssociarPdfs: nfeAssociarPdfs,
     nfeAssociarBoletos: nfeAssociarBoletos,
     nfeFundirPdfs: nfeFundirPdfs,
+    nfePaginasPdf: nfePaginasPdf,
+    nfeBoletosDaNota: nfeBoletosDaNota,
     nfeAnexarDocsJuntos: nfeAnexarDocsJuntos,
     nfeTemMarcaDanfe: nfeTemMarcaDanfe,
     nfeTemMarcaJunto: nfeTemMarcaJunto,
